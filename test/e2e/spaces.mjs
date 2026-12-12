@@ -61,7 +61,8 @@ async function main(env) {
   const Z = await env.serve(siteZ);
   const init = ({ pow, identity }) => {
     localStorage.setItem('devboard.pow', String(pow));
-    if (identity) localStorage.setItem('wjs.identity', JSON.stringify(identity));
+    // set once: what a page makes of the key later (its second secret) must survive the next page
+    if (identity && !localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
   };
   const dev = (name, options = {}, identity = null) => device(env, name, init, { pow: POW, identity }, options);
   const titles = (page) => texts(page, '.note h3');
