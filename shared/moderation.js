@@ -49,6 +49,7 @@ export class BlockList {
     this.entries = [];
     this.listeners = new Set();
     this.newest = null; // the newest event applied: an older one arriving later is ignored
+    this.saving = Promise.resolve(); // changes are made one after another, each on the list the one before left
   }
 
   get filter() {
@@ -89,19 +90,30 @@ export class BlockList {
     return this.entries.some((e) => e.pubkey === pubkey);
   }
 
-  async block(pubkey, reason = '') {
-    if (this.isBlocked(pubkey)) return;
-    await this.save([...this.entries, { pubkey, reason }]);
+  block(pubkey, reason = '') {
+    return this.change((list) => (list.some((e) => e.pubkey === pubkey) ? null : [...list, { pubkey, reason }]));
   }
 
-  async unblock(pubkey) {
-    await this.save(this.entries.filter((e) => e.pubkey !== pubkey));
+  unblock(pubkey) {
+    return this.change((list) => (list.some((e) => e.pubkey === pubkey) ? list.filter((e) => e.pubkey !== pubkey) : null));
   }
 
-  async save(entries) {
-    this.entries = entries;
-    for (const fn of this.listeners) fn(this.entries);
-    await this.net.sync.publish(buildBlockList(entries, this.sk));
+  /**
+   * A change to the list: stored (and owed to the relays) first, shown after. A page that showed someone as blocked
+   * and then went away before the list was stored had blocked no one on the next page (until 0.33 the list was
+   * shown first; a busy machine lost a block that way). Changes wait for one another, so two in a row both count.
+   * @param {(list: {pubkey: string, reason?: string}[]) => {pubkey: string, reason?: string}[] | null} make  null: nothing to change
+   */
+  change(make) {
+    const done = this.saving.then(async () => {
+      const entries = make(this.entries);
+      if (!entries) return;
+      await this.net.sync.publish(buildBlockList(entries, this.sk));
+      this.entries = entries;
+      for (const fn of this.listeners) fn(this.entries);
+    });
+    this.saving = done.catch(() => {});
+    return done;
   }
 
   /** Tell the relays about someone; resolves when the first relay took the report. */
