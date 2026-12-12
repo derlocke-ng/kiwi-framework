@@ -29,7 +29,7 @@ The app is React on the framework's widgets (`ui/widgets/`: the item list, the m
 | Thing | Where it lives | Who can read | Who can change |
 |---|---|---|---|
 | A board | addressable nostr events signed by the board's own key pair: `30701` info, one `30702` per item, `30703` note | holders of the read key (view and edit links) | holders of the board's secret key (edit links) |
-| Your list of boards (the *wallet*) | `30700` events signed by your key, one per board, encrypted to your key | only you | only you |
+| Your list of boards (the *wallet*) | `30700` events signed by your key, one per board, sealed with a key from your second secret (with one from your nostr key before 0.33; a device that has the secret moves them) | only you | only you |
 | Your key | this browser's `localStorage`; with an account also on the relays, encrypted with your password (`30790`) | — | — |
 
 **Write protection.** A board is a nostr key pair. Only events signed by that key are accepted by relays, so a view-only visitor or a vandal who found a board's address can't write; a forged event sent straight to a relay is answered with `invalid: bad signature`.

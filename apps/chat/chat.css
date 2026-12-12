@@ -1103,15 +1103,27 @@ video.mirror {
   margin-left: 0.3rem;
 }
 
-/* the conversation is sealed against quantum computers too (shared/pq.js): a small mark beside the name */
+/* the conversation is sealed against quantum computers too (shared/pq.js): a small mark beside the name, which
+   stays when a long name is cut short */
+.page-head .who h1.with-mark {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.page-head .who h1 .who-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .page-head .who h1 .pq-mark {
+  flex: none;
   display: inline-flex;
-  margin-left: 0.35rem;
   color: var(--accent-strong);
-  vertical-align: -0.12rem;
 }
 
 .page-head .who h1 .pq-mark .icon {
-  width: 1rem;
-  height: 1rem;
+  width: 1.05rem;
+  height: 1.05rem;
 }

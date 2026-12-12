@@ -118,14 +118,16 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
       <div className="page-head">
         <BackLink href="#/" label={t('chat.back')} />
         <div className="who">
-          <h1>
-            {name}
-            {sealed ? (
+          {sealed ? (
+            <h1 className="with-mark">
+              <span className="who-name">{name}</span>
               <span className="pq-mark" id="pqMark" role="img" aria-label={t('chat.pq')} title={t('chat.pq')}>
                 <Icon name="shield-check" />
               </span>
-            ) : null}
-          </h1>
+            </h1>
+          ) : (
+            <h1>{name}</h1>
+          )}
           {timer || name !== fingerprint(pk) ? (
             <small className="muted">
               {timer ? (
