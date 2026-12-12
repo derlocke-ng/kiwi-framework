@@ -33,7 +33,7 @@ import { People } from '../shared/people.js';
 import { PostQuantum } from '../shared/pq.js';
 import { hintsAllowed, RelayLists } from '../shared/relaylists.js';
 import { RelayPool, savedNetworks } from '../shared/relays.js';
-import { AccountSettings, migrateStray, secondForm } from '../shared/settings.js';
+import { AccountSettings, migrateStray, reclaimLocked, secondForm } from '../shared/settings.js';
 import { Spaces } from '../shared/spaces.js';
 import { LocalStore } from '../shared/store.js';
 import { Sync } from '../shared/sync.js';
@@ -258,6 +258,17 @@ export class Kiwi {
     const { root, lookupPk } = await secureAccountEntry(this.hubNet, { username: id.alias, password, skHex: id.sk, root: id.root || null, known, onProgress });
     saveIdentity({ ...this.identity(), accountPk: lookupPk, accountVersion: 2 });
     adoptRoot(root);
+    this.pq?.announce({ force: true }).catch(() => {}); // the account's secret is the one that counts: its key is the published one
+    this.emit();
+  }
+
+  /**
+   * Settings that no second secret on this device opens (another device sealed them with one of its own, and is
+   * gone): this device's copy is published over them. The page asks first (ui/SecretGate.tsx).
+   */
+  async reclaimSettings(): Promise<void> {
+    await reclaimLocked(this.identity().pk);
+    await this.pq?.announce({ force: true }).catch(() => {});
     this.emit();
   }
 
@@ -268,6 +279,7 @@ export class Kiwi {
       .toLowerCase();
     if (!isHex64(root)) throw Object.assign(new Error('The second secret is 64 characters, 0–9 and a–f.'), { code: 'key.error.root' });
     adoptRoot(root);
+    this.pq?.announce({ force: true }).catch(() => {});
     this.emit();
   }
 

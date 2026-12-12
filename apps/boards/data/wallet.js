@@ -17,7 +17,7 @@
 
 import { KINDS, isHex64, makeAddressable, seal, open, dTag, hex, supersedes } from '../../../shared/events.js';
 import { sha256 } from '../../../shared/nostr.mjs';
-import { onRoot, rootKey, selfKey, selfKey2 } from '../../../shared/account.js';
+import { onRoot, previousRoots, rootKey, selfKey, selfKey2 } from '../../../shared/account.js';
 import { store } from '../../../shared/util.js';
 import { between } from '../../../shared/items.js';
 
@@ -38,7 +38,8 @@ export class Wallet {
     this.key = selfKey(identity.sk); // the first form's
     this.root = isHex64(identity.root) ? identity.root : null;
     this.key2 = this.root ? selfKey2(this.root) : null; // the second form's
-    this.firsts = new Map(); // slot -> what an entry in the first form says, until it has moved
+    this.old2 = previousRoots(identity).map(selfKey2); // of second secrets this device held before: read, then moved
+    this.firsts = new Map(); // slot -> { data, key }: an entry in the first form (or under a previous secret), until it has moved
     this.seconds = new Set(); // boards that have an entry in the second form
     this.answered = false; // the relays have answered: what is still in the first form can move
     this.moving = Promise.resolve();
@@ -72,8 +73,8 @@ export class Wallet {
       },
     });
     // the second secret arriving while this page is open: entries it seals are read now, the others move
-    this.offRoot = onRoot((pk, root) => {
-      if (pk === this.pk) this.adoptRoot(root).catch(() => {});
+    this.offRoot = onRoot((pk, root, previous = []) => {
+      if (pk === this.pk) this.adoptRoot(root, previous).catch(() => {});
     });
     sync.watch([this.pk]);
   }
@@ -94,8 +95,10 @@ export class Wallet {
     return hex(rootKey(this.root, `wallet/v1|${pub}`)).slice(0, 32);
   }
 
-  async adoptRoot(root) {
+  async adoptRoot(root, previous = []) {
     if (!isHex64(root) || root === this.root) return;
+    // the secret it takes the place of: what this device sealed with it is read once more, and moved
+    this.old2 = [...(this.key2 ? [this.key2] : []), ...previous.filter(isHex64).map(selfKey2), ...this.old2];
     this.root = root;
     this.key2 = selfKey2(root);
     this.seq = new Map(); // what this device could not open before is looked at again
@@ -112,14 +115,14 @@ export class Wallet {
       .then(async () => {
         if (!this.key2 || !this.answered) return;
         const { sync } = this.net;
-        for (const [slot, data] of [...this.firsts]) {
+        for (const [slot, { data, key }] of [...this.firsts]) {
           const entry = data.pub ? this.entries.get(data.pub) : null;
           if (entry && !this.seconds.has(entry.pub)) {
             this.seconds.add(entry.pub);
             await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, this.slot2(entry.pub), await seal(this.key2, pick(entry)), this.sk));
           }
           this.firsts.delete(slot);
-          await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(this.key, { moved: 2, u: Date.now() }), this.sk));
+          await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(key, { moved: 2, u: Date.now() }), this.sk));
         }
       })
       .catch(() => {});
@@ -133,23 +136,22 @@ export class Wallet {
     if (have && !supersedes(ev, have)) return;
     this.seq.set(slot, ev);
     let data;
-    let form = 2;
-    try {
-      if (!this.key2) throw new Error('no second secret here');
-      data = await open(this.key2, ev.content);
-    } catch {
-      form = 1;
+    let opened = null; // the key that opens it: the second secret's, a previous one's, or the first form's
+    for (const key of [...(this.key2 ? [this.key2] : []), ...this.old2, this.key]) {
       try {
-        data = await open(this.key, ev.content);
+        data = await open(key, ev.content);
+        opened = key;
+        break;
       } catch {
-        return; // sealed with a second secret this device does not have
+        /* not that one */
       }
     }
+    if (!opened) return; // sealed with a second secret this device does not have
     if (this.seq.get(slot)?.id !== ev.id) return;
-    if (form === 1) {
+    if (opened !== this.key2) {
       if (data.moved) return void this.firsts.delete(slot); // a tombstone: the entry is in the second form
       if (this.key2) {
-        this.firsts.set(slot, data);
+        this.firsts.set(slot, { data, key: opened });
         if (this.answered) this.settle(); // a device that had not heard of the move wrote here: it moves too
       }
     } else if (data.pub) this.seconds.add(data.pub);

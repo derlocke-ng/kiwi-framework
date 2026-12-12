@@ -25,7 +25,7 @@
 //   const pq = new PostQuantum(identity, net, { peers });  await pq.start();
 //   const wrap = await pq.wrap(rumor, toPk, { expires });   const { rumor, pq: sealed } = await pq.unwrap(wrap);
 
-import { rootKey } from './account.js';
+import { previousRoots, rootKey } from './account.js';
 import { KINDS, isHex64, keyId, now, open, seal, sign, supersedes } from './events.js';
 import { finalizeEvent, generateSecretKey, getEventHash, getPublicKey, hexToBytes, hkdf, nip44, nip59, sha256 } from './nostr.mjs';
 import { baseStore, whole } from './peers.js';
@@ -63,9 +63,18 @@ export async function kemKeys(rootHex) {
   return { publicKey, secretKey, kid: keyId(publicKey) };
 }
 
-/** The event that tells others a person's hybrid public key. */
-export const buildKeyEvent = (publicKey, skHex) =>
-  sign({ kind: KINDS.PQ_KEY, tags: [['alg', ALG], ['k', keyId(publicKey)]], content: bytesToB64url(publicKey) }, skHex);
+/** The event that tells others a person's hybrid public key; `after`: a key event it has to take the place of. */
+export const buildKeyEvent = (publicKey, skHex, after = null) =>
+  sign(
+    {
+      kind: KINDS.PQ_KEY,
+      // newest wins on a relay: later than the one it replaces, whatever this device's clock says
+      ...(after ? { created_at: Math.max(now(), after.created_at + 1) } : {}),
+      tags: [['alg', ALG], ['k', keyId(publicKey)]],
+      content: bytesToB64url(publicKey),
+    },
+    skHex,
+  );
 
 /** The hybrid public key a key event carries, or null when it is not one this version reads. */
 export function keyFromEvent(ev) {
@@ -160,12 +169,19 @@ export async function wrapRumor(rumor, skHex, toPk, theirKey = null, { expires =
  * What a wrap holds: { rumor, pq } (pq: it came in an envelope). Throws as nip59.unwrapEvent does, as openEnvelope
  * does, or `pq.needsSecret` when it is an envelope and this device has no hybrid keys.
  * @param {{ secretKey: Uint8Array, kid: string } | null} keys
+ * @param {{ secretKey: Uint8Array, kid: string }[]} [previous]  keys of second secrets this device held before
  */
-export async function unwrapRumor(ev, skHex, myPk, keys = null) {
+export async function unwrapRumor(ev, skHex, myPk, keys = null, previous = []) {
   const outer = nip59.unwrapEvent(ev, hexToBytes(skHex)); // verifies the seal and that the rumor is the sealer's
   if (outer.kind !== KINDS.PQ_ENVELOPE) return { rumor: outer, pq: false };
   if (!keys) throw needsSecret();
-  return { rumor: await openEnvelope(outer, myPk, keys), pq: true };
+  let kid = '';
+  try {
+    kid = String(JSON.parse(outer.content)?.kid || '');
+  } catch {
+    kid = '';
+  }
+  return { rumor: await openEnvelope(outer, myPk, previous.find((k) => k.kid === kid) || keys), pq: true };
 }
 
 export class PostQuantum {
@@ -178,6 +194,7 @@ export class PostQuantum {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.root = isHex64(identity.root) ? identity.root : null;
+    this.prevRoots = previousRoots(identity); // second secrets this device held before: what was sealed to their keys still opens
     this.pool = whole(net.pool);
     this.db = baseStore(net.db);
     this.peers = peers;
@@ -254,7 +271,9 @@ export class PostQuantum {
   /** The second secret arrived on this page: my keys exist now, and my key is published. */
   setRoot(root) {
     if (!isHex64(root) || root === this.root) return;
+    if (this.root) this.prevRoots = [this.root, ...this.prevRoots.filter((r) => r !== this.root)].filter((r) => r !== root).slice(0, 3);
     this.root = root;
+    this.before = null;
     this.mine = null;
     this.myKid = null;
     this.opened.clear(); // what could not be opened without it is tried again
@@ -273,6 +292,12 @@ export class PostQuantum {
       });
     }
     return this.mine;
+  }
+
+  /** The keys of second secrets this device held before (one that gave way to the account's). */
+  oldKeys() {
+    this.before ||= Promise.all(this.prevRoots.map((root) => kemKeys(root)));
+    return this.before;
   }
 
   /** Whether this device seals to itself and reads what is sealed to the person. */
@@ -348,9 +373,9 @@ export class PostQuantum {
 
   async announce({ force = false } = {}) {
     const mine = await this.myKeys();
-    if (!mine || this.foreign) return;
+    if (!mine || (this.foreign && !force)) return; // over another secret's key only when told this one counts (force)
     const done = store.get(this.doneKey, {}) || {};
-    const event = buildKeyEvent(mine.publicKey, this.sk);
+    const event = buildKeyEvent(mine.publicKey, this.sk, this.published);
     for (const network of Object.keys(this.pool.networks || {})) {
       if (isSpaceNetwork(network)) continue; // people are reached on the hub's or the public network
       const urls = this.pool.urlsOf(network);
@@ -382,7 +407,7 @@ export class PostQuantum {
   unwrap(ev) {
     let p = this.opened.get(ev.id);
     if (!p) {
-      p = this.myKeys().then((keys) => unwrapRumor(ev, this.sk, this.pk, keys));
+      p = Promise.all([this.myKeys(), this.oldKeys()]).then(([keys, old]) => unwrapRumor(ev, this.sk, this.pk, keys, old));
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);
       p.catch((err) => err?.code === 'pq.needsSecret' && this.opened.delete(ev.id)); // tried again when the secret is here

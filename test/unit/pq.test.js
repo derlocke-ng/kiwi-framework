@@ -273,3 +273,39 @@ test('a device without the second secret: sealed to by others all the same; it r
   assert.equal((await phone.pq.unwrap(own)).rumor.content, 'from the phone');
   for (const d of [A, B, phone]) d.pq.stop();
 });
+
+test('a second secret that gave way to the account’s: what was sealed to its key still opens, and the account’s key is published over it', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const accounts = newRoot(); // the secret Bea's account holds; her device had made `bea.root` itself
+  const A = w.device(ada);
+  const B = w.device(bea);
+  await A.pq.start();
+  await B.pq.start();
+  await B.pq.announce();
+  const early = await A.pq.wrap(rumorOf(ada, bea.pk, 'sealed to the first key'), bea.pk);
+  // another device of Bea's publishes the key of the account's secret
+  const other = w.device({ sk: bea.sk, pk: bea.pk, root: accounts });
+  await new Promise((r) => setTimeout(r, 1100)); // a key event is told from the one before by its second
+  await other.pq.start();
+  await other.pq.announce({ force: true });
+  await B.db.put(w.relay.filter((e) => e.kind === KINDS.PQ_KEY && e.pubkey === bea.pk).at(-1));
+  await B.pq.myKeys();
+  assert.equal(B.pq.foreign, true, 'this device sees that its key is not the published one');
+  const before = w.relay.length;
+  await B.pq.announce();
+  assert.equal(w.relay.length, before, 'and does not publish over it by itself');
+  B.pq.setRoot(accounts); // the password was entered
+  await B.pq.myKeys();
+  assert.equal(B.pq.foreign, false);
+  assert.deepEqual((await B.pq.unwrap(early)).rumor.content, 'sealed to the first key', 'the key it gave up still opens what was sealed to it');
+  const late = await A.pq.wrap(rumorOf(ada, bea.pk, 'sealed to whichever key A knows'), bea.pk);
+  assert.equal((await B.pq.unwrap(late)).pq, true);
+  // the next page on that device starts with both secrets
+  const B2 = new PostQuantum({ sk: bea.sk, pk: bea.pk, root: accounts, prevRoots: [bea.root] }, { db: B.db, pool: B.pool });
+  await B2.start();
+  assert.deepEqual((await B2.unwrap(early)).rumor.content, 'sealed to the first key');
+  for (const d of [A, B, other, { pq: B2 }]) d.pq.stop();
+});

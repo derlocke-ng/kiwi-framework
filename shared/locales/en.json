@@ -435,5 +435,8 @@
   "gate.secret.ownKey": "Use a new key on this device",
   "gate.secret.done": "This device has the second secret.",
   "notify.secondSecret": "Seal this account against quantum computers too: enter your password once.",
-  "how.quantum": "What you seal to yourself and what people send you is sealed twice over: with nostr’s keys, and with a second secret that nothing public is computed from. Notes between people who have updated travel in an envelope under X25519 with ML-KEM-768, the pairing browsers and SSH use against quantum computers. Who writes to whom, and signatures, still rest on nostr’s keys."
+  "how.quantum": "What you seal to yourself and what people send you is sealed twice over: with nostr’s keys, and with a second secret that nothing public is computed from. Notes between people who have updated travel in an envelope under X25519 with ML-KEM-768, the pairing browsers and SSH use against quantum computers. Who writes to whom, and signatures, still rest on nostr’s keys.",
+  "gate.secret.stuckTitle": "Some settings are sealed with another secret",
+  "gate.secret.stuck": "This device has your second secret now, but some of your settings were sealed with a different one, made on another of your devices at the same moment. Open the hub on that device and enter your password there: it seals them again, and this page goes on by itself. If that device is gone, continue with this device’s copy of those settings.",
+  "gate.secret.takeOver": "Continue with this device’s copy"
 }

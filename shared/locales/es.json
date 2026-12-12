@@ -447,5 +447,8 @@
   "gate.secret.ownKey": "Usar una clave nueva en este dispositivo",
   "gate.secret.done": "Este dispositivo tiene el segundo secreto.",
   "notify.secondSecret": "Sella esta cuenta también contra los ordenadores cuánticos: introduce tu contraseña una vez.",
-  "how.quantum": "Lo que sellas para ti y lo que te envían va sellado dos veces: con las claves de nostr y con un segundo secreto del que no se calcula nada público. Las notas entre quienes han actualizado viajan en un sobre bajo X25519 con ML-KEM-768, la pareja que los navegadores y SSH usan contra los ordenadores cuánticos. Quién escribe a quién, y las firmas, siguen descansando en las claves de nostr."
+  "how.quantum": "Lo que sellas para ti y lo que te envían va sellado dos veces: con las claves de nostr y con un segundo secreto del que no se calcula nada público. Las notas entre quienes han actualizado viajan en un sobre bajo X25519 con ML-KEM-768, la pareja que los navegadores y SSH usan contra los ordenadores cuánticos. Quién escribe a quién, y las firmas, siguen descansando en las claves de nostr.",
+  "gate.secret.stuckTitle": "Algunos ajustes están sellados con otro secreto",
+  "gate.secret.stuck": "Este dispositivo ya tiene tu segundo secreto, pero algunos de tus ajustes se sellaron con otro distinto, creado en otro de tus dispositivos en el mismo momento. Abre el hub en ese dispositivo e introduce allí tu contraseña: los sella de nuevo, y esta página sigue por sí sola. Si ese dispositivo ya no existe, continúa con la copia de esos ajustes que tiene este dispositivo.",
+  "gate.secret.takeOver": "Continuar con la copia de este dispositivo"
 }

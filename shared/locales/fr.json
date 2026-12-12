@@ -447,5 +447,8 @@
   "gate.secret.ownKey": "Utiliser une nouvelle clé sur cet appareil",
   "gate.secret.done": "Cet appareil a le second secret.",
   "notify.secondSecret": "Scellez ce compte contre les ordinateurs quantiques aussi : saisissez votre mot de passe une fois.",
-  "how.quantum": "Ce que vous scellez pour vous-même et ce qu’on vous envoie est scellé deux fois : avec les clés de nostr, et avec un second secret dont rien de public n’est calculé. Les notes entre personnes qui ont mis à jour voyagent dans une enveloppe sous X25519 avec ML-KEM-768, le couple que les navigateurs et SSH utilisent contre les ordinateurs quantiques. Qui écrit à qui, et les signatures, reposent toujours sur les clés de nostr."
+  "how.quantum": "Ce que vous scellez pour vous-même et ce qu’on vous envoie est scellé deux fois : avec les clés de nostr, et avec un second secret dont rien de public n’est calculé. Les notes entre personnes qui ont mis à jour voyagent dans une enveloppe sous X25519 avec ML-KEM-768, le couple que les navigateurs et SSH utilisent contre les ordinateurs quantiques. Qui écrit à qui, et les signatures, reposent toujours sur les clés de nostr.",
+  "gate.secret.stuckTitle": "Certains réglages sont scellés avec un autre secret",
+  "gate.secret.stuck": "Cet appareil a maintenant votre second secret, mais certains de vos réglages ont été scellés avec un autre, créé au même moment sur un autre de vos appareils. Ouvrez le hub sur cet autre appareil et saisissez-y votre mot de passe : il les scelle de nouveau, et cette page continue d’elle-même. Si cet appareil n’existe plus, continuez avec la copie de ces réglages qu’a cet appareil-ci.",
+  "gate.secret.takeOver": "Continuer avec la copie de cet appareil"
 }

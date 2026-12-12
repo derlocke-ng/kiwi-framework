@@ -459,5 +459,8 @@
   "gate.secret.ownKey": "Użyj nowego klucza na tym urządzeniu",
   "gate.secret.done": "To urządzenie ma drugi sekret.",
   "notify.secondSecret": "Zapieczętuj to konto także przed komputerami kwantowymi: wpisz hasło raz.",
-  "how.quantum": "To, co pieczętujesz dla siebie, i to, co wysyłają ci inni, jest zapieczętowane podwójnie: kluczami nostr i drugim sekretem, z którego nie oblicza się niczego publicznego. Notatki między osobami, które zaktualizowały, podróżują w kopercie pod X25519 z ML-KEM-768, parą, której przeglądarki i SSH używają przeciw komputerom kwantowym. Kto do kogo pisze oraz podpisy nadal opierają się na kluczach nostr."
+  "how.quantum": "To, co pieczętujesz dla siebie, i to, co wysyłają ci inni, jest zapieczętowane podwójnie: kluczami nostr i drugim sekretem, z którego nie oblicza się niczego publicznego. Notatki między osobami, które zaktualizowały, podróżują w kopercie pod X25519 z ML-KEM-768, parą, której przeglądarki i SSH używają przeciw komputerom kwantowym. Kto do kogo pisze oraz podpisy nadal opierają się na kluczach nostr.",
+  "gate.secret.stuckTitle": "Część ustawień jest zapieczętowana innym sekretem",
+  "gate.secret.stuck": "To urządzenie ma już twój drugi sekret, ale część twoich ustawień zapieczętowano innym, utworzonym w tej samej chwili na innym z twoich urządzeń. Otwórz hub na tamtym urządzeniu i wpisz tam hasło: zapieczętuje je ponownie, a ta strona sama ruszy dalej. Jeśli tamtego urządzenia już nie ma, kontynuuj z kopią tych ustawień z tego urządzenia.",
+  "gate.secret.takeOver": "Kontynuuj z kopią z tego urządzenia"
 }

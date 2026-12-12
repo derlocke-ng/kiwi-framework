@@ -15,10 +15,11 @@ import { unwrapRumor, wrapRumor } from './pq.js';
 import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
 import { AccountSettings } from './settings.js';
-import { randomId, fail } from './util.js';
+import { randomId, fail, store } from './util.js';
 
 const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back; this is how far an inbox looks
 const MAX_SEEN = 500;
+const MAX_SKIP = 6000; // wraps known not to be People's, by the first 16 characters of their id (this device only)
 const MAX_SHARES = 100;
 const NAME = 40;
 
@@ -39,6 +40,10 @@ export class People {
     this.peers = peers;
     this.reach = reach;
     this.pq = pq; // the post-quantum keys (shared/pq.js): a note goes in an envelope to someone who has one
+    // Wraps that turned out to be another module's (chat messages, mostly): remembered on this device by the start
+    // of their id, so the next page does not open every one of them again to find that out.
+    this.skipKey = `people.skip.${this.pk.slice(0, 16)}`;
+    this.skip = new Set(store.get(this.skipKey, []) || []);
     this.isBlocked = isBlocked;
     this.settings = new AccountSettings(identity, net, 'people');
     this.listeners = new Set();
@@ -234,7 +239,7 @@ export class People {
 
   async handle(ev, network = null) {
     const seen = this.settings.get('seen', []);
-    if (seen.includes(ev.id)) return;
+    if (seen.includes(ev.id) || this.skip.has(ev.id.slice(0, 16))) return;
     let rumor;
     try {
       // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
@@ -244,7 +249,7 @@ export class People {
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
-    if (!OURS.includes(rumor.kind)) return; // another module's rumor (a chat message): neither handled nor marked here
+    if (!OURS.includes(rumor.kind)) return this.skipNext(ev.id); // another module's rumor (a chat message): not handled, not marked seen
     const from = rumor.pubkey;
     if (network && isHex64(from) && from !== this.pk) this.peers?.learn(from, network);
     const told = relaysTag(rumor);
@@ -292,5 +297,17 @@ export class People {
 
   markSeen(id) {
     return this.settings.set({ seen: [...this.settings.get('seen', []), id].slice(-MAX_SEEN) });
+  }
+
+  /** Not ours: skipped on this device's next pages (written a moment later, once for a whole inbox read through). */
+  skipNext(id) {
+    this.skip.add(id.slice(0, 16));
+    if (this.skip.size > MAX_SKIP) this.skip = new Set([...this.skip].slice(-MAX_SKIP / 2));
+    if (this.skipping) return;
+    this.skipping = setTimeout(() => {
+      this.skipping = null;
+      store.set(this.skipKey, [...this.skip]);
+    }, 500);
+    this.skipping.unref?.(); // in node (the tests), it does not keep the process alive
   }
 }

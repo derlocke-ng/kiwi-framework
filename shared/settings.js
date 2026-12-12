@@ -19,17 +19,23 @@
 // have answered, and leaves a tombstone { moved: 2 } there, which takes the old
 // ciphertext off the relays and tells a device without the second secret that
 // it needs it (`moved`). Such a device writes nothing until it has it; one
-// whose second secret does not open the newest event (`locked`) neither. The
+// whose second secret does not open the newest event (`locked`) neither: two
+// devices each made a secret, and the account's is the one that counts. The
+// device that gives its own up keeps it as a previous one, opens what it
+// sealed with it and seals it again; what no device can open any more is
+// written over from a device's own copy only when the person says so
+// (reclaim). The
 // second form has an address of its own because a device that cannot open the
 // newest event of an address would write its stale copy back over it.
 
 import { baseStore, whole } from './peers.js';
 import { KINDS, dTag, isHex64, makeAddressable, seal, open, supersedes } from './events.js';
-import { onRoot, selfKey, selfKey2 } from './account.js';
+import { onRoot, previousRoots, selfKey, selfKey2 } from './account.js';
 import { store } from './util.js';
 
 const SYNC_WAIT = 4000; // ms a change waits for the relays' first answer before it is published regardless
 const live = new Map(); // `${pk}:${d}` -> the instances started on this page (migrateStray leaves those to themselves)
+const sameKey = (a, b) => Boolean(a && b) && a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** The hub's own network's view of a net (shared/relays.js, shared/sync.js, shared/store.js), or the net as given when it has no networks. */
 const onHub = (net) => {
@@ -54,6 +60,7 @@ export class AccountSettings {
     this.pk = identity.pk;
     this.key = selfKey(identity.sk); // the first form's
     this.key2 = isHex64(identity.root) ? selfKey2(identity.root) : null; // the second form's, with the second secret
+    this.old2 = previousRoots(identity).map(selfKey2); // of second secrets this device held before: read, never written
     this.net = onHub(net); // a person's settings live on the hub's own network, whichever mount they are changed from
     this.d = d;
     this.d2 = secondForm(d);
@@ -88,15 +95,16 @@ export class AccountSettings {
   async start() {
     const { db, pool } = this.net;
     const name = `${this.pk}:${this.d}`;
-    live.set(name, (live.get(name) || 0) + 1);
+    if (!live.has(name)) live.set(name, new Set());
+    live.get(name).add(this);
     // listen first, then read: an event stored between the two would be lost to this page otherwise
     this.offStore = db.subscribe((ev) => {
       if (ev.kind === KINDS.SETTINGS && ev.pubkey === this.pk) this.receive(ev);
     });
     for (const ev of (await db.query([this.filter])).reverse()) await this.receive(ev);
     // the second secret arriving while this page is open (an account's password entered, a device key's first sync)
-    this.offRoot = onRoot((pk, root) => {
-      if (pk === this.pk) this.adoptRoot(root);
+    this.offRoot = onRoot((pk, root, previous = []) => {
+      if (pk === this.pk) this.adoptRoot(root, previous);
     });
     // The relays' first answer (or a few seconds without one): from then on a change is written over the newest event.
     // Not before every event they sent has been stored and applied: a change written on top of a base that does not
@@ -132,9 +140,8 @@ export class AccountSettings {
     this.offRoot?.();
     if (this.offStore) {
       const name = `${this.pk}:${this.d}`;
-      const n = (live.get(name) || 1) - 1;
-      if (n > 0) live.set(name, n);
-      else live.delete(name);
+      live.get(name)?.delete(this);
+      if (!live.get(name)?.size) live.delete(name);
       this.offStore = null;
     }
   }
@@ -154,11 +161,24 @@ export class AccountSettings {
     this.newest[form] = ev;
     if (form === 2 && !this.key2) return this.flag('moved', true); // under a second secret this device does not have
     let data;
+    let stale = false; // sealed with a second secret this device held before
     try {
       data = await open(form === 2 ? this.key2 : this.key, ev.content);
     } catch {
-      if (form === 2 && this.newest[2]?.id === ev.id) this.flag('locked', true); // another second secret sealed it
-      return;
+      if (form !== 2) return;
+      for (const key of this.old2) {
+        try {
+          data = await open(key, ev.content);
+          stale = true;
+          break;
+        } catch {
+          /* not that one */
+        }
+      }
+      if (!stale) {
+        if (this.newest[2]?.id === ev.id) this.flag('locked', true); // another second secret sealed it
+        return;
+      }
     }
     if (this.newest[form]?.id !== ev.id || !data || typeof data !== 'object') return;
     if (form === 1) {
@@ -173,6 +193,11 @@ export class AccountSettings {
     } else {
       this.flag('locked', false);
       this.flag('moved', true);
+      if (stale) {
+        // it is sealed again with the secret that counts, so the person's other devices read it too
+        this.owes = true;
+        if (this.answered) this.settle();
+      }
       // the second form takes over from the first whatever their dates; within it the newer content wins
       if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return;
     }
@@ -193,10 +218,13 @@ export class AccountSettings {
    * The second secret arrived on this page: the second form is read with it (an event seen before, unreadable
    * then, is applied now), what the first form holds moves over, and a change that waited is published.
    */
-  adoptRoot(root) {
+  adoptRoot(root, previous = []) {
     if (!isHex64(root)) return;
     const key2 = selfKey2(root);
-    if (this.key2 && this.key2.every((b, i) => b === key2[i])) return;
+    if (sameKey(this.key2, key2)) return;
+    // the secret it takes the place of, and any before that: what this device sealed with them is still read
+    const old = [...(this.key2 ? [this.key2] : []), ...previous.filter(isHex64).map(selfKey2), ...this.old2];
+    this.old2 = old.filter((k, i) => !sameKey(k, key2) && old.findIndex((x) => sameKey(x, k)) === i);
     this.key2 = key2;
     this.locked = false;
     const seen = this.newest[2];
@@ -225,7 +253,10 @@ export class AccountSettings {
           if (!this.newest[1] || !this.first || this.first.moved) return;
           this.owes = true;
           await this.flush();
-        } else await this.bury();
+        } else {
+          if (this.owes) await this.flush(); // read with a previous second secret: sealed again with this one
+          await this.bury();
+        }
       })
       .catch(() => {});
     return this.settling;
@@ -242,6 +273,19 @@ export class AccountSettings {
     } finally {
       this.burying = false;
     }
+  }
+
+  /**
+   * The newest event is sealed with a second secret no device of the person holds any more: this device's own copy
+   * is published over it. Only on the person's word (the page asks), since a device that still has that secret
+   * would seal it again by itself.
+   */
+  async reclaim() {
+    if (!this.locked || !this.key2) return;
+    this.locked = false;
+    this.owes = true;
+    for (const fn of this.listeners) fn(this.data);
+    await this.flush();
   }
 
   get(key, fallback) {
@@ -311,7 +355,7 @@ export async function migrateStray(identity, net) {
   const names = new Set((await db.query(filter)).map(dTag).filter((d) => d && !d.endsWith('/2')));
   const done = [];
   for (const d of names) {
-    if (live.get(`${identity.pk}:${d}`)) continue;
+    if (live.get(`${identity.pk}:${d}`)?.size) continue;
     const s = new AccountSettings(identity, net, d);
     try {
       await s.start();
@@ -324,4 +368,12 @@ export async function migrateStray(identity, net) {
     }
   }
   return done;
+}
+
+/** Every namespace this page has open whose newest event no second secret here opens: this device's copy goes over it (AccountSettings.reclaim). */
+export async function reclaimLocked(pk) {
+  for (const [name, instances] of live) {
+    if (!name.startsWith(`${pk}:`)) continue;
+    for (const s of instances) await s.reclaim().catch(() => {});
+  }
 }

@@ -64,31 +64,39 @@ export const selfKey2 = (rootHex) => rootKey(rootHex, 'self/v1');
 
 const rootListeners = new Set();
 
-/** Told when this device's identity gets its second secret while a page is open: fn(pk, root). */
+/** Told when this device's identity gets its second secret while a page is open: fn(pk, root, previous roots). */
 export function onRoot(fn) {
   rootListeners.add(fn);
   return () => rootListeners.delete(fn);
 }
 
 /** Tell the modules of this page that `pk` has its second secret now (settings and the wallet move to it in place). */
-export function announceRoot(pk, root) {
+export function announceRoot(pk, root, previous = []) {
   for (const fn of [...rootListeners]) {
     try {
-      fn(pk, root);
+      fn(pk, root, previous);
     } catch {
       /* one module's trouble is not the others' */
     }
   }
 }
 
-/** The second secret for the identity on this device: kept beside its key, and every module on this page is told. */
+/** The second secrets this device held before the current one (see adoptRoot), newest first. */
+export const previousRoots = (identity) => (Array.isArray(identity?.prevRoots) ? identity.prevRoots.filter(isHex64) : []);
+
+/**
+ * The second secret for the identity on this device: kept beside its key, and every module on this page is told.
+ * One it takes the place of (two devices each made one; the account's wins) is kept as a previous one, so what
+ * this device sealed with it can still be opened, and sealed again with the one that counts.
+ */
 export function adoptRoot(root) {
   const id = store.get(ID_KEY);
   if (!id?.sk || !isHex64(root)) throw new Error('no identity, or not a second secret');
   if (id.root === root) return id;
-  const next = { ...id, root };
+  const prevRoots = [...(isHex64(id.root) ? [id.root] : []), ...previousRoots(id)].filter((r, i, all) => r !== root && all.indexOf(r) === i).slice(0, 3);
+  const next = { ...id, root, ...(prevRoots.length ? { prevRoots } : {}) };
   saveIdentity(next);
-  announceRoot(next.pk, root);
+  announceRoot(next.pk, root, prevRoots);
   return next;
 }
 

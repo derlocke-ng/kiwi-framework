@@ -435,5 +435,8 @@
   "gate.secret.ownKey": "Een nieuwe sleutel gebruiken op dit apparaat",
   "gate.secret.done": "Dit apparaat heeft het tweede geheim.",
   "notify.secondSecret": "Verzegel dit account ook tegen kwantumcomputers: voer je wachtwoord één keer in.",
-  "how.quantum": "Wat je voor jezelf verzegelt en wat mensen je sturen is dubbel verzegeld: met de sleutels van nostr, en met een tweede geheim waar niets openbaars uit wordt berekend. Notities tussen mensen die hebben bijgewerkt reizen in een envelop onder X25519 met ML-KEM-768, het paar dat browsers en SSH tegen kwantumcomputers gebruiken. Wie aan wie schrijft, en handtekeningen, rusten nog op de sleutels van nostr."
+  "how.quantum": "Wat je voor jezelf verzegelt en wat mensen je sturen is dubbel verzegeld: met de sleutels van nostr, en met een tweede geheim waar niets openbaars uit wordt berekend. Notities tussen mensen die hebben bijgewerkt reizen in een envelop onder X25519 met ML-KEM-768, het paar dat browsers en SSH tegen kwantumcomputers gebruiken. Wie aan wie schrijft, en handtekeningen, rusten nog op de sleutels van nostr.",
+  "gate.secret.stuckTitle": "Sommige instellingen zijn verzegeld met een ander geheim",
+  "gate.secret.stuck": "Dit apparaat heeft nu je tweede geheim, maar sommige van je instellingen zijn verzegeld met een ander, dat op hetzelfde moment op een ander apparaat van jou is gemaakt. Open de hub op dat apparaat en voer daar je wachtwoord in: het verzegelt ze opnieuw, en deze pagina gaat vanzelf verder. Als dat apparaat er niet meer is, ga dan verder met de kopie van die instellingen op dit apparaat.",
+  "gate.secret.takeOver": "Verdergaan met de kopie van dit apparaat"
 }

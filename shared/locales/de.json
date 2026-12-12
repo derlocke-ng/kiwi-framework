@@ -435,5 +435,8 @@
   "gate.secret.ownKey": "Auf diesem Gerät einen neuen Schlüssel nutzen",
   "gate.secret.done": "Dieses Gerät hat das zweite Geheimnis.",
   "notify.secondSecret": "Versiegle dieses Konto auch gegen Quantencomputer: Gib dein Passwort einmal ein.",
-  "how.quantum": "Was du für dich selbst versiegelst und was andere dir schicken, ist doppelt versiegelt: mit den Schlüsseln von Nostr und mit einem zweiten Geheimnis, aus dem nichts Öffentliches berechnet wird. Notizen zwischen Leuten, die aktualisiert haben, reisen in einem Umschlag unter X25519 mit ML-KEM-768, der Paarung, die Browser und SSH gegen Quantencomputer nutzen. Wer wem schreibt, und Signaturen, beruhen weiter auf den Schlüsseln von Nostr."
+  "how.quantum": "Was du für dich selbst versiegelst und was andere dir schicken, ist doppelt versiegelt: mit den Schlüsseln von Nostr und mit einem zweiten Geheimnis, aus dem nichts Öffentliches berechnet wird. Notizen zwischen Leuten, die aktualisiert haben, reisen in einem Umschlag unter X25519 mit ML-KEM-768, der Paarung, die Browser und SSH gegen Quantencomputer nutzen. Wer wem schreibt, und Signaturen, beruhen weiter auf den Schlüsseln von Nostr.",
+  "gate.secret.stuckTitle": "Einige Einstellungen sind mit einem anderen Geheimnis versiegelt",
+  "gate.secret.stuck": "Dieses Gerät hat jetzt dein zweites Geheimnis, aber einige deiner Einstellungen wurden mit einem anderen versiegelt, das im selben Moment auf einem anderen deiner Geräte entstand. Öffne den Hub auf jenem Gerät und gib dort dein Passwort ein: Es versiegelt sie neu, und diese Seite geht von selbst weiter. Wenn es jenes Gerät nicht mehr gibt, mach mit der Kopie dieser Einstellungen auf diesem Gerät weiter.",
+  "gate.secret.takeOver": "Mit der Kopie dieses Geräts weitermachen"
 }

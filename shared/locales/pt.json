@@ -447,5 +447,8 @@
   "gate.secret.ownKey": "Usar uma chave nova neste dispositivo",
   "gate.secret.done": "Este dispositivo tem o segundo segredo.",
   "notify.secondSecret": "Sela esta conta também contra computadores quânticos: introduz a palavra-passe uma vez.",
-  "how.quantum": "O que selas para ti e o que te enviam é selado duas vezes: com as chaves do nostr e com um segundo segredo do qual nada de público é calculado. As notas entre quem atualizou viajam num envelope sob X25519 com ML-KEM-768, o par que os navegadores e o SSH usam contra computadores quânticos. Quem escreve a quem, e as assinaturas, continuam a assentar nas chaves do nostr."
+  "how.quantum": "O que selas para ti e o que te enviam é selado duas vezes: com as chaves do nostr e com um segundo segredo do qual nada de público é calculado. As notas entre quem atualizou viajam num envelope sob X25519 com ML-KEM-768, o par que os navegadores e o SSH usam contra computadores quânticos. Quem escreve a quem, e as assinaturas, continuam a assentar nas chaves do nostr.",
+  "gate.secret.stuckTitle": "Algumas definições estão seladas com outro segredo",
+  "gate.secret.stuck": "Este dispositivo já tem o teu segundo segredo, mas algumas das tuas definições foram seladas com outro, criado no mesmo momento noutro dos teus dispositivos. Abre o hub nesse dispositivo e introduz lá a palavra-passe: ele sela-as de novo, e esta página continua sozinha. Se esse dispositivo já não existir, continua com a cópia dessas definições que este dispositivo tem.",
+  "gate.secret.takeOver": "Continuar com a cópia deste dispositivo"
 }

@@ -447,5 +447,8 @@
   "gate.secret.ownKey": "Usa una chiave nuova su questo dispositivo",
   "gate.secret.done": "Questo dispositivo ha il secondo segreto.",
   "notify.secondSecret": "Sigilla questo account anche contro i computer quantistici: inserisci la password una volta.",
-  "how.quantum": "Ciò che sigilli per te e ciò che ti viene inviato è sigillato due volte: con le chiavi di nostr e con un secondo segreto da cui non si calcola niente di pubblico. Le note tra chi ha aggiornato viaggiano in una busta sotto X25519 con ML-KEM-768, la coppia che i browser e SSH usano contro i computer quantistici. Chi scrive a chi, e le firme, poggiano ancora sulle chiavi di nostr."
+  "how.quantum": "Ciò che sigilli per te e ciò che ti viene inviato è sigillato due volte: con le chiavi di nostr e con un secondo segreto da cui non si calcola niente di pubblico. Le note tra chi ha aggiornato viaggiano in una busta sotto X25519 con ML-KEM-768, la coppia che i browser e SSH usano contro i computer quantistici. Chi scrive a chi, e le firme, poggiano ancora sulle chiavi di nostr.",
+  "gate.secret.stuckTitle": "Alcune impostazioni sono sigillate con un altro segreto",
+  "gate.secret.stuck": "Questo dispositivo ora ha il tuo secondo segreto, ma alcune delle tue impostazioni sono state sigillate con uno diverso, creato nello stesso momento su un altro dei tuoi dispositivi. Apri l’hub su quel dispositivo e inserisci lì la password: le sigilla di nuovo, e questa pagina prosegue da sola. Se quel dispositivo non c’è più, continua con la copia di quelle impostazioni che ha questo dispositivo.",
+  "gate.secret.takeOver": "Continua con la copia di questo dispositivo"
 }

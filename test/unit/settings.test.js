@@ -232,3 +232,71 @@ test('every namespace moves, also those no page has open; one that a page has op
   assert.deepEqual(await migrateStray(id, A.net), [], 'without the second secret nothing moves');
   suite.stop();
 });
+
+// ---- two second secrets for one key (two devices each made one): the account's counts ----
+
+const { adoptRoot, onRoot, previousRoots } = await import('../../shared/account.js');
+const { reclaimLocked } = await import('../../shared/settings.js');
+
+test('a device that gives up its own second secret keeps it as a previous one, reads what it sealed with it and seals it again', async () => {
+  mem.clear();
+  const mineWas = newRoot();
+  const accounts = newRoot();
+  mem.set('wjs.identity', JSON.stringify({ sk, pk, root: mineWas }));
+  const A = device();
+  const s = await new AccountSettings({ sk, pk, root: mineWas }, A.net, 'suite').start();
+  A.eose();
+  await s.set({ lang: 'de' });
+  assert.equal(A.published.length, 1);
+  assert.equal((await read2(A.published[0], mineWas)).lang, 'de', 'sealed with the secret this device made');
+  // the password is entered: the account's entry holds another secret, which takes this one's place
+  const heard = [];
+  const off = onRoot((...args) => heard.push(args));
+  const next = adoptRoot(accounts);
+  off();
+  assert.equal(next.root, accounts);
+  assert.deepEqual(previousRoots(next), [mineWas], 'the one it gave up is kept beside the key');
+  assert.deepEqual(previousRoots(JSON.parse(mem.get('wjs.identity'))), [mineWas]);
+  assert.deepEqual(heard, [[pk, accounts, [mineWas]]]);
+  await until(() => A.published.length >= 2);
+  await s.settling;
+  assert.equal(s.locked, false);
+  assert.equal(dOf(A.published[1]), 'suite/2');
+  assert.equal((await read2(A.published[1], accounts)).lang, 'de', 'sealed again with the account’s');
+  await assert.rejects(read2(A.published[1], mineWas));
+  assert.equal(s.get('lang'), 'de');
+  s.stop();
+  // the same on that device's next page, which starts with both
+  mem.delete(`wjs.settings.suite.${pk.slice(0, 16)}`);
+  const B = device();
+  const s2 = await new AccountSettings(next, B.net, 'suite').start();
+  B.relay(await second({ lang: 'fr', u: Date.now() + 5 }, nowS() + 5, 'suite', mineWas)); // another event under the old secret
+  B.eose();
+  await until(() => B.published.length >= 1);
+  assert.equal(s2.locked, false);
+  assert.equal(s2.get('lang'), 'fr');
+  assert.equal((await read2(B.published[0], accounts)).lang, 'fr');
+  s2.stop();
+});
+
+test('settings sealed with a secret no device has any more: this device’s copy goes over them only when the person says so', async () => {
+  mem.clear();
+  mem.set(`wjs.settings.suite.${pk.slice(0, 16)}`, JSON.stringify({ alias: 'ada', u: 5 })); // what this device knew
+  const gone = newRoot();
+  const B = device();
+  const s = await new AccountSettings(rooted, B.net, 'suite').start();
+  B.relay(await second({ alias: 'ada', lang: 'fr', u: 9 }, nowS() - 10, 'suite', gone));
+  B.eose();
+  await s.synced;
+  assert.equal(s.locked, true);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(B.published.length, 0, 'nothing happens by itself');
+  await reclaimLocked('f'.repeat(64));
+  assert.equal(B.published.length, 0, 'nor for another key');
+  await reclaimLocked(pk);
+  assert.equal(s.locked, false);
+  assert.equal(B.published.length, 1);
+  assert.equal(dOf(B.published[0]), 'suite/2');
+  assert.equal((await read2(B.published[0])).alias, 'ada', 'what this device had, sealed with the secret that counts');
+  s.stop();
+});

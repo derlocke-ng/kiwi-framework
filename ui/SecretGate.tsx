@@ -7,6 +7,10 @@
 // without an account, the secret itself, copied on the device that has it.
 // The same gate shows when this device's secret is not the one the key's
 // settings are sealed with (two devices each made one): the account's wins.
+// The device that gives its own up seals what it wrote again by itself; when
+// the right secret is here and some settings still do not open, the other
+// device has to do that first, or, if it is gone, the person takes this
+// device's copy (kiwi.reclaimSettings).
 import { type FormEvent, useState } from 'react';
 import { forgetIdentity } from '../shared/account.js';
 import { has, tErr } from '../shared/i18n.js';
@@ -22,6 +26,7 @@ export function SecretGate() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState('');
+  const [confirmed, setConfirmed] = useState(false); // the secret was given here, and something is still sealed with another
   const state = kiwi.rootState();
   if (state !== 'needed' && state !== 'conflict') return null;
   const account = Boolean(id.accountPk && id.alias);
@@ -33,6 +38,7 @@ export function SecretGate() {
     try {
       if (account) await kiwi.secureAccount(String(f.get('pass') || ''), (msg, params) => setProgress(has(msg) ? t(msg, params) : msg));
       else kiwi.adoptSecret(String(f.get('secret') || ''));
+      setConfirmed(true);
       toast(t('gate.secret.done'), 'success');
     } catch (err) {
       setError(tErr(err));
@@ -45,6 +51,35 @@ export function SecretGate() {
     forgetIdentity();
     await kiwi.restart();
   };
+  const takeOver = async () => {
+    setBusy(true);
+    try {
+      await kiwi.reclaimSettings();
+    } catch (err) {
+      setError(tErr(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (confirmed && state === 'conflict') {
+    return (
+      <div className="wjs-gate" id="secretGate" data-state="stuck" role="alertdialog" aria-labelledby="secretTitle" aria-describedby="secretText">
+        <div className="wjs-gate-card">
+          <Icon name="shield-check" />
+          <h2 id="secretTitle">{t('gate.secret.stuckTitle')}</h2>
+          <p id="secretText">{t('gate.secret.stuck')}</p>
+          <div className="form-actions">
+            <button type="button" className="btn" id="secretTakeOver" disabled={busy} onClick={takeOver}>
+              {t('gate.secret.takeOver')}
+            </button>
+          </div>
+          <p className="form-error" id="secretError" role="alert" hidden={!error}>
+            {error}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="wjs-gate" id="secretGate" data-state={state} role="alertdialog" aria-labelledby="secretTitle" aria-describedby="secretText">
       <form className="wjs-gate-card form" id="secretForm" autoComplete="on" onSubmit={submit}>
