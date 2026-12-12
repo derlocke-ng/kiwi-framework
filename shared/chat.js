@@ -15,6 +15,12 @@
 // beside the messages, and messages() hands them out folded. This page also
 // reads a group's messages through here (shared/groups.js stores them).
 //
+// Since 0.33 a rumor travels in a post-quantum envelope inside its wrap when
+// the reader has published a key for that (shared/pq.js, the `pq` option):
+// the reader's copy to the reader's key, my copy to mine. A wrap this device
+// cannot open because it has no second secret yet is left unread, not marked
+// seen, and read by retry() once the secret is here.
+//
 //   const dm = await new DirectMessages(identity, net, { isBlocked }).start();
 //   await dm.send(pk, 'hello', { reply });   dm.onChange(fn);   await dm.messages(pk)
 //   await dm.react(pk, message, '👍');  dm.edit(pk, message, text);  dm.remove(pk, message);  dm.pin(pk, message, true)
@@ -25,7 +31,8 @@ import { expiryOf, isHex64, KINDS, now } from './events.js';
 import { cleanFile, fileFromRumor, fileTags } from './files.js';
 import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
-import { finalizeEvent, generateSecretKey, hexToBytes, nip44, nip59 } from './nostr.mjs';
+import { hexToBytes, nip59 } from './nostr.mjs';
+import { unwrapRumor, wrapRumor } from './pq.js';
 import { store } from './util.js';
 
 const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back; this is how far an inbox looks
@@ -34,36 +41,24 @@ const SEEN_MAX = 4000;
 const NAME = 40; // a writer's name inside a message, as long as an alias
 const PEOPLE_KINDS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE]; // People unwraps these itself
 const PURGE_EVERY = 30_000; // how often what has run out is forgotten (the screens hide it at once)
-const TWO_DAYS = 2 * 86_400;
-
-/**
- * A gift wrap (NIP-59) of a rumor for one reader; with `expires`, the wrap carries NIP-40's `expiration` too,
- * so a relay drops it when the message goes (nostr-tools' createWrap takes no tags).
- */
-function wrapFor(rumor, sk, to, expires = 0) {
-  const sealed = nip59.createSeal(rumor, sk, to);
-  if (!expires) return nip59.createWrap(sealed, to);
-  const key = generateSecretKey();
-  const content = nip44.encrypt(JSON.stringify(sealed), nip44.getConversationKey(key, to));
-  const created_at = Math.round(now() - Math.random() * TWO_DAYS); // NIP-59: a time up to two days back, as createWrap does
-  return finalizeEvent({ kind: KINDS.GIFT_WRAP, content, created_at, tags: [['p', to], ['expiration', String(expires)]] }, key);
-}
 
 export class DirectMessages {
   /**
    * @param {{ sk: string, pk: string }} identity
    * @param {{ pool: any, db: any, sync: any }} net
-   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any }} [options]
+   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any, pq?: import('./pq.js').PostQuantum | null }} [options]
    *   peers: which network each person is reached on (a hub with a public area); none: the hub's
    *   reach: their inbox relays (shared/relaylists.js), where a sealed note goes besides the network's own
+   *   pq: the post-quantum keys (shared/pq.js): wraps carry an envelope for readers who have one; none: plain wraps
    */
-  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null } = {}) {
+  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null, pq = null } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.alias = identity.alias || ''; // travels inside each message, so the reader can name me before we are friends
     this.net = net;
     this.peers = peers;
     this.reach = reach;
+    this.pq = pq;
     this.isBlocked = isBlocked;
     this.seenKey = `chat.seen.${this.pk.slice(0, 16)}`;
     this.readKey = `chat.read.${this.pk.slice(0, 16)}`;
@@ -123,9 +118,12 @@ export class DirectMessages {
   async handle(ev, network = null) {
     if (this.seen.has(ev.id)) return;
     let rumor;
+    let sealed = false; // it came in a post-quantum envelope
     try {
-      rumor = nip59.unwrapEvent(ev, hexToBytes(this.sk)); // verifies the seal and that the rumor is the sealer's
-    } catch {
+      // verifies the seal and that the rumor is the sealer's, in or out of an envelope
+      ({ rumor, pq: sealed } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+    } catch (err) {
+      if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
     if (network && isHex64(rumor.pubkey) && rumor.pubkey !== this.pk) this.peers?.learn(rumor.pubkey, network);
@@ -170,6 +168,7 @@ export class DirectMessages {
       ...(file ? { file } : {}),
       ...(reply ? { reply } : {}),
       ...(expires ? { expires } : {}),
+      ...(sealed ? { pq: 1 } : {}),
       wrap: ev.id,
     };
     if (!(await this.net.db.hasMessage(message.id))) {
@@ -246,6 +245,18 @@ export class DirectMessages {
   /** A call's line by its id, or null. */
   callById(id) {
     return this.net.db.getMessage(`call:${id}`);
+  }
+
+  /** The second secret arrived: wraps left unread for want of it are read now. */
+  async retry() {
+    const db = baseStore(this.net.db);
+    for (const ev of await db.query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])) this.receive(ev);
+    await this.queue;
+  }
+
+  /** A wrap of a rumor for one reader: with an envelope when their post-quantum key is known (shared/pq.js). */
+  wrap(rumor, toPk, expires = 0) {
+    return this.pq ? this.pq.wrap(rumor, toPk, { expires }) : wrapRumor(rumor, this.sk, toPk, null, { expires });
   }
 
   markSeen(id) {
@@ -345,8 +356,8 @@ export class DirectMessages {
     ];
     const sk = hexToBytes(this.sk);
     const rumor = nip59.createRumor({ kind, created_at: Math.floor(ms / 1000), tags, content }, sk);
-    const theirs = wrapFor(rumor, sk, toPk, expires);
-    const mine = wrapFor(rumor, sk, this.pk, expires);
+    const theirs = await this.wrap(rumor, toPk, expires);
+    const mine = await this.wrap(rumor, this.pk, expires);
     const { sync } = this.net;
     await whole(sync).publish(theirs, { wait: 'one', network }); // to the reader, on their network
     this.reach?.deliver(toPk, network, theirs).catch(() => {}); // and where they read, when that is elsewhere
@@ -469,12 +480,12 @@ export class DirectMessages {
    */
   async sendRumor(toPk, kind, body, { self = true, wait = true } = {}) {
     const network = this.networkOf(toPk);
-    const rumor = { kind, created_at: now(), tags: [['p', toPk], ...this.relaysFor(network)], content: JSON.stringify(body) };
+    const rumor = nip59.createRumor({ kind, created_at: now(), tags: [['p', toPk], ...this.relaysFor(network)], content: JSON.stringify(body) }, hexToBytes(this.sk));
     const { sync } = this.net;
-    const theirs = nip59.wrapEvent(rumor, hexToBytes(this.sk), toPk);
+    const theirs = await this.wrap(rumor, toPk);
     await whole(sync).publish(theirs, { ...(wait ? { wait: 'one' } : {}), network });
     this.reach?.deliver(toPk, network, theirs).catch(() => {});
-    if (self) await sync.publish(nip59.wrapEvent(rumor, hexToBytes(this.sk), this.pk));
+    if (self) await sync.publish(await this.wrap(rumor, this.pk));
   }
 
   /** The `relays` tag for a sealed note on `network`: where I read on it, so the reader can answer. */

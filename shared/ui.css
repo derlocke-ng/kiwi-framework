@@ -1046,6 +1046,11 @@ select {
   border: 1px solid var(--border);
   border-radius: 16px;
 }
+.wjs-gate-card .form-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
 .wjs-gate-card > .icon {
   width: 2rem;
   height: 2rem;
@@ -1057,4 +1062,16 @@ select {
 }
 .wjs-gate-card p {
   margin: 0;
+}
+
+/* the second secret on the account page (hub/pages/Account.tsx) */
+.second-secret {
+  margin: 1.25rem 0;
+}
+
+.second-secret .icon {
+  width: 1rem;
+  height: 1rem;
+  vertical-align: -0.15rem;
+  color: var(--accent-strong);
 }

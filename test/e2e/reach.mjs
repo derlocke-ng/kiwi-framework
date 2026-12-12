@@ -132,10 +132,12 @@ async function main(env) {
   await say(B, 'room hello', '#roomComposer');
   await until(async () => (await messages(A, '#roomMessages')).includes('room hello'), 'A hears B', 20000);
 
-  step('the directory holds relay lists and nothing else');
+  step('the directory holds relay lists and post-quantum public keys, and nothing else');
   await sleep(1000);
   const kinds = new Set((await onDir([{}])).map((e) => e.kind));
-  assert.deepEqual([...kinds].sort(), [10002, 10050], 'no notes, no boards, no groups on the directory');
+  // 10790 (0.33): what a person publishes so that others can seal to them, found where their relay lists are
+  assert.deepEqual([...kinds].sort(), [10002, 10050, 10790], 'no notes, no boards, no groups on the directory');
+  assert.ok((await onDir([{ kinds: [10790] }])).every((e) => e.tags.some((t) => t[0] === 'alg') && /^[A-Za-z0-9_-]+$/.test(e.content)), 'a key event holds a public key and nothing of the person');
 }
 
 await run('reach', main, { webRoot: siteX, nostrPort: xPort, extraRelays: { y: yPort, dir: dirPort } });

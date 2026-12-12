@@ -11,14 +11,15 @@
 //   people.share('loadout', { type: 'board', url, … }, pks)   // to friends (a circle's members via membersOf)
 //   people.onShare('loadout', (share) => { …; people.consume(share.id); })
 import { KINDS, now, fingerprint, isHex64 } from './events.js';
-import { nip59, hexToBytes } from './nostr.mjs';
+import { unwrapRumor, wrapRumor } from './pq.js';
 import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
 import { AccountSettings } from './settings.js';
-import { randomId, fail } from './util.js';
+import { randomId, fail, store } from './util.js';
 
 const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back; this is how far an inbox looks
 const MAX_SEEN = 500;
+const MAX_SKIP = 6000; // wraps known not to be People's, by the first 16 characters of their id (this device only)
 const MAX_SHARES = 100;
 const NAME = 40;
 
@@ -26,17 +27,23 @@ export class People {
   /**
    * @param {{ sk: string, pk: string, alias?: string|null }} identity
    * @param {{ pool: import('./relays.js').RelayPool, db: import('./store.js').LocalStore, sync: import('./sync.js').Sync }} net
-   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any }} [options]
+   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any, pq?: import('./pq.js').PostQuantum | null }} [options]
    *   peers: which network each person is reached on (a hub with a public area); none: the hub's
    *   reach: their inbox relays (shared/relaylists.js)
+   *   pq: the post-quantum keys (shared/pq.js); none: plain wraps
    */
-  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null } = {}) {
+  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null, pq = null } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.alias = String(identity.alias || '').slice(0, NAME);
     this.net = net;
     this.peers = peers;
     this.reach = reach;
+    this.pq = pq; // the post-quantum keys (shared/pq.js): a note goes in an envelope to someone who has one
+    // Wraps that turned out to be another module's (chat messages, mostly): remembered on this device by the start
+    // of their id, so the next page does not open every one of them again to find that out.
+    this.skipKey = `people.skip.${this.pk.slice(0, 16)}`;
+    this.skip = new Set(store.get(this.skipKey, []) || []);
     this.isBlocked = isBlocked;
     this.settings = new AccountSettings(identity, net, 'people');
     this.listeners = new Set();
@@ -67,6 +74,12 @@ export class People {
     this.sub?.close();
     this.offStore?.();
     this.settings.stop();
+  }
+
+  /** The second secret arrived: wraps left unread for want of it are read now. */
+  async retry() {
+    for (const ev of (await baseStore(this.net.db).query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])).reverse()) this.receive(ev);
+    await this.queue;
   }
 
   // ---- what we hold ----
@@ -213,7 +226,7 @@ export class People {
     const network = this.peers?.of(toPk) || 'hub';
     const mine = myRelays(whole(this.net.pool), network);
     const rumor = { kind, created_at: now(), tags: [['p', toPk], ...(mine.length ? [['relays', ...mine]] : [])], content: JSON.stringify(content) };
-    const wrap = nip59.wrapEvent(rumor, hexToBytes(this.sk), toPk);
+    const wrap = await (this.pq ? this.pq.wrap(rumor, toPk) : wrapRumor(rumor, this.sk, toPk));
     await whole(this.net.sync).publish(wrap, { ...(wait ? { wait: 'one' } : {}), network });
     this.reach?.deliver(toPk, network, wrap).catch(() => {});
   }
@@ -226,15 +239,17 @@ export class People {
 
   async handle(ev, network = null) {
     const seen = this.settings.get('seen', []);
-    if (seen.includes(ev.id)) return;
+    if (seen.includes(ev.id) || this.skip.has(ev.id.slice(0, 16))) return;
     let rumor;
     try {
-      rumor = nip59.unwrapEvent(ev, hexToBytes(this.sk)); // verifies the seal's signature and that the rumor is the sealer's
-    } catch {
+      // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
+      ({ rumor } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+    } catch (err) {
+      if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
-    if (!OURS.includes(rumor.kind)) return; // another module's rumor (a chat message): neither handled nor marked here
+    if (!OURS.includes(rumor.kind)) return this.skipNext(ev.id); // another module's rumor (a chat message): not handled, not marked seen
     const from = rumor.pubkey;
     if (network && isHex64(from) && from !== this.pk) this.peers?.learn(from, network);
     const told = relaysTag(rumor);
@@ -282,5 +297,17 @@ export class People {
 
   markSeen(id) {
     return this.settings.set({ seen: [...this.settings.get('seen', []), id].slice(-MAX_SEEN) });
+  }
+
+  /** Not ours: skipped on this device's next pages (written a moment later, once for a whole inbox read through). */
+  skipNext(id) {
+    this.skip.add(id.slice(0, 16));
+    if (this.skip.size > MAX_SKIP) this.skip = new Set([...this.skip].slice(-MAX_SKIP / 2));
+    if (this.skipping) return;
+    this.skipping = setTimeout(() => {
+      this.skipping = null;
+      store.set(this.skipKey, [...this.skip]);
+    }, 500);
+    this.skipping.unref?.(); // in node (the tests), it does not keep the process alive
   }
 }

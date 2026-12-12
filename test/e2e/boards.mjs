@@ -128,7 +128,9 @@ export async function boardsSuite(env, { app, settings, name }) {
   const raw = await env.relayEvents([{ authors: [groceries] }]);
   assert.ok(raw.length >= 6, `relay holds the board's events (${raw.length})`);
   assert.ok(raw.every((e) => /^[A-Za-z0-9_-]+$/.test(e.content)), 'every content is an opaque payload');
-  assert.ok(!JSON.stringify(raw).match(/milk|Groceries|coffee/i), 'no plaintext on the relay');
+  // as typed: ciphertext is random base64, which spells a short word in some mix of cases once in a few hundred runs
+  const leak = JSON.stringify(raw).match(/milk|Groceries|coffee/);
+  assert.ok(!leak, `no plaintext on the relay (“${leak?.[0]}” in ${JSON.stringify(raw).slice(Math.max(0, (leak?.index || 0) - 60), (leak?.index || 0) + 30)})`);
   await D.fill('#unlock input', links.view);
   await D.click('#unlock button');
   await until(async () => (await texts(D, '[data-part=active] .text')).includes('milk'), 'unlocked with the view link');
@@ -194,20 +196,45 @@ export async function boardsSuite(env, { app, settings, name }) {
   await until(async () => (await C.$('.board .state')) && (await C.textContent('.board .state')).includes('deleted'), 'deletion seen by viewer C');
   assert.ok(!(await texts(A, '.board-title')).includes('Temp'), 'deleted board left the wallet');
 
-  step('a plain nostr key pasted on another device brings that key’s boards; the page says which key it uses');
+  step('a nostr key pasted on another device with its second secret brings that key’s boards; the page says which key it uses');
+  const keyOfA = await A.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity')));
+  assert.match(keyOfA.root, /^[0-9a-f]{64}$/, 'a device key is made with a second secret');
+  const paste = async (page, text) => {
+    await page.goto(SETTINGS);
+    await page.waitForSelector('#authForm');
+    await page.check('input[name=authTab][value=import]', { force: true });
+    await page.fill('#authForm [name=key]', text);
+    await page.click('#authBtn');
+    await page.waitForSelector('.toast-success');
+    await until(async () => (await page.getAttribute('#keyNote', 'data-key')) === 'imported', 'the settings say a pasted key is in use');
+  };
   const PK = await dev('PK');
-  await PK.goto(SETTINGS);
-  await PK.waitForSelector('#authForm');
-  await PK.check('input[name=authTab][value=import]', { force: true });
-  await PK.fill('#authForm [name=key]', await A.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity')).sk));
-  await PK.click('#authBtn');
-  await PK.waitForSelector('.toast-success');
-  await until(async () => (await PK.getAttribute('#keyNote', 'data-key')) === 'imported', 'the settings say a pasted key is in use');
+  await paste(PK, `${keyOfA.sk} ${keyOfA.root}`);
   await PK.goto(APP);
   await PK.waitForSelector('.home');
   await until(async () => (await texts(PK, '.board-title')).length === 3, 'the key’s boards on PK', 20000);
   assert.match(await PK.getAttribute('#accountLink', 'title'), /Using key/, 'the account button names the key');
+  assert.ok(await absent(PK, '#secretGate'));
   await PK.ctx.close();
+
+  step('the key alone: its boards are sealed with the second secret, so the page asks for it, and goes on once it is pasted');
+  const wallet = await env.relayEvents([{ kinds: [30700], authors: [keyOfA.pk] }]);
+  assert.ok(wallet.length >= 3, 'the wallet’s entries are on the relay');
+  const PK2 = await dev('PK2');
+  await paste(PK2, keyOfA.sk);
+  await PK2.waitForSelector('#secretGate', { timeout: 30000 });
+  assert.match(await PK2.textContent('#secretTitle'), /second secret/);
+  assert.equal(await PK2.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity')).root), undefined, 'no second secret of its own is made beside the key’s');
+  await PK2.fill('#secretForm [name=secret]', 'not the secret');
+  await PK2.click('#secretGo');
+  assert.ok(await PK2.$('#secretGate'), 'anything else does not pass');
+  await PK2.fill('#secretForm [name=secret]', keyOfA.root);
+  await PK2.click('#secretGo');
+  await until(async () => await absent(PK2, '#secretGate'), 'the gate lifts', 15000);
+  await PK2.goto(APP);
+  await PK2.waitForSelector('.home');
+  await until(async () => (await texts(PK2, '.board-title')).length === 3, 'the key’s boards on PK2', 20000);
+  await PK2.ctx.close();
 
   step('A creates an account; E signs in and gets every board');
   const alias = `e2e${Date.now().toString(36)}`;
@@ -241,12 +268,13 @@ export async function boardsSuite(env, { app, settings, name }) {
   await until(async () => (await texts(E, '[data-part=active] .text')).includes('coffee'), 'board content on E');
   assert.ok(await E.$('.add-item input'), 'E can edit (edit key came through the wallet)');
 
-  step('the account’s key pasted on a fresh device: signed in by name, boards there');
+  step('the account’s key pasted on a fresh device with its second secret: signed in by name, boards there');
   const P2 = await dev('P2');
   await P2.goto(SETTINGS);
   await P2.waitForSelector('#authForm');
   await P2.check('input[name=authTab][value=import]', { force: true });
-  await P2.fill('#authForm [name=key]', await A.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity')).sk));
+  // as the key export shows them: the key, then the second secret (the account's settings are sealed with it)
+  await P2.fill('#authForm [name=key]', await A.evaluate(() => (({ sk, root }) => `${sk}\n${root}`)(JSON.parse(localStorage.getItem('wjs.identity')))));
   await P2.click('#authBtn');
   await P2.waitForSelector('.toast-success');
   await until(async () => (await P2.textContent('#accountBody')).includes(alias), 'the key’s own settings name the account', 40000);

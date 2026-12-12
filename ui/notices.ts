@@ -3,7 +3,9 @@
 // one you asked to join, for something shared with you that no open app has
 // taken (once per device), for a message that arrives while you are
 // elsewhere, and for a call ringing (with the way to answer it in the chat);
-// the same as browser notifications when the device asked for them.
+// the same as browser notifications when the device asked for them. An account
+// from before the second secret is told once, on each device, that it gets it
+// with its password (shared/account.js).
 import { useEffect } from 'react';
 import { appById, mountsOf } from '../shared/apps.js';
 import { fingerprint } from '../shared/events.js';
@@ -113,6 +115,12 @@ export function usePeopleNotices(): void {
   function run(people: any) {
     const done = new Set<string>(store.get(NOTIFIED, []));
     const fresh: string[] = [];
+    // an account without the second secret: said once per device, with the way to the account page
+    const me = kiwi.identity();
+    if (current !== 'settings' && kiwi.rootState() === 'offer' && !done.has(`second:${me.pk}`)) {
+      fresh.push(`second:${me.pk}`);
+      toast(t('notify.secondSecret'), 'info', 15000, { label: t('hub.settings'), href: `${base}settings.html#account` });
+    }
     if (current !== 'settings') {
       for (const r of people.incoming()) {
         const key = `req:${r.pk}:${r.at}`;

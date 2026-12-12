@@ -34,7 +34,10 @@ const boardsOnRelay = () => relay.store.query([{ kinds: BOARDS }]);
 await run(
   'members',
   async (env) => {
-    const init = (identity) => localStorage.setItem('wjs.identity', JSON.stringify(identity));
+    // set once: what a page makes of the key later (an account, its second secret) must survive the next page
+    const init = (identity) => {
+      if (!localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
+    };
     const dev = (name, identity) => device(env, name, init, identity);
     const makeBoard = async (page, base, title) => {
       await page.goto(`${base}boards/`);
@@ -112,7 +115,7 @@ await run(
     await E.waitForSelector('#langSelect');
     await E.selectOption('#langSelect', 'de');
     await until(
-      () => relay.store.query([{ kinds: [30791], authors: [dan.pk], '#d': ['suite'] }]).some((e) => e.created_at >= since),
+      () => relay.store.query([{ kinds: [30791], authors: [dan.pk], '#d': ['suite/2'] }]).some((e) => e.created_at >= since), // the settings' second form (0.33)
       'the member’s settings, written right after signing in, on the relay',
       20000,
     );

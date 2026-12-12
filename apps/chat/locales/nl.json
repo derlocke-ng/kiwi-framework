@@ -159,5 +159,6 @@
   "chat.group.askingMany": {
     "one": "{n} persoon vraagt om binnen te mogen",
     "other": "{n} mensen vragen om binnen te mogen"
-  }
+  },
+  "chat.pq": "Ook verzegeld tegen kwantumcomputers"
 }

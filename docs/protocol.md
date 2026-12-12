@@ -32,7 +32,7 @@ wrapKey   = dk[32..64)
 | kind | **30790** (addressable) |
 | author | the user's key (`sk`'s pubkey) |
 | tags | `["d", lookupPk]`, `["v","2"]` |
-| content | `seal(wrapKey, { "v": 2, "sk": <user secret key hex>, "alias": <name> })` |
+| content | `seal(wrapKey, { "v": 2, "sk": <user secret key hex>, "alias": <name>, "root"?: <the second secret, 64 hex> })` |
 
 Login is one request for two addresses: `{ kinds: [30790], "#d": [lookupPk] }` and the first form's `{ kinds: [30790], authors: [lookupPk], "#d": ["account"] }` (v1: authored by the lookup key, content `{ "v": 1, … }`), newest first; the first event that opens with `wrapKey` wins, and in today's form it must be authored by the key it holds. Nobody who lacks both username and password can compute `lookupPk`, so the event cannot be found, spammed or overwritten; names need not be unique, since a different password is a different lookup key. Creating an account first fetches both addresses and refuses if an event opens to a different key.
 
@@ -41,6 +41,8 @@ Login is one request for two addresses: `{ kinds: [30790], "#d": [lookupPk] }` a
 **Proof of work on a sign-up.** A hub whose relay lets only its members write (kiwi-modules' `nostr-relay` with `members`) takes a new account entry from anyone as the sign-up when it carries [NIP-13](https://github.com/nostr-protocol/nips/blob/master/13.md) proof of work: `["nonce", <n>, <bits>]` and an id with that many leading zero bits. The hub names the bits in `policy.registerPow` (`hub.local.json`, `HUB_REGISTER_POW`, the relay's `register_pow`); a new account's entry and a password change's carry it, nothing else changes.
 
 Keys travel in other forms: `nsec`, 64 hex characters, or an `ncryptsec` ([NIP-49](https://github.com/nostr-protocol/nips/blob/master/49.md), log n = 16) for an encrypted export.
+
+**The second secret** (0.33, §17). 32 random bytes that belong to the key and that nothing public is computed from; what a person seals to themselves and their post-quantum key come from it (`HKDF-SHA-256(root, info = "wjs/root/<label>")`). A device key is made with one. An account keeps it in its entry (`root` above), so it is written when the password is in hand: with a new account, at a sign-in or a password change of an account that has none, or when the person enters the password for it. An entry without `root` is an account from before 0.33; a client must not make a new one for a key that shows it has one already (a key event of §17, or settings in the second form of §3): it asks for the password instead, and when the entry has lost it (an old client wrote the entry), a device that holds it puts it back with the next password change. With a key it travels as a second token: `<nsec | hex> <64 hex>`, or a file's two lines, each an `ncryptsec` under one password.
 
 ## 3. Settings that follow the account
 
@@ -65,6 +67,8 @@ One event per namespace. Namespaces and their keys today:
 | `calendar` | `server` (the CalDAV address: a path on the hub such as `/remote.php/dav/`, or an http(s) address), `username`, `password` (an app password), `hidden` (calendar URLs not shown), `calendar` (the one new events go to), `reminder` (minutes before, the usual choice); §15 |
 
 A client merges by the addressable rule and caches the last object locally so screens draw before relays answer. Unknown keys are preserved on write.
+
+**The second form** (0.33). With the second secret (§2) a namespace lives at `["d", "<namespace>/2"]`, content `seal(HKDF(root, "wjs/root/self/v1"), <object>)`; a namespace's name never ends in `/2`. A device that holds the secret reads and writes the second form only. Once its relays have answered, what it finds in the first form and not in the second it publishes in the second, and then replaces the first with a tombstone, `seal(selfKey, { "moved": 2, "u": <ms> })`; it does the same for every namespace of the key, also those no page has open, and again whenever something other than a tombstone turns up in the first form. A device without the secret that sees a tombstone, or any event in the second form, knows the key has a second secret: it writes nothing to either form and asks for the secret (§2). The second form has an address of its own because a client that cannot open the newest event of an address publishes its cached copy over it. A device whose second secret gives way to the account's (two were made at once) keeps the old one, reads what is sealed with it and publishes it again under the one that counts; a device that cannot open the newest event of the second form writes nothing there until that has happened, or the person tells it to publish its own copy.
 
 ## 4. Blocking and reporting
 
@@ -124,6 +128,8 @@ The **wallet** is the user's own list of boards, one event per board, sealed to 
 | content | `seal(selfKey, { "pub", "w" or null, "k", "type", "title", "mode", ... })` |
 
 A device signed in as the user subscribes to `{ kinds: [30700], authors: [me] }` and gets every board on every device; a board someone shared arrives as a share (§5) and is added to the wallet.
+
+With the second secret (0.33, §2) an entry is in the wallet's second form: `d` = the first 32 hex characters of `HKDF(root, "wjs/root/wallet/v1|" + pub)` (so nobody else can tell which board a slot holds), content sealed with `HKDF(root, "wjs/root/self/v1")`. A device that holds the secret writes that form, and once its relays have answered moves each entry it finds in the first form, leaving `seal(selfKey, { "moved": 2, "u": <ms> })` in the old slot. Which form an entry is in is told by the key that opens it.
 
 ## 7. Notices (DevBoard): a public noticeboard
 
@@ -237,6 +243,7 @@ A user's relay list is local today (`wjs.relays`), defaulting to the distributio
 | 30820, 30821, 30822, 7805 | in use: feed entries, diaries and comments, audience keys (§13) |
 | 34550 | in use: space definitions (§12) |
 | 30792 | in use: vault entries (§16) |
+| 10790, 7840 | in use: a person's post-quantum key, and the envelope a rumor travels in inside a gift wrap (§17) |
 
 ## 16. The vault: passwords and 2FA secrets under a passphrase of their own
 
@@ -291,6 +298,40 @@ The authenticator shows every entry with a `totp`: `name` and `username` stand f
 
 **The first form (0.26).** The authenticator kept its codes in the namespace `authenticator`, key `vault`: `{ "v": 1, kdf, iv, "data": AES-256-GCM(passKey, iv, JSON { "v": 1, "items": [{ "id", "issuer", "account", "secret", "algorithm", "digits", "period" }] }) }`, and its backups as `{ "type": "kiwi-authenticator-backup", "v": 1, "vault": <that record> }`. On the first unlock with its passphrase the codes move into a vault of the second form under the same passphrase (the same salt, so no second key derivation) as entries of type `totp`, and the old value becomes `null` with `moved: true`. Such backups are still read.
 
+## 17. Post-quantum: the key event and the envelope (0.33)
+
+A gift wrap's key agreement (§5) is secp256k1. So that someone who keeps the ciphertext and can later compute nostr secret keys does not read it, the rumor is sealed once more, under a key from a hybrid key encapsulation: X25519 with ML-KEM-768 as the X-Wing KEM ([draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/); public key 1216 bytes, ciphertext 1120, shared secret 32).
+
+**The key.** A person's key pair is `X-Wing.KeyGen(seed = HKDF(root, "wjs/root/kem/v1"))`, `root` their second secret (§2). They publish the public key:
+
+| | |
+|---|---|
+| kind | **10790** (replaceable) |
+| author | the person |
+| tags | `["alg", "mlkem768x25519"]`, `["k", <kid>]`, kid = the first 16 hex characters of `sha256(public key)` |
+| content | the public key, base64url |
+
+on every network they are reached on and, where hints are allowed, on the directory relays (as their relay lists, §9). A sender looks for it there and where the person said they read; a key once seen is kept and used from then on, also when a relay no longer has it. An event with another `alg` is not a key this version reads.
+
+**The envelope.** With the reader's key, the sender puts this rumor where the rumor would be, and seals and wraps it as NIP-59 says:
+
+| | |
+|---|---|
+| kind | **7840** |
+| pubkey | the sender (as any rumor's) |
+| created_at | a time up to two days back (the rumor's own time is inside) |
+| tags | `["p", <reader>]` |
+| content | `{ "v": 1, "alg": "mlkem768x25519", "kid": <the reader's kid>, "kem": <the ciphertext, base64url>, "box": seal(k, <the rumor: id, pubkey, created_at, kind, tags, content>) }` |
+
+```
+(ciphertext, ss) = X-Wing.Encaps(reader's public key)
+k = HKDF-SHA-256(ss, info = "wjs/pq/v1|" + sender pubkey + "|" + reader pubkey + "|" + kid, 32 bytes)
+```
+
+The reader unwraps as always (the seal's signature, the rumor's pubkey equal to the seal's), and for a rumor of kind 7840 decapsulates, opens `box`, and takes what is inside as the rumor when its `pubkey` is the envelope's, its `id` is its own hash, and it is not itself an envelope. Anything else is dropped. A writer's own copy (§7) is sealed to the writer's own key the same way. A reader with no published key gets the rumor without an envelope, as before 0.33. A device that has no second secret cannot open an envelope: it leaves the wrap unread and reads it when the secret is there.
+
+**What this does and does not hide.** Reading a wrap's rumor takes nostr's key agreement broken and both halves of the hybrid. The envelope sits inside nostr's layers, so someone who breaks only those learns that the sender wrote to the reader, and how much; not what, of which kind, or exactly when. Authenticity is the seal's secp256k1 signature, and the key event is bound to the person by one: a signature is not forged backwards in time, so this holds for what is sealed until such a computer exists (signatures of another kind are later work). Audience keys (§13) are still derived from the nostr key, and the block list (§4) is NIP-44 to oneself.
+
 ## Changes
 
 - **v1** (October 2026): this document, written from the code of kiwi-framework 0.1.0 and Armory. No event format changed.
@@ -307,6 +348,7 @@ The authenticator shows every entry with a `totp`: `name` and `username` stand f
 - **v1, extended** (0.29): a certificate's `origin`, `csrPem`, `days` and `previous`, a CA's `permitted`, a subject's `st` and `l` (§16). No existing format changed.
 - **v1, extended** (0.30): replies, reactions, edits, pins, deletions and disappearing messages in conversations and groups (§7c: kinds 7, 5, 7830–7832 inside wraps and seals, NIP-40 on the wraps and group events, `expire` in a group's info, `pinned` in the chat settings). No existing format changed; a device before 0.30 shows the messages and leaves the rest unread until it is updated.
 - **v1, extended** (0.31): calls (§7c: kind 7833 inside wraps and seals, the room's `call-offer` and `call-answer` signals of §8, `ice` in the hub's config). No existing format changed.
+- **v1, extended** (0.33): the second secret (§2: `root` in the account entry, the key's second token), the second form of settings (§3: `<namespace>/2`, the tombstone) and of the boards' wallet (§6), and the post-quantum key and envelope (§17: kinds 10790 and 7840). No existing format changed: a client before 0.33 reads plain wraps and the first form as before; it shows a key whose settings moved as one with no settings, and does not read envelopes, which are only sent to people who published a key.
 - **v1, extended** (0.32.1): `requests` and `answered` in the chat settings (§7b). No existing format changed.
 - **v1, extended** (0.32): diaries (§13: kind 30821; an entry's `diary`, `step` and `pinned`; `pinnedDiaries` in the feed's settings, §3). No existing format changed; a device before 0.32 shows a diary's entries as entries.
 

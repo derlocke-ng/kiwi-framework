@@ -64,7 +64,8 @@ export async function authenticatorSuite(env, { app }) {
     if (identity && !localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
   };
   const sk = bytesToHex(generateSecretKey());
-  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now() };
+  // one key on two devices, as a key carried over with its second secret is (what follows the key is sealed with that)
+  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now(), root: bytesToHex(generateSecretKey()) };
   const dev = (name) => device(env, name, init, { relay: env.nostrUrl, identity }, { permissions: ['clipboard-read', 'clipboard-write'] });
   const entries = (page) => page.$$eval('#codes [data-entry]', (els) => els.map((e) => e.getAttribute('data-entry')));
   const codeOf = (page, name) => page.$eval(`[data-entry="${name}"] .au-code`, (el) => el.getAttribute('data-code'));

@@ -46,7 +46,8 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
     if (identity && !localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
   };
   const sk = bytesToHex(generateSecretKey());
-  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now() };
+  // one key on two devices, as a key carried over with its second secret is (what follows the key is sealed with that)
+  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now(), root: bytesToHex(generateSecretKey()) };
   const pwned = []; // what the stand-in for Have I Been Pwned was asked
   const dev = async (name) => {
     const page = await device(env, name, init, { relay: env.nostrUrl, identity }, { permissions: ['clipboard-read', 'clipboard-write'] });

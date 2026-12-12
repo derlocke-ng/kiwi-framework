@@ -747,7 +747,15 @@ function BackupCard() {
       const events = Array.isArray(payload.events) ? payload.events : [];
       setProgress(t('session.restoring', { n: events.length }));
       for (const ev of events) await kiwi.net.db.put(ev);
-      adoptIdentity({ sk: rid.sk, pk: rid.pk, alias: rid.alias || null, accountPk: rid.accountPk || null, created: Date.now() });
+      // with its second secret, when the backup has it: what it sealed to itself since 0.33 opens only with that
+      adoptIdentity({
+        sk: rid.sk,
+        pk: rid.pk,
+        alias: rid.alias || null,
+        accountPk: rid.accountPk || null,
+        created: Date.now(),
+        ...(isHex64(rid.root) ? { root: rid.root } : {}),
+      });
       for (const ev of events) kiwi.net.sync.publish(ev).catch(() => {});
       setProgress(t('session.syncing'));
       await new Promise((r) => setTimeout(r, 1500));

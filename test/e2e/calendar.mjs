@@ -33,7 +33,8 @@ export async function calendarSuite(env, { app, dav, offered = '' }) {
     if (identity && !localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
   };
   const sk = bytesToHex(generateSecretKey());
-  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now() };
+  // one key on two devices, as a key carried over with its second secret is (what follows the key is sealed with that)
+  const identity = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now(), root: bytesToHex(generateSecretKey()) };
   const dev = (name) => device(env, name, init, { relay: env.nostrUrl, identity });
   const server = `${dav.url}/`;
   const objects = () => [...dav.objects.values()].map((o) => o.data);

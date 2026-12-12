@@ -19,6 +19,15 @@
 // takes a new account entry from anyone as the sign-up when it carries NIP-13
 // proof of work: `policy.registerPow` bits, set where the hub runs. The work is
 // done in the shared miners (pow.js) before the entry is signed.
+//
+// The second secret (0.33): 32 random bytes kept beside the key, which nothing
+// public is computed from. What a person seals to themselves (settings, the
+// boards' wallet) and their post-quantum key come from it, not from the nostr
+// key: a nostr secret key can one day be computed from its public key, and
+// then everything derived from it falls with it. A device key is made with
+// one; an account keeps it in its entry under the password, so it is added
+// when the password is in hand (a sign-in, a password change, secureAccount);
+// a key used without an account carries it along ("key second-secret").
 
 import { generateSecretKey, getPublicKey, nip19, nip49, scryptAsync, sha256, hexToBytes, bytesToHex } from './nostr.mjs';
 import { KINDS, dTag, makeAddressable, now, open, seal, sign, stamp, deriveKey, isHex64 } from './events.js';
@@ -30,14 +39,65 @@ const LEGACY_D = 'account'; // the first form's d tag: authored by the lookup ke
 const SCRYPT = { N: 2 ** 16, r: 8, p: 1, dkLen: 64 }; // ~1 s on a phone, 64 MB
 const te = new TextEncoder();
 
-/** @returns {{ sk: string, pk: string, alias: string|null, created: number }} */
+/** @returns {{ sk: string, pk: string, alias: string|null, created: number, root?: string }} */
 export function loadIdentity() {
   const saved = store.get(ID_KEY);
   if (saved?.sk && saved.pk) return saved;
   const sk = bytesToHex(generateSecretKey());
-  const id = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now() };
+  const id = { sk, pk: getPublicKey(hexToBytes(sk)), alias: null, created: Date.now(), root: newRoot() };
   saveIdentity(id);
   return id;
+}
+
+// ---- the second secret ----
+
+/** A new second secret: 32 random bytes, as hex. */
+export function newRoot() {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** A 32-byte key from the second secret for one purpose (HKDF-SHA-256, info "wjs/root/<label>"). */
+export const rootKey = (rootHex, label) => deriveKey(rootHex, `wjs/root/${label}`);
+
+/** The key for what a person seals to themselves under the second secret: settings, the boards' wallet. */
+export const selfKey2 = (rootHex) => rootKey(rootHex, 'self/v1');
+
+const rootListeners = new Set();
+
+/** Told when this device's identity gets its second secret while a page is open: fn(pk, root, previous roots). */
+export function onRoot(fn) {
+  rootListeners.add(fn);
+  return () => rootListeners.delete(fn);
+}
+
+/** Tell the modules of this page that `pk` has its second secret now (settings and the wallet move to it in place). */
+export function announceRoot(pk, root, previous = []) {
+  for (const fn of [...rootListeners]) {
+    try {
+      fn(pk, root, previous);
+    } catch {
+      /* one module's trouble is not the others' */
+    }
+  }
+}
+
+/** The second secrets this device held before the current one (see adoptRoot), newest first. */
+export const previousRoots = (identity) => (Array.isArray(identity?.prevRoots) ? identity.prevRoots.filter(isHex64) : []);
+
+/**
+ * The second secret for the identity on this device: kept beside its key, and every module on this page is told.
+ * One it takes the place of (two devices each made one; the account's wins) is kept as a previous one, so what
+ * this device sealed with it can still be opened, and sealed again with the one that counts.
+ */
+export function adoptRoot(root) {
+  const id = store.get(ID_KEY);
+  if (!id?.sk || !isHex64(root)) throw new Error('no identity, or not a second secret');
+  if (id.root === root) return id;
+  const prevRoots = [...(isHex64(id.root) ? [id.root] : []), ...previousRoots(id)].filter((r, i, all) => r !== root && all.indexOf(r) === i).slice(0, 3);
+  const next = { ...id, root, ...(prevRoots.length ? { prevRoots } : {}) };
+  saveIdentity(next);
+  announceRoot(next.pk, root, prevRoots);
+  return next;
 }
 
 export function saveIdentity(id) {
@@ -60,7 +120,8 @@ export function adoptIdentity(next) {
   const deviceKey = current?.sk && !current.alias && !current.accountPk;
   if (deviceKey && current.pk !== next.pk) {
     const prev = previousIdentities().filter((p) => p.pk !== current.pk && p.pk !== next.pk);
-    prev.push({ sk: current.sk, pk: current.pk, since: Date.now() });
+    // with its second secret: what it sealed to itself since 0.33 opens only with that
+    prev.push({ sk: current.sk, pk: current.pk, ...(isHex64(current.root) ? { root: current.root } : {}), since: Date.now() });
     store.set(PREV_KEY, prev.slice(-5));
   }
   saveIdentity(next);
@@ -132,12 +193,13 @@ export async function deriveLookup(username, password, onProgress = null) {
 /**
  * The account entry for a username and password: authored by the key it holds, at the address only the password finds.
  * `pow` bits of proof of work go on it when the hub's relay asks for them of a sign-up (onProgress gets seconds).
+ * `root`: the account's second secret, sealed beside the key.
  * @param {{ name: string, lookupPk: string, wrapKey: Uint8Array }} lookup
  * @param {string} skHex
- * @param {{ pow?: number, onProgress?: ((seconds: number) => void) | null }} [options]
+ * @param {{ pow?: number, onProgress?: ((seconds: number) => void) | null, root?: string | null }} [options]
  */
-export async function buildAccountEvent({ name, lookupPk, wrapKey }, skHex, { pow = 0, onProgress = null } = {}) {
-  const content = await seal(wrapKey, { v: 2, sk: skHex, alias: name });
+export async function buildAccountEvent({ name, lookupPk, wrapKey }, skHex, { pow = 0, onProgress = null, root = null } = {}) {
+  const content = await seal(wrapKey, { v: 2, sk: skHex, alias: name, ...(isHex64(root) ? { root } : {}) });
   if (!(pow > 0)) return makeAddressable(KINDS.ACCOUNT, lookupPk, content, skHex, [['v', '2']]);
   const pubkey = getPublicKey(hexToBytes(skHex));
   const template = { kind: KINDS.ACCOUNT, pubkey, created_at: stamp(`${KINDS.ACCOUNT}:${pubkey}:${lookupPk}`), tags: [['d', lookupPk], ['v', '2']], content };
@@ -163,8 +225,9 @@ export const accountFilters = (lookupPk) => [
 ];
 
 /**
- * @returns {Promise<{sk: string, alias: string, version: 1|2}|null>} null when the event is not ours, is
- * retired (empty), or, in today's form, was not published by the key it holds.
+ * @returns {Promise<{sk: string, alias: string, version: 1|2, root: string|null}|null>} null when the event is not
+ * ours, is retired (empty), or, in today's form, was not published by the key it holds. `root`: the account's
+ * second secret, when the entry has one.
  */
 export async function openAccountEvent(event, wrapKey) {
   if (!event?.content) return null;
@@ -173,7 +236,7 @@ export async function openAccountEvent(event, wrapKey) {
     if (!data?.sk || !isHex64(data.sk)) return null;
     const version = accountVersion(event);
     if (version === 2 && event.pubkey !== getPublicKey(hexToBytes(data.sk))) return null;
-    return { sk: data.sk, alias: data.alias, version };
+    return { sk: data.sk, alias: data.alias, version, root: isHex64(data.root) ? data.root : null };
   } catch {
     return null;
   }
@@ -209,9 +272,9 @@ export async function retireAccount(sync, { lookupPk, skHex, lookupSk = null, to
   }
 }
 
-/** An account in the first form, right after a sign-in with its password: the same entry in today's form, the first form retired. */
-export async function upgradeAccount({ sync }, lookup, skHex) {
-  const event = await buildAccountEvent(lookup, skHex);
+/** An account in the first form, right after a sign-in with its password: the same entry in today's form (with `root`, the second secret), the first form retired. */
+export async function upgradeAccount({ sync }, lookup, skHex, root = null) {
+  const event = await buildAccountEvent(lookup, skHex, { root });
   await sync.publish(event, { wait: 'one' });
   await retireAccount(sync, { lookupPk: lookup.lookupPk, skHex, lookupSk: lookup.lookupSk, today: false });
   return event;
@@ -222,10 +285,11 @@ export async function upgradeAccount({ sync }, lookup, skHex) {
  * `old` is the current entry ({ lookupPk, version }); an entry in the first form (or of unknown form) needs
  * `oldPassword` too, since only its lookup key can retire it.
  * @param {{ pool: any, sync: any }} net
- * @param {{ skHex: string, username: string, newPassword: string, oldPassword?: string|null, old?: { lookupPk: string, version: number }|null, pow?: number, onProgress?: (msg: string, params?: Record<string, unknown>) => void }} options
+ * @param {{ skHex: string, username: string, newPassword: string, oldPassword?: string|null, old?: { lookupPk: string, version: number }|null, pow?: number, root?: string|null, onProgress?: (msg: string, params?: Record<string, unknown>) => void }} options
+ *   root: the second secret this device holds; it goes into the new entry
  * @returns {Promise<{ event: object, lookupPk: string, alias: string }>}
  */
-export async function changePassword({ pool, sync }, { skHex, username, newPassword, oldPassword = null, old = null, pow = 0, onProgress = () => {} }) {
+export async function changePassword({ pool, sync }, { skHex, username, newPassword, oldPassword = null, old = null, pow = 0, root = null, onProgress = () => {} }) {
   checkPassword(newPassword);
   onProgress('account.progress.derive');
   const next = await deriveLookup(username, newPassword, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
@@ -243,7 +307,7 @@ export async function changePassword({ pool, sync }, { skHex, username, newPassw
   if (found && found.sk !== skHex) throw fail('account.error.exists', 'An account with this username and password already exists. Sign in instead, or pick a different password.');
   const work = powBits(pow);
   if (work) onProgress('account.progress.work', { s: 0 });
-  const event = await buildAccountEvent(next, skHex, { pow: work, onProgress: (s) => onProgress('account.progress.work', { s }) });
+  const event = await buildAccountEvent(next, skHex, { pow: work, root, onProgress: (s) => onProgress('account.progress.work', { s }) });
   onProgress('account.progress.publish');
   try {
     await sync.publish(event, { wait: 'one' });
@@ -265,9 +329,10 @@ export async function changePassword({ pool, sync }, { skHex, username, newPassw
  * @param {string} password
  * @param {string} skHex
  * @param {(msg: string, params?: Record<string, unknown>) => void} [onProgress]
+ * @param {{ pow?: number, root?: string|null }} [options]  root: the key's second secret, kept in the entry
  * @returns {Promise<{ event: { pubkey: string, [k: string]: any }, alias: string, lookupPk: string }>}
  */
-export async function createAccount({ pool, sync }, username, password, skHex, onProgress = () => {}, { pow = 0 } = {}) {
+export async function createAccount({ pool, sync }, username, password, skHex, onProgress = () => {}, { pow = 0, root = null } = {}) {
   checkPassword(password);
   onProgress('account.progress.derive');
   const lookup = await deriveLookup(username, password, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
@@ -277,7 +342,7 @@ export async function createAccount({ pool, sync }, username, password, skHex, o
   if (found && found.sk !== skHex) throw fail('account.error.exists', 'An account with this username and password already exists. Sign in instead, or pick a different password.');
   const work = powBits(pow);
   if (work) onProgress('account.progress.work', { s: 0 });
-  const event = await buildAccountEvent(lookup, skHex, { pow: work, onProgress: (s) => onProgress('account.progress.work', { s }) });
+  const event = await buildAccountEvent(lookup, skHex, { pow: work, root, onProgress: (s) => onProgress('account.progress.work', { s }) });
   onProgress('account.progress.publish');
   try {
     await sync.publish(event, { wait: 'one' });
@@ -289,12 +354,48 @@ export async function createAccount({ pool, sync }, username, password, skHex, o
 }
 
 /**
+ * The account's second secret, with its password in hand: the one its entry holds; when it holds none, `root`
+ * (this device's) or a new one, written into the entry. `known`: the key has shown that a second secret exists
+ * (its settings moved, or it published a post-quantum key); then a new one is refused, since it would split the
+ * account from the devices that hold the real one: one of those puts it back with a password change.
+ * @param {{ pool: any, sync: any }} net
+ * @param {{ username: string, password: string, skHex: string, root?: string|null, known?: boolean, onProgress?: (msg: string, params?: Record<string, unknown>) => void }} options
+ * @returns {Promise<{ root: string, lookupPk: string, written: boolean }>}
+ */
+export async function secureAccount({ pool, sync }, { username, password, skHex, root = null, known = false, onProgress = () => {} }) {
+  onProgress('account.progress.derive');
+  const lookup = await deriveLookup(username, password, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
+  if (!pool.online) throw fail('account.error.offline', 'No relay connected — are you online?');
+  onProgress('account.progress.ask');
+  const found = await timeout(findAccount(pool, lookup), 12_000, 'No relay answered.');
+  if (!found || found.sk !== skHex) throw fail('account.error.wrongPassword', 'That is not this account’s password.');
+  if (found.root) return { root: found.root, lookupPk: lookup.lookupPk, written: false };
+  if (!isHex64(root) && known) {
+    throw fail(
+      'account.error.rootElsewhere',
+      'This account’s second secret is on your other devices, but no longer in the account itself. Change your password on a device that is still signed in; then sign in here with the new one.',
+    );
+  }
+  const next = isHex64(root) ? root : newRoot();
+  onProgress('account.progress.publish');
+  try {
+    if (found.version === 1) await upgradeAccount({ sync }, lookup, skHex, next);
+    else await sync.publish(await buildAccountEvent(lookup, skHex, { root: next }), { wait: 'one' });
+  } catch (err) {
+    const reason = String(err?.message || err);
+    throw fail('account.error.rejected', `No relay accepted the account (${reason}).`, { reason });
+  }
+  return { root: next, lookupPk: lookup.lookupPk, written: true };
+}
+
+/**
  * @param {import('./relays.js').RelayPool} pool
  * @param {string} username
  * @param {string} password
  * @param {(msg: string, params?: Record<string, unknown>) => void} [onProgress]
- * @returns {Promise<{sk: string, pk: string, alias: string, event: object, version: 1|2, lookup: { lookupPk: string, lookupSk: string, name: string }}>}
- *   version 1 is the first form: the caller upgrades it (upgradeAccount) while it still holds the lookup key
+ * @returns {Promise<{sk: string, pk: string, alias: string, event: object, version: 1|2, root: string|null, lookup: { lookupPk: string, lookupSk: string, name: string, wrapKey: Uint8Array }}>}
+ *   version 1 is the first form: the caller upgrades it (upgradeAccount) while it still holds the lookup key;
+ *   root: the account's second secret, null when its entry has none yet (the caller adds one, see secureAccount)
  */
 export async function login(pool, username, password, onProgress = () => {}) {
   onProgress('account.progress.derive');
@@ -303,7 +404,7 @@ export async function login(pool, username, password, onProgress = () => {}) {
   onProgress('account.progress.ask');
   const found = await timeout(findAccount(pool, lookup), 12_000, 'No relay answered.');
   if (!found) throw fail('account.error.wrongLogin', 'Wrong username or password — or none of your relays knows this account.');
-  return { sk: found.sk, pk: found.pk, alias: found.alias || lookup.name, event: found.event, version: found.version, lookup };
+  return { sk: found.sk, pk: found.pk, alias: found.alias || lookup.name, event: found.event, version: found.version, root: found.root, lookup };
 }
 
 // ---- keys in other forms ----
@@ -333,6 +434,31 @@ export function importKey(text, password = '') {
 }
 
 export const exportEncrypted = (skHex, password) => nip49.encrypt(hexToBytes(skHex), password, 16);
+
+/**
+ * A key with its second secret, as one text: the key first (nsec, ncryptsec or hex), then, after a space or a new
+ * line, the second secret (64 hex characters, or an ncryptsec under the same password). The key alone is still a key.
+ * @returns {{ sk: string, root: string|null }}
+ */
+export function importFullKey(text, password = '') {
+  const parts = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length > 2) throw fail('key.error.format', 'Paste an nsec1…, ncryptsec1… or 64-character hex key.');
+  const sk = importKey(parts[0] || '', password);
+  if (parts.length < 2) return { sk, root: null };
+  let root;
+  try {
+    root = importKey(parts[1], password);
+  } catch (err) {
+    if (err?.code === 'key.error.needsPassword' || err?.code === 'key.error.wrongPassword') throw err;
+    throw fail('key.error.root', 'The second part is not a second secret: 64 hex characters, or an ncryptsec1….');
+  }
+  if (parts[1].startsWith('nsec1')) throw fail('key.error.root', 'The second part is not a second secret: 64 hex characters, or an ncryptsec1….');
+  return { sk, root };
+}
+
+/** The key and its second secret as a file's two lines, each an ncryptsec under the password (NIP-49 takes any 32 bytes). */
+export const exportFullEncrypted = (skHex, rootHex, password) =>
+  [exportEncrypted(skHex, password), ...(isHex64(rootHex) ? [exportEncrypted(rootHex, password)] : [])].join('\n');
 
 /** Key for encrypting things to yourself (wallet entries, settings). */
 export const selfKey = (skHex) => deriveKey(skHex, 'wjs/self');

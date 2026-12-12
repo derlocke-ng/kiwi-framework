@@ -33,16 +33,17 @@ export const HOW_TOPICS = [
   'audiences', // posts sealed for friends, a circle or only me; keys handed out and rotated (audiences.js)
   'caldav', // the calendar on a CalDAV server, the login in the account, reminders while a page is open (caldav.js)
   'vault', // secrets sealed with a passphrase of their own, in the account's settings (vault.js)
+  'quantum', // the second secret and the hybrid envelope in sealed notes (account.js, pq.js)
 ];
 
 /** Starting lists for each kind of app. */
 export const HOW = {
-  hub: ['encrypted', 'account', 'settings', 'relays', 'offline', 'media', 'backup'],
+  hub: ['encrypted', 'account', 'settings', 'quantum', 'relays', 'offline', 'media', 'backup'],
   boards: ['linkKeys', 'offline', 'relays', 'backup'], // shared lists and notes
   notices: ['signed', 'pow', 'expiry', 'blocks', 'spaces'], // a public noticeboard
   feed: ['audiences', 'spaces', 'media', 'friends', 'blocks', 'offline'],
   market: ['spaces', 'audiences', 'media', 'expiry', 'blocks'],
-  chat: ['privateMessages', 'friends', 'blocks', 'media', 'offline'],
+  chat: ['privateMessages', 'quantum', 'friends', 'blocks', 'media', 'offline'],
   blog: ['signed', 'media', 'offline'],
   rooms: ['direct', 'linkKeys'], // live rooms: file drops, games
   calendar: ['caldav', 'settings'], // a calendar on a CalDAV server

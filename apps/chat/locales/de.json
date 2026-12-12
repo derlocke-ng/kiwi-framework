@@ -159,5 +159,6 @@
   "chat.group.askingMany": {
     "one": "{n} Person möchte rein",
     "other": "{n} Personen möchten rein"
-  }
+  },
+  "chat.pq": "Auch gegen Quantencomputer versiegelt"
 }

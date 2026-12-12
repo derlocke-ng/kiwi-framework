@@ -1,7 +1,7 @@
 # kiwi.manifest: this app's entry for the Kiwi Network web catalog
 NAME=boards
 DESCRIPTION=Shared lists, household inventory and markdown notes across devices and friends, end-to-end encrypted
-VERSION=0.1.0
+VERSION=0.1.1
 CATEGORY=App
 COMPONENTS=web
 FRAMEWORK=kiwi-framework

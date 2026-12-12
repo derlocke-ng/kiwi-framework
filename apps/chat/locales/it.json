@@ -160,5 +160,6 @@
     "one": "{n} persona chiede di entrare",
     "other": "{n} persone chiedono di entrare",
     "many": "{n} persone chiedono di entrare"
-  }
+  },
+  "chat.pq": "Sigillato anche contro i computer quantistici"
 }
