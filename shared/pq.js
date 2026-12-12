@@ -318,13 +318,25 @@ export class PostQuantum {
     const filter = [{ kinds: [KINDS.PQ_KEY], authors: [pk] }];
     const found = (events) => events.some((e) => keyFromEvent(e));
     const told = hintsAllowed(network) ? this.pool.guestUrls?.(this.peers?.relaysOf?.(pk, network) || [], 3) || [] : [];
-    const answers = await Promise.all([
-      this.pool.fetch(filter, { network, ms: ASK_MS, until: found }).catch(() => []),
-      hintsAllowed(network) && this.pool.fetchAt ? this.pool.fetchAt(directoryRelays(), filter, { ms: ASK_MS }).catch(() => []) : [],
-      told.length && this.pool.fetchAt ? this.pool.fetchAt(told, filter, { ms: ASK_MS }).catch(() => []) : [],
-    ]);
-    for (const ev of answers.flat()) await Promise.resolve(this.db.put(ev, network)).catch(() => {});
-    for (const ev of answers.flat()) this.take(ev); // a store that hands nothing back (a test's) is no reason to miss it
+    const directory = hintsAllowed(network) && this.pool.fetchAt ? directoryRelays() : [];
+    const sources = [
+      this.pool.fetch(filter, { network, ms: ASK_MS, until: found }),
+      ...(directory.length ? [this.pool.fetchAt(directory, filter, { ms: ASK_MS })] : []),
+      ...(told.length && this.pool.fetchAt ? [this.pool.fetchAt(told, filter, { ms: ASK_MS })] : []),
+    ].map((asking) =>
+      Promise.resolve(asking)
+        .catch(() => [])
+        .then(async (events) => {
+          for (const ev of events) await Promise.resolve(this.db.put(ev, network)).catch(() => {});
+          for (const ev of events) this.take(ev); // a store that hands nothing back (a test's) is no reason to miss it
+          return found(events);
+        }),
+    );
+    // the first source that has the key is enough; without one, all have been heard
+    await new Promise((resolve) => {
+      let left = sources.length;
+      for (const source of sources) source.then((hit) => (hit || --left <= 0) && resolve(null));
+    });
   }
 
   /** My key on every network people are reached on, a moment after its relays are up; skipped while it is current. */

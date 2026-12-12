@@ -532,8 +532,10 @@ export class Groups {
     const me = String(myName || this.alias || '').slice(0, NAME);
     // the link's hints are where the group lives, and where its host reads: the knock goes there too
     if (relays.length && hintsAllowed(this.network)) this.inbox.peers?.learnRelays?.(host, this.network, relays);
-    await this.settings.set({ knocks: [...this.knocks().filter((x) => x.pub !== pub), { pub, host, invite, name: String(name || '').slice(0, NAME), myName: me, at: now(), network: this.network, relays }] });
+    // the knock goes out first and is remembered once a relay has it: "waiting" is said of a knock that was sent (the
+    // host's post-quantum key is looked up before it can be sealed, which takes a moment a person may not stay for)
     await this.inbox.sendRumor(host, KINDS.GROUP_KNOCK, { pub, invite, name: me });
+    await this.settings.set({ knocks: [...this.knocks().filter((x) => x.pub !== pub), { pub, host, invite, name: String(name || '').slice(0, NAME), myName: me, at: now(), network: this.network, relays }] });
     this.emit();
   }
 
