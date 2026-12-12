@@ -8,6 +8,8 @@ import { test } from 'node:test';
 
 const { LocalStore } = await import('../../shared/store.js');
 const { DirectMessages } = await import('../../shared/chat.js');
+const { PostQuantum, buildKeyEvent } = await import('../../shared/pq.js');
+const { announceRoot, newRoot } = await import('../../shared/account.js');
 const { Groups } = await import('../../shared/groups.js');
 const { KINDS } = await import('../../shared/events.js');
 const { callLine, changeOf, fold, mergeCall, pinsOf, reactionOf } = await import('../../shared/chatlog.js');
@@ -47,7 +49,7 @@ let dbs = 0;
 /** A person's device on the relay: its own store, the inbox, the groups. */
 async function device(r, identity = null) {
   const sk = identity?.sk || bytesToHex(generateSecretKey());
-  const id = { sk, pk: getPublicKey(hexToBytes(sk)), alias: identity?.alias || '' };
+  const id = { sk, pk: getPublicKey(hexToBytes(sk)), alias: identity?.alias || '', ...(identity?.root ? { root: identity.root } : {}) };
   const db = await LocalStore.open(`chat-test-${++dbs}`);
   const pool = { subscribe: (f, h) => r.subscribe(f, h), urlsOf: () => [], guestUrls: () => [], networkOf: () => 'hub' };
   const sync = {
@@ -58,12 +60,15 @@ async function device(r, identity = null) {
     watch() {},
   };
   const net = { db, pool, sync };
-  const dm = new DirectMessages(id, net);
+  // with a second secret: the post-quantum keys too (shared/pq.js), as the runtime gives them to the inbox
+  const pq = identity?.pq ? new PostQuantum(id, { db, pool: { ...pool, fetch: async (filters) => r.events.filter((e) => matchFilters(filters, e)) } }) : null;
+  if (pq) await pq.start();
+  const dm = new DirectMessages(id, net, { pq });
   const groups = new Groups(id, net, { inbox: dm });
   groups.friendCheck = () => true;
   await dm.start();
   await groups.start();
-  return { id, db, dm, groups, stop: () => (dm.stop(), groups.stop()) };
+  return { id, db, dm, groups, pq, stop: () => (dm.stop(), groups.stop(), pq?.stop()) };
 }
 
 const texts = (list) => list.map((m) => (m.deleted ? '(deleted)' : m.system ? `(${m.system} ${m.timer})` : m.text));
@@ -351,6 +356,68 @@ test('a link: a knock waits for the host across pages and devices, the one let i
   } finally {
     delete globalThis.localStorage;
   }
+});
+
+test('the post-quantum envelope: a conversation and a group’s keys travel in it; a device without the second secret reads once it has it', async () => {
+  const r = relay();
+  const person = (alias) => ({ sk: bytesToHex(generateSecretKey()), alias, root: newRoot(), pq: true });
+  const ada = person('Ada');
+  const bo = person('Bo');
+  const A = await device(r, ada);
+  const B = await device(r, bo);
+  // each publishes the key their second secret gives
+  for (const d of [A, B]) r.publish(buildKeyEvent((await d.pq.myKeys()).publicKey, d.id.sk));
+  const envelopes = () => r.events.filter((e) => e.kind === KINDS.GIFT_WRAP).map((w) => nip59.unwrapEvent(w, hexToBytes(w.tags.find((t) => t[0] === 'p')[1] === A.id.pk ? ada.sk : bo.sk)));
+
+  const first = await A.dm.send(B.id.pk, 'the nutrient mix: 2-1-3');
+  await until(async () => (await B.dm.messages(A.id.pk)).length === 1, 'B reads it');
+  const onB = await B.dm.messages(A.id.pk);
+  assert.equal(onB[0].text, 'the nutrient mix: 2-1-3');
+  assert.equal(onB[0].pq, 1, 'it says it came in an envelope');
+  await until(async () => (await A.dm.messages(B.id.pk)).length === 1, 'A has its own copy');
+  assert.equal((await A.dm.messages(B.id.pk))[0].pq, 1, 'which is sealed to A’s own key');
+  assert.equal(envelopes().length, 2);
+  assert.ok(envelopes().every((e) => e.kind === KINDS.PQ_ENVELOPE), 'both wraps hold an envelope: the nostr keys alone do not give the text');
+  assert.ok(!JSON.stringify(envelopes()).includes('nutrient'));
+
+  // what follows a message travels the same way
+  await B.dm.react(A.id.pk, onB[0], '👍');
+  await A.dm.edit(B.id.pk, { ...onB[0], from: A.id.pk }, 'the nutrient mix: 3-1-2');
+  await until(async () => {
+    const m = (await B.dm.messages(A.id.pk))[0];
+    return m.text === 'the nutrient mix: 3-1-2' && m.reactions.length === 1;
+  }, 'the edit and the reaction on B');
+  assert.ok(envelopes().every((e) => e.kind === KINDS.PQ_ENVELOPE));
+  assert.ok(first.id);
+
+  // a group's keys are handed out in an envelope too
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  await A.groups.invite(pub, [B.id.pk]);
+  await until(() => B.groups.invites().length === 1, 'B is invited');
+  const key = A.groups.entry(pub).k;
+  assert.ok(!JSON.stringify(envelopes()).includes(key), 'the group’s key is not under the nostr keys alone');
+
+  // Bo's other device, signed in before the account had its second secret: it cannot read, and does not give up on the wraps
+  const B2 = await device(r, { sk: bo.sk, alias: 'Bo', pq: true });
+  await tick(200);
+  assert.deepEqual(await B2.dm.messages(A.id.pk), [], 'nothing readable yet');
+  assert.equal(B2.groups.invites().length, 0);
+  // the password is entered there: the settings read the second form, the keys exist, the wraps are read (as ui/kiwi.ts does)
+  announceRoot(B2.id.pk, bo.root);
+  B2.pq.setRoot(bo.root);
+  await B2.dm.retry();
+  await until(async () => (await B2.dm.messages(A.id.pk)).length === 1, 'the conversation on the other device');
+  assert.equal((await B2.dm.messages(A.id.pk))[0].text, 'the nutrient mix: 3-1-2');
+  await until(() => B2.groups.invites().length === 1, 'and the invitation');
+
+  // someone who has not updated gets wraps as before, and is read as before
+  const C = await device(r, { alias: 'Cy' });
+  await A.dm.send(C.id.pk, 'plain as ever');
+  await until(async () => (await C.dm.messages(A.id.pk)).length === 1, 'C reads it');
+  assert.equal((await C.dm.messages(A.id.pk))[0].pq, undefined);
+  await C.dm.send(A.id.pk, 'and back');
+  await until(async () => (await A.dm.messages(C.id.pk)).length === 2, 'A reads C');
+  for (const d of [A, B, B2, C]) d.stop();
 });
 
 test('calls: a ring names its caller and a secret; steps merge into one line whatever their order', () => {

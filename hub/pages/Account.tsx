@@ -1,14 +1,19 @@
 // The account card: who you are on this device, and the sign-in / create /
 // import form. `full` adds the key export and leaves out the "open the app" button.
+// The second secret (0.33, shared/account.js) is made with a new account,
+// comes with a sign-in, is added to an account from before with its password
+// (SecondSecretBox), and is shown beside a key that is used without an account.
 import { type FormEvent, useState } from 'react';
 import {
   adoptIdentity,
+  buildAccountEvent,
   checkPassword,
   createAccount,
-  exportEncrypted,
+  exportFullEncrypted,
   forgetIdentity,
-  importKey,
+  importFullKey,
   login,
+  newRoot,
   npub,
   nsec,
   pubkeyOf,
@@ -31,12 +36,14 @@ function ExportBox() {
   const t = useT();
   const id = useIdentity();
   const [reveal, setReveal] = useState(false);
+  const [revealRoot, setRevealRoot] = useState(false);
   const [pass, setPass] = useState('');
   const secret = nsec(id.sk);
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (pass.length < 10) return toast(t('account.export.min10'), 'error');
-    download(`${DISTRIBUTION.id}-key-${id.alias || 'device'}.txt`, `${exportEncrypted(id.sk, pass)}\n`);
+    // the key, and on a second line its second secret: both under the password, both taken back by the import
+    download(`${DISTRIBUTION.id}-key-${id.alias || 'device'}.txt`, `${exportFullEncrypted(id.sk, id.root || null, pass)}\n`);
   };
   return (
     <div id="exportBox">
@@ -51,6 +58,20 @@ function ExportBox() {
             {t('common.copy')}
           </button>
         </div>
+        {id.root ? (
+          <>
+            <p className="small">{t('account.export.second')}</p>
+            <div className="copy-field">
+              <input id="rootOut" readOnly type={revealRoot ? 'text' : 'password'} value={id.root} aria-label={t('account.second.title')} />
+              <button type="button" className="btn btn-sm" data-act="reveal-root" onClick={() => setRevealRoot(!revealRoot)}>
+                {revealRoot ? t('common.hide') : t('common.show')}
+              </button>
+              <button type="button" className="btn btn-sm" data-act="copy-root" onClick={() => copyText(id.root || '', t('account.second.title'))}>
+                {t('common.copy')}
+              </button>
+            </div>
+          </>
+        ) : null}
         <form className="form" id="ncryptForm" onSubmit={save}>
           <label className="field">
             {t('account.export.downloadLabel')}
@@ -129,6 +150,66 @@ function PasswordBox() {
         <span className="progress-text">{progress}</span>
       </div>
       <p className="form-error" id="passwordError" role="alert" hidden={!error}>
+        {error}
+      </p>
+    </form>
+  );
+}
+
+/**
+ * The account's second secret: an account from before 0.33 gets it here, with its password (only the password can
+ * put it into the account's entry); one that has it says so.
+ */
+function SecondSecretBox() {
+  const kiwi = useKiwi();
+  const t = useT();
+  const id = useIdentity();
+  useKiwiTick();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [progress, setProgress] = useState('');
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setError('');
+    setBusy(true);
+    try {
+      await kiwi.secureAccount(String(new FormData(form).get('pass') || ''), (msg, params) => setProgress(has(msg) ? t(msg, params) : msg));
+      form.reset();
+      toast(t('account.second.added'), 'success');
+    } catch (err) {
+      setError(tErr(err));
+    } finally {
+      setBusy(false);
+      setProgress('');
+    }
+  };
+  if (id.root) {
+    return (
+      <div className="second-secret" id="secondSecret" data-state="ok">
+        <h3>{t('account.second.title')}</h3>
+        <p className="muted small">
+          <Icon name="shield-check" /> {t('account.second.has')}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <form className="form second-secret" id="secondSecret" data-state={kiwi.rootState()} autoComplete="on" onSubmit={submit}>
+      <h3>{t('account.second.title')}</h3>
+      <p className="muted small">{t('account.second.text')}</p>
+      <input name="username" autoComplete="username" value={id.alias || ''} readOnly hidden />
+      <label className="field">
+        {t('account.password')}
+        <input name="pass" type="password" autoComplete="current-password" required />
+      </label>
+      <div className="form-actions">
+        <button type="submit" className="btn btn-sm btn-primary" id="secondSecretBtn" disabled={busy}>
+          {t('account.second.add')}
+        </button>
+        <span className="progress-text">{progress}</span>
+      </div>
+      <p className="form-error" id="secondSecretError" role="alert" hidden={!error}>
         {error}
       </p>
     </form>
@@ -218,26 +299,43 @@ export function Account({ full = false }: { full?: boolean }) {
         if (pass !== String(f.get('pass2') || '')) throw new Error(t('account.passwordsMismatch'));
         setProgress(t('account.progress.create'));
         const pow = DISTRIBUTION.policy?.registerPow || 0; // the proof of work the hub's relay asks of a sign-up
-        const { alias, lookupPk } = await createAccount(kiwi.net, String(f.get('alias') || ''), pass, current.sk, onProgress, { pow });
-        next = { ...current, alias, accountPk: lookupPk, accountVersion: 2, since };
+        // the key's second secret goes into the entry, under the password (a key that never had one gets it now)
+        const root = current.root || newRoot();
+        const { alias, lookupPk } = await createAccount(kiwi.net, String(f.get('alias') || ''), pass, current.sk, onProgress, { pow, root });
+        next = { ...current, root, alias, accountPk: lookupPk, accountVersion: 2, since };
       } else if (mode === 'signin') {
         setProgress(t('account.progress.signIn'));
-        const { sk, pk, alias, event, version, lookup } = await login(kiwi.net.pool, String(f.get('alias') || ''), pass, onProgress);
+        const found = await login(kiwi.net.pool, String(f.get('alias') || ''), pass, onProgress);
+        const { sk, pk, alias, event, version, lookup } = found;
         await kiwi.net.db.put(event);
+        // An account from before 0.33 has no second secret in its entry: it gets one now, while the password is in
+        // hand. Not when the key shows it has one on another device (its entry lost it): a new one would split the
+        // account, so this device signs in without and asks for the real one.
+        let root: string | null = found.root;
+        const fresh = !root && !(await kiwi.hasSecondSecret(pk)) ? newRoot() : null;
         let accountVersion = version;
         if (version === 1) {
           // the first form, which only its password can retire: now, while we hold it, the entry moves to today's form
           try {
-            await upgradeAccount(kiwi.net, lookup, sk);
+            await upgradeAccount(kiwi.net, lookup, sk, root || fresh);
             accountVersion = 2;
+            root ||= fresh;
           } catch {
             /* the relays did not take it: the first form stays, and a password change asks for the current one */
           }
+        } else if (fresh) {
+          try {
+            await kiwi.net.sync.publish(await buildAccountEvent(lookup, sk, { root: fresh }), { wait: 'one' });
+            root = fresh;
+          } catch {
+            /* the relays did not take it: the account page offers it again */
+          }
         }
-        next = { sk, pk, alias, accountPk: lookup.lookupPk, accountVersion, created: Date.now(), since };
+        next = { sk, pk, alias, accountPk: lookup.lookupPk, accountVersion, created: Date.now(), since, ...(root ? { root } : {}) };
       } else {
-        const sk = importKey(String(f.get('key') || ''), pass);
-        next = { sk, pk: pubkeyOf(sk), alias: null, accountPk: null, imported: true, created: Date.now(), since };
+        // a key, and after it its second secret when it comes from another device of this hub
+        const { sk, root } = importFullKey(String(f.get('key') || ''), pass);
+        next = { sk, pk: pubkeyOf(sk), alias: null, accountPk: null, imported: true, created: Date.now(), since, ...(root ? { root } : {}) };
       }
       adoptIdentity(next);
       await kiwi.restart();
@@ -309,6 +407,7 @@ export function Account({ full = false }: { full?: boolean }) {
         </label>
         <p className="hint" id="authHint">
           {hints[mode]}
+          {mode === 'import' ? ` ${t('account.hint.importSecond')}` : ''}
         </p>
         <div className="form-actions">
           <button type="submit" className="btn btn-primary" id="authBtn" disabled={busy}>
@@ -365,6 +464,7 @@ export function Account({ full = false }: { full?: boolean }) {
             {authForm}
           </div>
         ) : null}
+        {full && id.accountPk ? <SecondSecretBox /> : null}
         {full && id.accountPk ? <PasswordBox /> : null}
         {full ? <DevicesBox /> : null}
       </>

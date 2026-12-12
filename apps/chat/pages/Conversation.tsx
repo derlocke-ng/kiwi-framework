@@ -48,6 +48,8 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
   const friend = Boolean(people?.isFriend(pk));
   const asked = Boolean(people?.outgoing().some((r: any) => r.pk === pk));
   const blocked = Boolean(blocks?.isBlocked(pk));
+  // notes to this person travel in a post-quantum envelope both ways: I have the second secret, they have published a key
+  const sealed = Boolean(kiwi.pq?.active && kiwi.pq.known(pk));
   const pinned = Boolean(groups?.pinned().includes(pk));
   const addFriend = () =>
     people
@@ -116,7 +118,14 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
       <div className="page-head">
         <BackLink href="#/" label={t('chat.back')} />
         <div className="who">
-          <h1>{name}</h1>
+          <h1>
+            {name}
+            {sealed ? (
+              <span className="pq-mark" id="pqMark" role="img" aria-label={t('chat.pq')} title={t('chat.pq')}>
+                <Icon name="shield-check" />
+              </span>
+            ) : null}
+          </h1>
           {timer || name !== fingerprint(pk) ? (
             <small className="muted">
               {timer ? (

@@ -26,9 +26,10 @@ export class People {
   /**
    * @param {{ sk: string, pk: string, alias?: string|null }} identity
    * @param {{ pool: import('./relays.js').RelayPool, db: import('./store.js').LocalStore, sync: import('./sync.js').Sync }} net
-   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any }} [options]
+   * @param {{ isBlocked?: (pk: string) => boolean, peers?: import('./peers.js').PeerNetworks | null, reach?: any, pq?: import('./pq.js').PostQuantum | null }} [options]
    *   peers: which network each person is reached on (a hub with a public area); none: the hub's
    *   reach: their inbox relays (shared/relaylists.js)
+   *   pq: the post-quantum keys (shared/pq.js); none: plain wraps
    */
   constructor(identity, net, { isBlocked = () => false, peers = null, reach = null, pq = null } = {}) {
     this.sk = identity.sk;

@@ -1058,3 +1058,15 @@ select {
 .wjs-gate-card p {
   margin: 0;
 }
+
+/* the second secret on the account page (hub/pages/Account.tsx) */
+.second-secret {
+  margin-top: 1.25rem;
+}
+
+.second-secret .icon {
+  width: 1rem;
+  height: 1rem;
+  vertical-align: -0.15rem;
+  color: var(--accent-strong);
+}

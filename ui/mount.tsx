@@ -10,6 +10,7 @@ import { Overlays } from './dialogs';
 import { KiwiContext } from './hooks';
 import { bootKiwi, type KiwiOptions } from './kiwi';
 import { NetworkGate } from './NetworkGate';
+import { SecretGate } from './SecretGate';
 import { SecureGate } from './SecureGate';
 
 export async function mountPage(Page: ComponentType, options: KiwiOptions = {}): Promise<void> {
@@ -34,6 +35,7 @@ export async function mountPage(Page: ComponentType, options: KiwiOptions = {}):
           </RequireAccount>
           <Overlays />
           <NetworkGate />
+          <SecretGate />
         </KiwiContext.Provider>
       </StrictMode>,
     );

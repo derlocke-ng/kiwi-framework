@@ -4,14 +4,25 @@
 // the hooks in hooks.ts read from the Kiwi it returns, and every change
 // that matters to the UI goes through kiwi.emit().
 
-import { changePassword as changeAccountPassword, forgetIdentity, ID_KEY, loadIdentity, saveIdentity } from '../shared/account.js';
+import {
+  adoptRoot,
+  announceRoot,
+  changePassword as changeAccountPassword,
+  forgetIdentity,
+  ID_KEY,
+  loadIdentity,
+  newRoot,
+  onRoot,
+  saveIdentity,
+  secureAccount as secureAccountEntry,
+} from '../shared/account.js';
 import { contentNetworkOf, MOUNT_IDS, networkOfPage, orderedMounts, spaceOfPage } from '../shared/apps.js';
 import { Audiences } from '../shared/audiences.js';
 import { normalizeServer } from '../shared/blossom.js';
 import { DirectMessages } from '../shared/chat.js';
 import { deviceId, deviceName } from '../shared/device.js';
 import { DISTRIBUTION } from '../shared/distribution.js';
-import { sign } from '../shared/events.js';
+import { isHex64, KINDS, sign } from '../shared/events.js';
 import { Groups } from '../shared/groups.js';
 import { iceList, loadHubConfig } from '../shared/hubconfig.js';
 import { currentLanguage, initI18n, LANGUAGES, savedLanguage, setLanguage, t } from '../shared/i18n.js';
@@ -19,9 +30,10 @@ import { BlockList } from '../shared/moderation.js';
 import { ICE_SERVERS } from '../shared/p2p.js';
 import { PeerNetworks } from '../shared/peers.js';
 import { People } from '../shared/people.js';
+import { PostQuantum } from '../shared/pq.js';
 import { hintsAllowed, RelayLists } from '../shared/relaylists.js';
 import { RelayPool, savedNetworks } from '../shared/relays.js';
-import { AccountSettings } from '../shared/settings.js';
+import { AccountSettings, migrateStray, secondForm } from '../shared/settings.js';
 import { Spaces } from '../shared/spaces.js';
 import { LocalStore } from '../shared/store.js';
 import { Sync } from '../shared/sync.js';
@@ -42,7 +54,17 @@ export interface Identity {
   created?: number;
   /** when this device took the key: a sign-out of other devices asked before this leaves it be */
   since?: number;
+  /** the second secret (shared/account.js): what the person seals to themselves and their post-quantum key come from it */
+  root?: string;
 }
+
+/**
+ * Where this device stands with the second secret: `ok` it has it; `offer` an account from before 0.33 that gets it
+ * with its password; `pending` a device key that gets one after its first sync; `needed` the key has one on another
+ * device (its settings moved, or it published a post-quantum key) and this device must be given it; `conflict` this
+ * device's does not open the key's settings.
+ */
+export type RootState = 'ok' | 'offer' | 'pending' | 'needed' | 'conflict';
 
 export interface Net {
   db: any;
@@ -92,6 +114,8 @@ export class Kiwi {
   spaces!: any;
   /** who can read what I post: friends, circles, only me; the keys others gave me (shared/audiences.js) */
   audiences!: any;
+  /** the post-quantum keys: mine from the second secret, other people's as they publish them (shared/pq.js) */
+  pq!: any;
   version = 0;
   private listeners = new Set<() => void>();
   private offSuite: (() => void) | null = null;
@@ -141,9 +165,11 @@ export class Kiwi {
     this.spaces = new Spaces(this.whole);
     this.spaces.onChange(() => this.emit());
     this.spaces.start().catch(() => {});
+    onRoot((pk: string, root: string) => this.rootArrived(pk, root)); // the runtime lives as long as its page
     await this.startSuite();
     await this.startPeople();
     this.touchDevice();
+    this.lookAfterRoot();
   }
 
   /** After a sign-in, sign-out, key import or restore: everything bound to the identity starts over. */
@@ -153,6 +179,96 @@ export class Kiwi {
     await this.startSuite();
     await this.startPeople();
     this.touchDevice();
+    this.lookAfterRoot();
+  }
+
+  // ---- the second secret (shared/account.js) ----
+
+  rootState(): RootState {
+    const id = this.identity();
+    if (id.root) return this.suite?.locked ? 'conflict' : 'ok';
+    if (this.suite?.moved || this.pq?.published) return 'needed';
+    return id.accountPk ? 'offer' : 'pending';
+  }
+
+  /**
+   * Once the relays have answered about this key: a device key without a second secret gets one (unless the key
+   * shows it has one elsewhere: then the page asks for it); with one, every namespace of settings still in the
+   * first form moves, at most once a day.
+   */
+  private lookAfterRoot(): void {
+    const suite = this.suite;
+    const pq = this.pq;
+    Promise.all([suite.synced, pq.synced])
+      .then(() => suite.applying)
+      .then(() => {
+        if (this.suite !== suite) return;
+        const id = this.identity();
+        if (id.root) return this.sweep();
+        this.emit(); // the gate looks at rootState() again
+        if (id.accountPk || !suite.answered || !pq.answered) return; // an account's comes with its password; offline: next time
+        if (suite.moved || pq.published) return; // this key has one on another device
+        adoptRoot(newRoot());
+      })
+      .catch(() => {});
+  }
+
+  /** Settings no page has open move to the second form too (shared/settings.js); looked for once a day. */
+  private sweep(force = false): void {
+    const id = this.identity();
+    if (!id.root) return;
+    const key = `wjs.root.swept.${id.pk.slice(0, 16)}`;
+    if (!force && Date.now() - (store.get(key, 0) || 0) < 86_400_000) return;
+    migrateStray(id, this.hubNet)
+      .then(() => store.set(key, Date.now()))
+      .catch(() => {});
+  }
+
+  /** The second secret is on this device now: my post-quantum key exists, and what waited for it is read. */
+  private rootArrived(pk: string, root: string): void {
+    if (pk !== this.identity().pk) return;
+    this.pq?.setRoot(root);
+    Promise.resolve()
+      .then(() => this.messages?.retry())
+      .then(() => this.people?.retry())
+      .catch(() => {})
+      .then(() => this.emit());
+    this.sweep(true);
+    this.emit();
+  }
+
+  /** Whether the relays show that `pk` has a second secret: a post-quantum key of theirs, or settings in the second form. */
+  async hasSecondSecret(pk: string): Promise<boolean> {
+    const filters = [
+      { kinds: [KINDS.PQ_KEY], authors: [pk] },
+      { kinds: [KINDS.SETTINGS], authors: [pk], '#d': [secondForm('suite')] },
+    ];
+    const found = await this.hubNet.pool.fetch(filters, { ms: 4000, until: (events: unknown[]) => events.length > 0 }).catch(() => []);
+    return found.length > 0;
+  }
+
+  /**
+   * The account's second secret, with its password: the one the account's entry holds comes to this device; an
+   * account that has none gets one (this device's, or a new one) written into its entry.
+   */
+  async secureAccount(password: string, onProgress?: (msg: string, params?: Record<string, unknown>) => void): Promise<void> {
+    const id = this.identity();
+    if (!id.alias || !id.accountPk) throw new Error('no account');
+    const known = !id.root && (this.rootState() === 'needed' || (await this.hasSecondSecret(id.pk)));
+    const { root, lookupPk } = await secureAccountEntry(this.hubNet, { username: id.alias, password, skHex: id.sk, root: id.root || null, known, onProgress });
+    saveIdentity({ ...this.identity(), accountPk: lookupPk, accountVersion: 2 });
+    adoptRoot(root);
+    this.emit();
+  }
+
+  /** A key used without an account: its second secret, pasted from the device that has it. */
+  adoptSecret(text: string): void {
+    const root = String(text || '')
+      .trim()
+      .toLowerCase();
+    if (!isHex64(root)) throw Object.assign(new Error('The second secret is 64 characters, 0–9 and a–f.'), { code: 'key.error.root' });
+    adoptRoot(root);
+    this.emit();
   }
 
   private async startSuite(): Promise<void> {
@@ -260,8 +376,17 @@ export class Kiwi {
     if (!id.alias || !id.accountPk) throw new Error('no account');
     const old = { lookupPk: id.accountPk, version: id.accountVersion || 1 };
     const pow = DISTRIBUTION.policy?.registerPow || 0; // a members' relay takes a new entry with the work it asks of a sign-up
-    const { lookupPk } = await changeAccountPassword(this.hubNet, { skHex: id.sk, username: id.alias, newPassword, oldPassword, old, pow, onProgress });
+    // the entry for the new password carries the second secret; an account that has none yet gets one now, while
+    // the password is in hand (never a new one when the key has one elsewhere: this device is given that first)
+    if (!id.root && (this.rootState() === 'needed' || (await this.hasSecondSecret(id.pk)))) {
+      throw Object.assign(new Error('Enter your password under “Second secret” first: this account has one on another device.'), {
+        code: 'account.error.rootFirst',
+      });
+    }
+    const root = id.root || newRoot();
+    const { lookupPk } = await changeAccountPassword(this.hubNet, { skHex: id.sk, username: id.alias, newPassword, oldPassword, old, pow, root, onProgress });
     saveIdentity({ ...this.identity(), accountPk: lookupPk, accountVersion: 2 });
+    if (!id.root) adoptRoot(root);
     await this.suite.set({ accountPk: lookupPk });
     this.emit();
   }
@@ -292,10 +417,15 @@ export class Kiwi {
     this.messages?.stop();
     this.groups?.stop();
     this.audiences?.stop();
+    this.pq?.stop();
     this.offBlocks?.();
     this.offConnect?.();
     const id = this.identity();
     this.peers = new PeerNetworks(id.pk, { fallback: this.network }); // someone first met on this page is reached on its network
+    // the post-quantum keys, before anything unwraps: mine with the second secret, other people's as they publish them
+    this.pq = new PostQuantum(id, this.whole, { peers: this.peers });
+    this.pq.onChange(() => this.emit());
+    await this.pq.start();
     this.reach = new RelayLists(id, this.whole.pool, { peers: this.peers });
     // my lists on every network the moment its relays are up, then at most once a day or when they change
     let listing: ReturnType<typeof setTimeout> | null = null;
@@ -307,8 +437,12 @@ export class Kiwi {
     list();
     this.blocks = await new BlockList(id, this.hubNet).start();
     const isBlocked = (pk: string) => Boolean(this.blocks.isBlocked(pk));
-    this.people = await new People(id, this.hubNet, { isBlocked, peers: this.peers, reach: this.reach }).start();
-    this.messages = new DirectMessages(id, this.hubNet, { isBlocked, peers: this.peers, reach: this.reach });
+    this.people = await new People(id, this.hubNet, { isBlocked, peers: this.peers, reach: this.reach, pq: this.pq }).start();
+    // friends' keys are kept current: a friend who gets one is sealed to from the next note on
+    const watchFriends = () => this.pq.watch((this.people?.friends?.() || []).map((f: { pk: string }) => f.pk));
+    this.people.onChange(watchFriends);
+    watchFriends();
+    this.messages = new DirectMessages(id, this.hubNet, { isBlocked, peers: this.peers, reach: this.reach, pq: this.pq });
     this.groups = new Groups(id, this.hubNet, { isBlocked, inbox: this.messages, network: this.network }); // registers for knocks and keys before the inbox replays
     this.groups.friendCheck = (pk: string) => Boolean(this.people?.isFriend(pk));
     // registers for audience keys before the inbox replays, like the groups
@@ -448,9 +582,21 @@ export async function bootKiwi({ current = 'hub', base = './', sprite = 'icons.s
   // a page shown again from the back/forward cache looks whether that happened while it was put away
   let idAtHide = '';
   const storedId = () => JSON.stringify(store.get(ID_KEY) ?? null);
+  let rootSeen = `${loadIdentity().pk}:${loadIdentity().root || ''}`;
+  onRoot((pk: string, root: string) => {
+    rootSeen = `${pk}:${root}`;
+  });
   watchStorage(
     (e) => {
-      if (e.key === ID_KEY) kiwi.restart().catch(() => {});
+      if (e.key !== ID_KEY) return;
+      kiwi
+        .restart()
+        .catch(() => {})
+        .then(() => {
+          // the second secret arrived on another page: this page's own modules (an app's settings, the wallet) move to it
+          const id = kiwi.identity();
+          if (id.root && rootSeen !== `${id.pk}:${id.root}`) announceRoot(id.pk, id.root);
+        });
     },
     {
       onHide: () => {
