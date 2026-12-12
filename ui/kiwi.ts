@@ -186,7 +186,7 @@ export class Kiwi {
 
   rootState(): RootState {
     const id = this.identity();
-    if (id.root) return this.suite?.locked ? 'conflict' : 'ok';
+    if (id.root) return this.suite?.locked || this.pq?.foreign ? 'conflict' : 'ok';
     if (this.suite?.moved || this.pq?.published) return 'needed';
     return id.accountPk ? 'offer' : 'pending';
   }

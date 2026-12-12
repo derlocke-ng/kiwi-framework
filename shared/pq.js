@@ -188,6 +188,7 @@ export class PostQuantum {
     this.listeners = new Set();
     this.doneKey = `wjs.pq.${this.pk.slice(0, 16)}`;
     this.mine = null; // my hybrid keys, once asked for
+    this.myKid = null; // their id, once they are made
     this.synced = Promise.resolve(); // start() replaces it: the relays' first answer about the keys watched
   }
 
@@ -255,6 +256,7 @@ export class PostQuantum {
     if (!isHex64(root) || root === this.root) return;
     this.root = root;
     this.mine = null;
+    this.myKid = null;
     this.opened.clear(); // what could not be opened without it is tried again
     this.announceSoon();
     this.emit();
@@ -263,7 +265,13 @@ export class PostQuantum {
   /** My hybrid keys, or null without the second secret. */
   myKeys() {
     if (!this.root) return Promise.resolve(null);
-    this.mine ||= kemKeys(this.root);
+    if (!this.mine) {
+      this.mine = kemKeys(this.root);
+      this.mine.then((keys) => {
+        this.myKid = keys.kid;
+        this.emit();
+      });
+    }
     return this.mine;
   }
 
@@ -275,6 +283,15 @@ export class PostQuantum {
   /** The key event of mine the relays or the store showed: a sign that this key has a second secret somewhere. */
   get published() {
     return this.keys.get(this.pk)?.event || null;
+  }
+
+  /**
+   * The key event of mine carries another key than this device's second secret gives: another device of this key
+   * made a second secret of its own. Neither publishes over the other; the page asks for the one to keep.
+   */
+  get foreign() {
+    const seen = this.keys.get(this.pk);
+    return Boolean(this.root && this.myKid && seen && seen.kid !== this.myKid);
   }
 
   /** A person's hybrid public key as far as this device knows it (no asking), or null. */
@@ -319,7 +336,7 @@ export class PostQuantum {
 
   async announce({ force = false } = {}) {
     const mine = await this.myKeys();
-    if (!mine) return;
+    if (!mine || this.foreign) return;
     const done = store.get(this.doneKey, {}) || {};
     const event = buildKeyEvent(mine.publicKey, this.sk);
     for (const network of Object.keys(this.pool.networks || {})) {
