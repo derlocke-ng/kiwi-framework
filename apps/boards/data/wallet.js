@@ -5,10 +5,19 @@
 // The order on the start page is the person's: pinned boards first, then
 // boards not sorted yet (newest first), then the sorted ones by `o`, which
 // syncs with each board's entry like a list item's order.
+//
+// Two forms (0.33), as the settings have (shared/settings.js): the first is
+// sealed with a key derived from the nostr key, in a slot anyone could
+// compute from a board's address; the second with a key from the person's
+// second secret, in a slot only that secret names. A device with the second
+// secret writes the second form, and moves what it finds in the first once
+// the relays have answered, leaving { moved: 2 } in the old slot. A device
+// without it keeps the boards it knows and cannot read the others until it
+// has the secret (the hub asks for it).
 
-import { KINDS, makeAddressable, seal, open, dTag, hex, supersedes } from '../../../shared/events.js';
+import { KINDS, isHex64, makeAddressable, seal, open, dTag, hex, supersedes } from '../../../shared/events.js';
 import { sha256 } from '../../../shared/nostr.mjs';
-import { selfKey } from '../../../shared/account.js';
+import { onRoot, rootKey, selfKey, selfKey2 } from '../../../shared/account.js';
 import { store } from '../../../shared/util.js';
 import { between } from '../../../shared/items.js';
 
@@ -19,14 +28,20 @@ const FILTER = (pk) => ({ kinds: [KINDS.LOADOUT_WALLET], authors: [pk] });
 
 export class Wallet {
   /**
-   * @param {{ sk: string, pk: string }} identity
+   * @param {{ sk: string, pk: string, root?: string | null }} identity  root: the second secret, when this device has it
    * @param {{ pool: any, db: any, sync: any }} net
    */
   constructor(identity, net) {
     this.net = net;
     this.sk = identity.sk;
     this.pk = identity.pk;
-    this.key = selfKey(identity.sk);
+    this.key = selfKey(identity.sk); // the first form's
+    this.root = isHex64(identity.root) ? identity.root : null;
+    this.key2 = this.root ? selfKey2(this.root) : null; // the second form's
+    this.firsts = new Map(); // slot -> what an entry in the first form says, until it has moved
+    this.seconds = new Set(); // boards that have an entry in the second form
+    this.answered = false; // the relays have answered: what is still in the first form can move
+    this.moving = Promise.resolve();
     this.cacheKey = `loadout.wallet.${this.pk.slice(0, 16)}`;
     this.localKey = `loadout.local.${this.pk.slice(0, 16)}`;
     this.entries = new Map(Object.entries(store.get(this.cacheKey, {})));
@@ -44,17 +59,71 @@ export class Wallet {
       if (ev.kind === KINDS.LOADOUT_WALLET && ev.pubkey === this.pk) this.receive(ev);
     });
     for (const ev of (await db.query([FILTER(this.pk)])).reverse()) await this.receive(ev);
-    this.sub = pool.subscribe([FILTER(this.pk)], { onevent: (ev) => db.put(ev) });
+    const arriving = [];
+    this.sub = pool.subscribe([FILTER(this.pk)], {
+      onevent: (ev) => {
+        arriving.push(Promise.resolve(db.put(ev)).catch(() => {}));
+      },
+      oneose: () => {
+        Promise.all(arriving).then(() => {
+          this.answered = true;
+          this.settle();
+        });
+      },
+    });
+    // the second secret arriving while this page is open: entries it seals are read now, the others move
+    this.offRoot = onRoot((pk, root) => {
+      if (pk === this.pk) this.adoptRoot(root).catch(() => {});
+    });
     sync.watch([this.pk]);
   }
 
   stop() {
     this.sub?.close();
     this.offStore?.();
+    this.offRoot?.();
   }
 
+  /** The first form's slot: a hash of the board's address. */
   slot(pub) {
     return hex(sha256(te.encode(`wjs/loadout/wallet|${pub}`))).slice(0, 32);
+  }
+
+  /** The second form's slot: named under the second secret, so nobody else can tell which board it is. */
+  slot2(pub) {
+    return hex(rootKey(this.root, `wallet/v1|${pub}`)).slice(0, 32);
+  }
+
+  async adoptRoot(root) {
+    if (!isHex64(root) || root === this.root) return;
+    this.root = root;
+    this.key2 = selfKey2(root);
+    this.seq = new Map(); // what this device could not open before is looked at again
+    for (const ev of (await this.net.db.query([FILTER(this.pk)])).reverse()) await this.receive(ev);
+    if (this.answered) await this.settle();
+  }
+
+  /**
+   * With the second secret, once the relays have answered: every entry still in the first form is written in the
+   * second (unless that has it already) and its old slot gets a tombstone.
+   */
+  settle() {
+    this.moving = this.moving
+      .then(async () => {
+        if (!this.key2 || !this.answered) return;
+        const { sync } = this.net;
+        for (const [slot, data] of [...this.firsts]) {
+          const entry = data.pub ? this.entries.get(data.pub) : null;
+          if (entry && !this.seconds.has(entry.pub)) {
+            this.seconds.add(entry.pub);
+            await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, this.slot2(entry.pub), await seal(this.key2, pick(entry)), this.sk));
+          }
+          this.firsts.delete(slot);
+          await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(this.key, { moved: 2, u: Date.now() }), this.sk));
+        }
+      })
+      .catch(() => {});
+    return this.moving;
   }
 
   /** The newest event per slot wins, not the last call (see Board.receive). */
@@ -64,12 +133,26 @@ export class Wallet {
     if (have && !supersedes(ev, have)) return;
     this.seq.set(slot, ev);
     let data;
+    let form = 2;
     try {
-      data = await open(this.key, ev.content);
+      if (!this.key2) throw new Error('no second secret here');
+      data = await open(this.key2, ev.content);
     } catch {
-      return;
+      form = 1;
+      try {
+        data = await open(this.key, ev.content);
+      } catch {
+        return; // sealed with a second secret this device does not have
+      }
     }
     if (this.seq.get(slot)?.id !== ev.id) return;
+    if (form === 1) {
+      if (data.moved) return void this.firsts.delete(slot); // a tombstone: the entry is in the second form
+      if (this.key2) {
+        this.firsts.set(slot, data);
+        if (this.answered) this.settle(); // a device that had not heard of the move wrote here: it moves too
+      }
+    } else if (data.pub) this.seconds.add(data.pub);
     if (data.del) {
       const pub = this.slots.get(slot);
       if (pub && this.entries.has(pub) && (this.entries.get(pub).u || 0) <= (data.u || 0)) {
@@ -122,12 +205,18 @@ export class Wallet {
     entry.added ||= Date.now();
     this.entries.set(entry.pub, entry);
     this.persist();
-    const slot = this.slot(entry.pub);
+    const { slot, key } = this.place(entry.pub);
     this.slots.set(slot, entry.pub);
+    if (this.key2) this.seconds.add(entry.pub);
     const { sync } = this.net;
-    await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(this.key, pick(entry)), this.sk));
+    await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(key, pick(entry)), this.sk));
     sync.watch([entry.pub]);
     return entry;
+  }
+
+  /** Where an entry is written: the second form with the second secret, else the first. */
+  place(pub) {
+    return this.key2 ? { slot: this.slot2(pub), key: this.key2 } : { slot: this.slot(pub), key: this.key };
   }
 
   async remove(pub) {
@@ -136,7 +225,9 @@ export class Wallet {
     this.persist();
     const { sync } = this.net;
     sync.unwatch(pub);
-    await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, this.slot(pub), await seal(this.key, { del: 1, u: Date.now() }), this.sk));
+    const { slot, key } = this.place(pub);
+    this.slots.set(slot, pub);
+    await sync.publish(makeAddressable(KINDS.LOADOUT_WALLET, slot, await seal(key, { del: 1, u: Date.now() }), this.sk));
   }
 
   localOf(pub) {

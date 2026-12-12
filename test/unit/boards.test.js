@@ -73,3 +73,92 @@ test('the start page order: pinned first, then boards not sorted yet (newest fir
   assert.equal(published.length, before + 1, 'one board, one event');
   assert.deepEqual(w.list().map((e) => e.pub), ['c', 'b', 'a', 'e', 'd']);
 });
+
+test('the wallet moves to the second secret: entries re-sealed in slots only that secret names, tombstones in the old ones', async () => {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  try {
+    const { Wallet } = await import('../../apps/boards/data/wallet.js');
+    const { announceRoot, newRoot, selfKey, selfKey2 } = await import('../../shared/account.js');
+    const { KINDS, makeAddressable, open, seal } = await import('../../shared/events.js');
+    const { bytesToHex, generateSecretKey, getPublicKey, matchFilters } = await import('../../shared/nostr.mjs');
+    const sk = bytesToHex(generateSecretKey());
+    const pk = getPublicKey(Buffer.from(sk, 'hex'));
+    const root = newRoot();
+    const relay = []; // what the relay holds
+    const device = () => {
+      const events = [];
+      const listeners = new Set();
+      const published = [];
+      const db = {
+        put: async (ev) => {
+          events.push(ev);
+          for (const fn of listeners) fn(ev, 'hub');
+        },
+        query: async (filters) => events.filter((e) => matchFilters(filters, e)),
+        subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+      };
+      const pool = {
+        subscribe: (filters, h) => {
+          setTimeout(() => {
+            for (const e of relay) if (matchFilters(filters, e)) h.onevent(e);
+            h.oneose?.('wss://r');
+          }, 5);
+          return { close() {} };
+        },
+      };
+      const sync = { publish: async (ev) => (published.push(ev), relay.push(ev), db.put(ev)), watch() {}, unwatch() {} };
+      return { net: { db, pool, sync }, published };
+    };
+    const until = async (fn) => {
+      for (let i = 0; i < 150 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+    };
+    const dOf = (ev) => ev.tags.find((t) => t[0] === 'd')[1];
+    // before 0.33: two boards kept in the first form
+    const before = device();
+    const w0 = new Wallet({ sk, pk }, before.net);
+    await w0.start();
+    await w0.upsert({ pub: PUB, w: PRIV, k: KEY, title: 'Packing', type: 'check' });
+    await w0.upsert({ pub: 'cd'.repeat(32), k: KEY, title: 'Read only', type: 'note' });
+    w0.stop();
+    assert.deepEqual(before.published.map(dOf), [w0.slot(PUB), w0.slot('cd'.repeat(32))], 'slots anyone could compute from the board’s address');
+
+    // a device with the second secret
+    mem.clear();
+    const A = device();
+    const w = new Wallet({ sk, pk, root }, A.net);
+    await w.start();
+    await until(() => A.published.length >= 4);
+    await w.moving;
+    assert.equal(A.published.length, 4, 'each entry once in the second form, each old slot a tombstone');
+    const slots2 = [w.slot2(PUB), w.slot2('cd'.repeat(32))];
+    assert.deepEqual(A.published.filter((e) => slots2.includes(dOf(e))).length, 2);
+    assert.notEqual(w.slot2(PUB), w.slot(PUB));
+    const moved = A.published.find((e) => dOf(e) === w.slot2(PUB));
+    assert.equal((await open(selfKey2(root), moved.content)).w, PRIV, 'the edit key came along');
+    await assert.rejects(open(selfKey(sk), moved.content), 'and the nostr key’s own key does not open it');
+    for (const old of A.published.filter((e) => !slots2.includes(dOf(e)))) assert.equal((await open(selfKey(sk), old.content)).moved, 2);
+    assert.deepEqual(w.list().map((e) => e.title).sort(), ['Packing', 'Read only']);
+    await w.upsert({ pub: PUB, title: 'Packing list' });
+    assert.equal(dOf(A.published.at(-1)), w.slot2(PUB), 'a change goes to the second form');
+    w.stop();
+
+    // a device without the second secret: it keeps what it knew, reads nothing new, and catches up when the secret arrives
+    mem.clear();
+    mem.set(`loadout.wallet.${pk.slice(0, 16)}`, JSON.stringify({ [PUB]: { pub: PUB, w: PRIV, k: KEY, title: 'Packing', type: 'check', u: 1 } }));
+    const B = device();
+    const wb = new Wallet({ sk, pk }, B.net);
+    await wb.start();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(wb.list().map((e) => e.title), ['Packing'], 'the tombstones remove nothing, the second form is not readable here');
+    assert.equal(B.published.length, 0);
+    announceRoot(pk, root);
+    await until(() => wb.list().length === 2);
+    assert.deepEqual(wb.list().map((e) => e.title).sort(), ['Packing list', 'Read only']);
+    assert.equal(B.published.length, 0, 'nothing left to move');
+    wb.stop();
+    assert.ok(seal && KINDS && makeAddressable);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});

@@ -29,6 +29,7 @@ export const KINDS = {
   MUTE_LIST: 10000, // NIP-51: who we block (private entries)
   RELAY_LIST: 10002, // NIP-65: the relays a person writes to and reads from, per network (shared/relaylists.js)
   INBOX_RELAYS: 10050, // NIP-17: the relays a person reads sealed notes on
+  PQ_KEY: 10790, // a person's post-quantum key (X25519 with ML-KEM-768), for what is sealed to them (shared/pq.js)
   REPORT: 1984, // NIP-56
   LABEL: 1985, // NIP-32: a space moderator marks a post 18+, an ad, or fine as it is (namespace wjs/mark, shared/social.js)
   REACTION: 7, // NIP-25: votes on DevBoard posts
@@ -55,6 +56,7 @@ export const KINDS = {
   FRIEND_REMOVE: 7803,
   SHARE: 7804,
   AUDIENCE_KEY: 7805, // to one person: the key of an audience of the writer's ({ kid, k }), shared/audiences.js
+  PQ_ENVELOPE: 7840, // in a gift wrap, in the rumor's place: the rumor sealed under a key from the reader's post-quantum key (shared/pq.js)
 };
 
 export const now = () => Math.floor(Date.now() / 1000);

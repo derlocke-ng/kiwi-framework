@@ -2,7 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyEvent, getPublicKey, hexToBytes, bytesToHex, generateSecretKey } from '../../shared/nostr.mjs';
 import { KINDS, addressOf, supersedes, stamp, observe, makeAddressable, seal, open, deriveKey, fingerprint, isHex64 } from '../../shared/events.js';
-import { deriveLookup, buildAccountEvent, openAccountEvent, importKey, nsec, npub, exportEncrypted, normalizeUsername, selfKey } from '../../shared/account.js';
+import {
+  deriveLookup,
+  buildAccountEvent,
+  openAccountEvent,
+  importKey,
+  importFullKey,
+  exportFullEncrypted,
+  newRoot,
+  rootKey,
+  selfKey2,
+  nsec,
+  npub,
+  exportEncrypted,
+  normalizeUsername,
+  selfKey,
+} from '../../shared/account.js';
 
 const sk = bytesToHex(generateSecretKey());
 const pk = getPublicKey(hexToBytes(sk));
@@ -79,7 +94,12 @@ test('account event round-trips the key and hides it from others', async () => {
   assert.equal(ev.pubkey, pk, 'authored by the key it holds, so that key can retire it');
   assert.equal(ev.tags.find((t) => t[0] === 'd')[1], lookup.lookupPk, 'at the address only the password finds');
   assert.ok(!JSON.stringify(ev).includes(sk), 'secret key is not in the clear');
-  assert.deepEqual(await openAccountEvent(ev, lookup.wrapKey), { sk, alias: 'ann', version: 2 });
+  assert.deepEqual(await openAccountEvent(ev, lookup.wrapKey), { sk, alias: 'ann', version: 2, root: null }, 'an entry from before 0.33 has no second secret');
+  // with the second secret: sealed beside the key, under the password
+  const root = newRoot();
+  const ev2 = await buildAccountEvent(lookup, sk, { root });
+  assert.ok(!JSON.stringify(ev2).includes(root), 'the second secret is not in the clear');
+  assert.deepEqual(await openAccountEvent(ev2, lookup.wrapKey), { sk, alias: 'ann', version: 2, root });
   const other = await deriveLookup('ann', 'wrong password here');
   assert.equal(await openAccountEvent(ev, other.wrapKey), null);
 });
@@ -96,4 +116,25 @@ test('key import and export forms', () => {
   assert.equal(selfKey(sk).length, 32);
   assert.equal(fingerprint(pk), `${pk.slice(0, 4)}-${pk.slice(4, 8)}-${pk.slice(8, 12)}`);
   assert.ok(isHex64(pk) && !isHex64(pk + 'a'));
+});
+
+test('the second secret: random, the root of keys of its own, and carried with a key as "key second-secret"', () => {
+  const root = newRoot();
+  assert.ok(isHex64(root));
+  assert.notEqual(newRoot(), root);
+  assert.equal(selfKey2(root).length, 32);
+  assert.notDeepEqual(selfKey2(root), selfKey(sk), 'nothing of the nostr key in it');
+  assert.notDeepEqual(rootKey(root, 'kem/v1'), selfKey2(root), 'one key per purpose');
+  assert.deepEqual(selfKey2(root), selfKey2(root));
+  assert.deepEqual(importFullKey(nsec(sk)), { sk, root: null }, 'a key alone is still a key');
+  assert.deepEqual(importFullKey(`${nsec(sk)} ${root}`), { sk, root });
+  assert.deepEqual(importFullKey(`  ${sk}\n${root}\n`), { sk, root });
+  const file = exportFullEncrypted(sk, root, 'pw for export');
+  assert.equal(file.split('\n').length, 2);
+  assert.ok(file.split('\n').every((line) => line.startsWith('ncryptsec1')));
+  assert.deepEqual(importFullKey(file, 'pw for export'), { sk, root });
+  assert.throws(() => importFullKey(file, 'nope'), /Wrong password/);
+  assert.throws(() => importFullKey(`${nsec(sk)} hello`), /second secret/);
+  assert.throws(() => importFullKey(`${nsec(sk)} ${nsec(sk)}`), /second secret/, 'a nostr key is not a second secret');
+  assert.equal(exportFullEncrypted(sk, null, 'pw for export').split('\n').length, 1);
 });

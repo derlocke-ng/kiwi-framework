@@ -322,3 +322,41 @@ The owner asked next for a full password manager, and chose: one vault with the 
 
 In 0.29 the owner asked where the SSL keys were and for "the old tool, but better": kiwi-server's ksslgen (now `lib/kiwiserver/certs.py`), one fleet CA, optionally limited by name constraints, and per-host certificates for `host` and `*.host` as privkey.pem and fullchain.pem. Vault now has a "TLS certificate" of its own in three ways (from a CA in the vault, self-signed, or a key and request for another CA whose certificate is pasted back), host and `*.host` in one step, the files under ksslgen's names with the nginx lines that use them, renewal in one tap, certificates running out within a month in the health report, name constraints on a new CA, the fleet's existing kiwiCA brought in as it is (PKCS #1 or SEC1 keys too), and the CA's certificate as PEM and DER with the steps to install it on each kind of device.
 
+### Post-quantum: a second secret and a hybrid seal (0.33, the owner's ask of December 2026)
+
+The owner asked where the project stands on post-quantum encryption, and to build what it lacks ("since this will be needed eventually").
+
+**Where it stood.** The symmetric side (AES-256-GCM, SHA-256, HKDF, scrypt) holds against a quantum computer. Every public-key part is nostr's secp256k1, which does not: the signature on each event, and the key agreement in every gift wrap (NIP-44 inside NIP-59), which carries messages, group keys, audience keys, shares, invitations and call rings. Worse for us than for a TLS connection: the keys an account seals to itself (settings, the boards' wallet) and the audience keys were derived from the nostr secret key by HKDF, and the matching public key is on every event. Whoever can one day compute a secret key from a public key reads all of that from ciphertext collected today, and on public relays collecting takes no interception: a relay hands the events to anyone who asks ("harvest now, decrypt later"). A hub inside its VPN is behind one more door, not out of reach.
+
+**What does not need fixing.** The vault's entries are under a random key wrapped only by the vault's passphrase; backups are under their passphrase. A signature cannot be forged backwards in time: that matters only once such a computer exists. TLS to the relays is the reverse proxy's (kiwi-modules' `tls_profile`; `standard` already negotiates X25519 with ML-KEM where the browser offers it), and it only covers the path: the relay keeps the sealed events, so the layer that counts is ours.
+
+**Step 1: a second secret.** A hybrid key exchange alone would not help, since its secret key would be derived from the nostr key or kept in settings sealed with a key that is. So a person gets a second root, 32 random bytes, that nothing public is computed from:
+
+- It is kept beside the key on the device. A new device key is made with one. An existing device key gets one after its first sync (unless the key's settings say another device made one already).
+- An account keeps it in its entry, sealed under the password like the key (protocol §2). Only the password can put it there or read it, so an account from before 0.33 gets it when its password is next in hand: at a sign-in, a password change, or when the person enters it on the account page ("second secret"). Every other device of the account then asks for the password once, because the settings have moved.
+- A key used without an account carries it along: the key export shows it, the import takes "key second-secret".
+- Settings move to it: the same kind at a new address (`d` = `<namespace>/2`), sealed with `HKDF(root, "wjs/root/self/v1")`. A new address, not a new version at the old one, because a device that cannot open the newest event of an address writes its stale copy back over it (that is how the settings merge). The old address gets a tombstone `{ moved: 2 }`, which takes the old ciphertext off every relay that keeps to the addressable rule, and tells a device without the secret that it needs it. Every namespace moves, also those no page has open (`migrateStray`).
+- The boards' wallet moves the same way: slots named by a keyed hash under the root (a relay can no longer test whether someone keeps a board it knows), sealed with the same key.
+
+**Step 2: a hybrid seal inside every gift wrap.** X25519 with ML-KEM-768, the pairing TLS (X25519MLKEM768) and OpenSSH (mlkem768x25519-sha256) settled on, as the X-Wing KEM (the IRTF draft with the security proof; its combiner is SHA3-256, which makes no difference to its strength). A person publishes the public key (1216 bytes) in a replaceable event signed by their nostr key (kind 10790); the secret key is `HKDF(root, "wjs/root/kem/v1")`. A sender who knows the reader's key seals the rumor under a key from one encapsulation (1120 bytes of ciphertext) and puts that envelope where the rumor was, inside the usual seal and wrap. So:
+
+- relays, the outbox, expiry, inbox relays and the sender's authenticity (the seal's signature) are what they were; reading needs nostr's key agreement broken **and** both halves of the hybrid;
+- everything that travels in a wrap is covered at once: messages, files, edits and reactions, call rings, group keys, audience keys, friend requests, shares, invitations; the writer's own copy is sealed to the writer's own key the same way;
+- a reader without a key gets today's wrap, so nothing breaks while people update; a key once seen is kept on the device and used from then on, so a relay that withholds it cannot talk a sender down;
+- a wrap this device cannot open yet (it has no second secret) is left unread, not dropped, and is read once the secret is there.
+
+The library is `@noble/post-quantum` (vendored as `shared/pq-lib.mjs`, loaded when the first wrap needs it), by the author of the curves and ciphers nostr-tools already brings. Its README says it has not been independently audited; in a hybrid, a flaw in the ML-KEM half leaves a wrap as strong as it was before. `test/unit/pq.test.js` checks the combiner against an independent computation.
+
+**What stays classical, and what that means.**
+
+- *Who writes to whom, and when.* The envelope sits inside nostr's layers, which hide the sender today. Someone who breaks those later learns sender, reader and size of each wrap, not what it says (nor its kind or exact time, which are inside the hybrid).
+- *Authenticity.* Events and seals are signed with secp256k1, and the key event binds the hybrid key to the person by such a signature. Fine until a quantum computer exists; from then on a forged key event could put an attacker in the middle of new conversations. Post-quantum signatures (ML-DSA, 3.3 KB each) and pinning keys between friends are step 4.
+- *What was sent before.* Ciphertext collected before a person updated stays under the old keys. A group's key and an audience's key handed out in classical wraps were exposed with them: a group's next re-key and step 3 close that.
+- *Audience keys* are still derived from the nostr key (step 3: derive them from the root, bump every audience's epoch once).
+- *The block list* is a NIP-51 mute list (NIP-44 to oneself), kept in that form so other clients read it.
+- *Calls.* The ring is in a hybrid wrap; the media are the browser's DTLS-SRTP, which only someone on the path can record.
+- *Other nostr clients* do not know the envelope: someone who uses the same key elsewhere reads messages from updated people only on a kiwi hub.
+
+**Cost.** A wrap grows by about 2.7 KB (the 1120-byte ciphertext through two layers of base64); a message is two wraps. Sealing takes a few milliseconds. A pairwise session key agreed once would shrink that, at the price of state that every device of both people must share; not now.
+
+**Later.** Step 3: audience keys from the root. Step 4: ML-DSA signatures on the key event and on events, keys pinned between friends, an ML-DSA option for the vault's own CA once servers take such certificates.

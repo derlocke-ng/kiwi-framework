@@ -11,7 +11,7 @@
 //   people.share('loadout', { type: 'board', url, … }, pks)   // to friends (a circle's members via membersOf)
 //   people.onShare('loadout', (share) => { …; people.consume(share.id); })
 import { KINDS, now, fingerprint, isHex64 } from './events.js';
-import { nip59, hexToBytes } from './nostr.mjs';
+import { unwrapRumor, wrapRumor } from './pq.js';
 import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
 import { AccountSettings } from './settings.js';
@@ -30,13 +30,14 @@ export class People {
    *   peers: which network each person is reached on (a hub with a public area); none: the hub's
    *   reach: their inbox relays (shared/relaylists.js)
    */
-  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null } = {}) {
+  constructor(identity, net, { isBlocked = () => false, peers = null, reach = null, pq = null } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.alias = String(identity.alias || '').slice(0, NAME);
     this.net = net;
     this.peers = peers;
     this.reach = reach;
+    this.pq = pq; // the post-quantum keys (shared/pq.js): a note goes in an envelope to someone who has one
     this.isBlocked = isBlocked;
     this.settings = new AccountSettings(identity, net, 'people');
     this.listeners = new Set();
@@ -67,6 +68,12 @@ export class People {
     this.sub?.close();
     this.offStore?.();
     this.settings.stop();
+  }
+
+  /** The second secret arrived: wraps left unread for want of it are read now. */
+  async retry() {
+    for (const ev of (await baseStore(this.net.db).query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])).reverse()) this.receive(ev);
+    await this.queue;
   }
 
   // ---- what we hold ----
@@ -213,7 +220,7 @@ export class People {
     const network = this.peers?.of(toPk) || 'hub';
     const mine = myRelays(whole(this.net.pool), network);
     const rumor = { kind, created_at: now(), tags: [['p', toPk], ...(mine.length ? [['relays', ...mine]] : [])], content: JSON.stringify(content) };
-    const wrap = nip59.wrapEvent(rumor, hexToBytes(this.sk), toPk);
+    const wrap = await (this.pq ? this.pq.wrap(rumor, toPk) : wrapRumor(rumor, this.sk, toPk));
     await whole(this.net.sync).publish(wrap, { ...(wait ? { wait: 'one' } : {}), network });
     this.reach?.deliver(toPk, network, wrap).catch(() => {});
   }
@@ -229,8 +236,10 @@ export class People {
     if (seen.includes(ev.id)) return;
     let rumor;
     try {
-      rumor = nip59.unwrapEvent(ev, hexToBytes(this.sk)); // verifies the seal's signature and that the rumor is the sealer's
-    } catch {
+      // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
+      ({ rumor } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+    } catch (err) {
+      if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
