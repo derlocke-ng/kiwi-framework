@@ -250,7 +250,9 @@ export function EntryCard({
           <span>{t('fd.review.pending', { n: waiting })}</span>
         </p>
       ) : null}
-      {unread ? (
+      {unread && !hidden ? (
+        // (a folded entry says that it is folded at once: the notice shows nothing of the entry, and an empty card
+        // for a moment, while its marks were still being read, said nothing at all)
         <div className="entry-folded entry-reading" aria-busy="true">
           <span className="spinner" />
         </div>
