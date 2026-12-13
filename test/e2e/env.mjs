@@ -239,7 +239,8 @@ export async function run(name, body, options) {
         })
         .catch(() => null);
       if (held?.length) console.error(`boards held by ${page.deviceName}: ${held.join(' ')}`);
-      if (page.wslog?.length) console.error(`sockets of ${page.deviceName}:\n  ${page.wslog.slice(-40).join('\n  ')}`);
+      // the last page's traffic and the one before it: what was sent is often on the page that was left
+      if (page.wslog?.length) console.error(`sockets of ${page.deviceName}:\n  ${page.wslog.slice(-160).join('\n  ')}`);
     }
     if (env.relayEvents) {
       const onRelay = await env.relayEvents([{ kinds: [30700, 30701, 30702, 30703] }]).catch(() => []);

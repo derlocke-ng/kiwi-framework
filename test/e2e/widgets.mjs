@@ -221,7 +221,23 @@ await run(
     await W.fill('#blockForm [name=who]', nip19.npubEncode(getPublicKey(bob)));
     await W.click('#blockForm .btn');
     await until(async () => (await texts(W, '#blockedList li')).length === 1 && !(await texts(W, '#blockedList li'))[0].includes('No one'), 'bob blocked');
+    // what the device holds of the block the moment the page shows it, and on the next page (kept: it tells a lost block from an unread one)
+    const held = (page) =>
+      page.evaluate(async () => {
+        const k = window.kiwi;
+        const lists = await k.whole.db.query([{ kinds: [10000] }]);
+        return { key: k.identity().pk.slice(0, 8), blocked: k.blocks.list().length, stored: lists.map((e) => `${e.pubkey.slice(0, 8)}@${e.created_at}`), outbox: (await k.whole.sync.outbox()).total, root: k.rootState() };
+      });
+    const atBlock = await held(W);
+    assert.equal(atBlock.stored.length, 1, `the block list is in the store when the page shows the block: ${JSON.stringify(atBlock)}`);
     await W.goto(GALLERY);
+    await W.waitForSelector(`${F} .gallery-note`, { timeout: 15000 });
+    const next = await held(W);
+    assert.deepEqual(
+      { key: next.key, blocked: next.blocked, stored: next.stored },
+      { key: atBlock.key, blocked: 1, stored: atBlock.stored },
+      `the next page has the same key and the block: before ${JSON.stringify(atBlock)}, after ${JSON.stringify(next)}, on the relay ${(await env.relayEvents([{ kinds: [10000] }])).length}`,
+    );
     await W.waitForSelector(`${F} .gallery-note`, { timeout: 15000 });
     await W.$eval(F, (el) => el.scrollIntoView());
     await W.check('#autoLoad', { force: true });
