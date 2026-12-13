@@ -48,6 +48,12 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
   const friend = Boolean(people?.isFriend(pk));
   const asked = Boolean(people?.outgoing().some((r: any) => r.pk === pk));
   const blocked = Boolean(blocks?.isBlocked(pk));
+  // their post-quantum key is looked for when the conversation opens (also when this device has one: someone who is
+  // no friend is not watched): the mark by the name says how a note would travel, and a key that changed shows
+  // before anything is written
+  useEffect(() => {
+    kiwi.pq?.refresh?.(pk).catch(() => {});
+  }, [kiwi, pk]);
   // how notes to this person travel (shared/pq.js): 'sealed', in a post-quantum envelope both ways (I have the second
   // secret, they have published a key); 'signed', and they have a signing key this device holds; 'changed', their key
   // event changed and the key known before did not sign the new one, which waits for my word

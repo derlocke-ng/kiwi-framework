@@ -1133,6 +1133,19 @@ video.mirror {
   color: #b45309;
 }
 
+/* the changed-key notice says more than a line: its button goes below the words, not beside them (on a phone the
+   words were squeezed into a column a few letters wide) */
+#keyChanged {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 0.7rem;
+}
+
+#keyChanged .btn {
+  grid-column: 2;
+  justify-self: start;
+}
+
 /* a message that came sealed but unsigned from someone whose signing key this device holds: a small mark by its time */
 .msg .meta .nosig {
   display: inline-flex;

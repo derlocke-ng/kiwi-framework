@@ -11,7 +11,7 @@ A feed on nostr: entries with photos, hashtags, likes and comments, for the comm
 | a circle | that circle's key | the circle's members, the same way |
 | only me | a key no one else is ever given | the writer's own devices |
 
-The audience keys are derived from the writer's key, so every device of theirs has them; the current one goes to each member once, as a gift-wrapped rumor (kind 7805), and a new epoch starts when someone leaves. A reader keeps the keys they were given in their encrypted account settings, so every device of theirs reads the same entries. The space key is not a secret: anyone can derive it from the address in a hub's `hub.json`. It keeps a community's entries off plain view, not from a determined reader.
+The audience keys are derived, so every device of the writer has them: until 0.34 from the writer's nostr key, since then from their second secret (each audience gets one new epoch for that; what was posted before stays readable). The current key goes to each member once, as a gift-wrapped rumor (kind 7805), in a post-quantum envelope to members who have a key for one; a new epoch starts when someone leaves, and once more the day the last member who got the key in a plain wrap has such a key. The composer says how many readers still get the key the old way. A reader keeps the keys they were given in their encrypted account settings, so every device of theirs reads the same entries. The space key is not a secret: anyone can derive it from the address in a hub's `hub.json`. It keeps a community's entries off plain view, not from a determined reader.
 
 ## What is on the wire
 

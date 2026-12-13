@@ -708,6 +708,17 @@ export class PostQuantum {
     return this.known(pk);
   }
 
+  /**
+   * The relays are asked for a person's key event although this device has one (a conversation with them opens):
+   * someone who is no friend is not watched, and a key of theirs that changed would otherwise never be seen.
+   */
+  refresh(pk) {
+    if (!isHex64(pk) || pk === this.pk) return Promise.resolve();
+    const asked = this.asked.get(pk);
+    if (!asked || Date.now() - asked.at > ASK_AGAIN) this.asked.set(pk, { at: Date.now(), done: this.ask(pk).catch(() => {}) });
+    return this.asked.get(pk).done;
+  }
+
   async ask(pk) {
     const network = this.peers?.of?.(pk) || 'hub';
     const filter = [{ kinds: [KINDS.PQ_KEY], authors: [pk] }];

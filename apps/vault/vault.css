@@ -329,6 +329,19 @@ body {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* the kind of key and, for ML-DSA-65, the note on what takes such certificates: where the field stands beside
+   another, the note goes below both, across the whole width (in the field's own column it was a few words wide
+   and stretched its neighbour) */
+.pw-keytype {
+  display: contents;
+}
+
+.pw-two > .pw-keytype > .hint {
+  grid-column: 1 / -1;
+  order: 1;
+  margin: 0;
+}
+
 .pw-more summary {
   cursor: pointer;
   color: var(--muted);
