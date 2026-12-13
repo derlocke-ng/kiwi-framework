@@ -15,6 +15,22 @@ const req = (r) =>
     r.onerror = () => reject(r.error);
   });
 
+/**
+ * A write transaction's end: resolves once it has committed. Something counts as stored only then. A request
+ * that succeeded is not on disk yet, and a page that goes away between the two loses it: until 0.33 a write
+ * resolved with its last request, a page showed "blocked" on that, went away, and the next page had no block
+ * list (CI's slower machine, every time). Take it right after the transaction is made, await it after the last
+ * request.
+ */
+const committed = (tx) => {
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error || new Error('The store did not keep the change (its transaction was aborted).'));
+  });
+  done.catch(() => {}); // a write that returns before it (nothing to store) leaves no unhandled rejection behind
+  return done;
+};
+
 /** The key of a meta entry that says when something stored goes (`what`: `e` an event, `c` a record of the chat table): sorted by the time. */
 const expKey = (at, what, id) => `exp:${String(at).padStart(12, '0')}:${what}:${id}`;
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -121,6 +137,7 @@ export class LocalStore {
     if (exp && exp <= nowS()) return 'ignored';
     // one transaction over every store touched: a request on a second transaction in between would let the first commit early
     const tx = this.db.transaction(['events', 'nets', 'outbox', 'meta'], 'readwrite');
+    const done = committed(tx);
     const os = tx.objectStore('events');
     const nets = tx.objectStore('nets');
     let replaced = null;
@@ -139,6 +156,7 @@ export class LocalStore {
     if (network && network !== 'hub') await req(nets.put({ id: event.id, net: network }));
     if (pending?.length) await this.markPending(tx.objectStore('outbox'), event.id, pending);
     if (exp) await req(tx.objectStore('meta').put({ k: expKey(exp, 'e', event.id), v: 1 }));
+    await done; // on disk: whoever is told "stored" may leave the page
     for (const fn of this.listeners) fn(event, network || 'hub');
     return 'stored';
   }
@@ -298,11 +316,13 @@ export class LocalStore {
    */
   async putMessage(message) {
     const tx = this.db.transaction(['chat', 'meta'], 'readwrite');
+    const done = committed(tx);
     const os = tx.objectStore('chat');
     const del = await req(os.get(`d:${message.id}`));
     const m = del?.by?.includes(message.from) ? erased(message) : message;
     await req(os.put(m));
     if (m.expires) await req(tx.objectStore('meta').put({ k: expKey(m.expires, 'c', m.id), v: 1 }));
+    await done; // the inbox marks the wrap as read after this: the message must be on disk by then
     for (const fn of this.chatListeners || []) fn(m);
   }
 
@@ -328,6 +348,7 @@ export class LocalStore {
    */
   async putChange(change) {
     const tx = this.db.transaction(['chat', 'meta'], 'readwrite');
+    const done = committed(tx);
     const os = tx.objectStore('chat');
     const id = `x:${change.conv}:${change.ref}`;
     if (await req(os.getKey(id))) return false;
@@ -345,6 +366,7 @@ export class LocalStore {
       for (const c of await req(os.getAll(range)))
         if (c.type === 'edit' && c.from === change.from && change.targets.includes(c.target)) await req(os.delete(c.id));
     }
+    await done;
     for (const fn of this.chatListeners || []) fn(change);
     return true;
   }
@@ -352,10 +374,12 @@ export class LocalStore {
   /** A call's line (shared/chatlog.js callLine): merged with what is known of the call so far. Resolves with the line. */
   async putCall(line) {
     const tx = this.db.transaction(['chat', 'meta'], 'readwrite');
+    const done = committed(tx);
     const os = tx.objectStore('chat');
     const merged = mergeCall(await req(os.get(line.id)), { ...line, seq: line.seq || Date.now() });
     await req(os.put(merged));
     if (merged.expires) await req(tx.objectStore('meta').put({ k: expKey(merged.expires, 'c', merged.id), v: 1 }));
+    await done;
     for (const fn of this.chatListeners || []) fn(merged);
     return merged;
   }
