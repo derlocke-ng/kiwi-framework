@@ -219,10 +219,31 @@ await run(
     await W.goto(`${env.base}settings.html`);
     await W.waitForSelector('#blockForm');
     await W.fill('#blockForm [name=who]', nip19.npubEncode(getPublicKey(bob)));
+    // the store is kept busy while the block is made, as CI's is at a page's start: its write waits behind these, so
+    // a list shown before it is stored, or a step that does not wait for it, loses the block on any machine
+    await W.evaluate(() => {
+      const db = window.kiwi.whole.db.db;
+      for (let i = 0; i < 600; i++) db.transaction(['meta'], 'readwrite').objectStore('meta').put({ k: 'test:busy', v: i });
+    });
     await W.click('#blockForm .btn');
-    await until(async () => (await texts(W, '#blockedList li')).length === 1 && !(await texts(W, '#blockedList li'))[0].includes('No one'), 'bob blocked');
+    // bob's own row, not "the list no longer says it is empty": as long as this suite exists it waited for the list not to say
+    // "No one" while the empty list says "Nobody is blocked.", so it left the page the moment it had clicked, and the
+    // block was there on the next page only as long as the store was quick (0.33's busier page start: never on CI)
+    await W.waitForSelector(`#blockedList [data-unblock="${getPublicKey(bob)}"]`, { timeout: 30000 });
+    // straight on, the moment the page shows the block: what is shown as blocked is stored (BlockList.change)
+    const pkW = await W.evaluate(() => window.kiwi.identity().pk);
     await W.goto(GALLERY);
     await W.waitForSelector(`${F} .gallery-note`, { timeout: 15000 });
+    const next = await W.evaluate(async () => {
+      const k = window.kiwi;
+      const lists = await k.whole.db.query([{ kinds: [10000] }]);
+      return { key: k.identity().pk, blocked: k.blocks.list().length, stored: lists.length, outbox: (await k.whole.sync.outbox()).total, root: k.rootState() };
+    });
+    assert.deepEqual(
+      { key: next.key, blocked: next.blocked, stored: next.stored },
+      { key: pkW, blocked: 1, stored: 1 },
+      `the next page has the same key and the block: ${JSON.stringify(next)}, on the relay ${(await env.relayEvents([{ kinds: [10000] }])).length}`,
+    );
     await W.$eval(F, (el) => el.scrollIntoView());
     await W.check('#autoLoad', { force: true });
     await W.waitForSelector(`${F} .feed-end`, { timeout: 20000 });

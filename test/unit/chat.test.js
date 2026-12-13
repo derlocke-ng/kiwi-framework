@@ -73,6 +73,42 @@ async function device(r, identity = null) {
 
 const texts = (list) => list.map((m) => (m.deleted ? '(deleted)' : m.system ? `(${m.system} ${m.timer})` : m.text));
 
+test('the store says “stored” once the transaction has committed: an event, a message, a change, a call', async () => {
+  const db = await LocalStore.open(`store-test-${Date.now()}`);
+  // what every write transaction of this store has reached when the store's answer comes
+  const states = [];
+  const open = db.db.transaction.bind(db.db);
+  let last = null;
+  db.db.transaction = (...args) => {
+    const tx = open(...args);
+    if (args[1] === 'readwrite') {
+      const mine = { done: false };
+      tx.addEventListener('complete', () => {
+        mine.done = true;
+      });
+      last = mine;
+    }
+    return tx;
+  };
+  const sk = generateSecretKey();
+  const ev = nip59.createRumor({ kind: 1, created_at: 1_800_000_000, tags: [], content: 'kept' }, sk);
+  let told = null;
+  db.subscribe(() => {
+    told = last.done;
+  });
+  assert.equal(await db.put({ ...ev, sig: 'x' }, 'hub', { pending: ['wss://r'] }), 'stored');
+  states.push(last.done);
+  assert.equal(told, true, 'whoever listens to the store hears of an event that is on disk');
+  await db.putMessage({ id: 'm1', conv: 'c', from: 'a', at: 1, text: 'hello', wrap: 'w1' });
+  states.push(last.done);
+  assert.equal(await db.putChange({ conv: 'c', ref: 'r1', type: 'pin', target: 'm1', from: 'a', at: 2 }), true);
+  states.push(last.done);
+  await db.putCall({ id: 'call:1', conv: 'c', from: 'a', at: 3, call: { id: '1', state: 'ringing' } });
+  states.push(last.done);
+  assert.deepEqual(states, [true, true, true, true], 'each answered after its transaction completed, not after its last request');
+  assert.equal(await db.put({ ...ev, sig: 'x' }, 'hub'), 'ignored', 'and what is there already needs no waiting');
+});
+
 test('reactions: NIP-25’s plus and minus read as emoji; a change names its message by the last e', () => {
   assert.equal(reactionOf('+'), '👍');
   assert.equal(reactionOf(''), '👍');
