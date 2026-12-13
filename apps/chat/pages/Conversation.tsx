@@ -48,8 +48,21 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
   const friend = Boolean(people?.isFriend(pk));
   const asked = Boolean(people?.outgoing().some((r: any) => r.pk === pk));
   const blocked = Boolean(blocks?.isBlocked(pk));
-  // notes to this person travel in a post-quantum envelope both ways: I have the second secret, they have published a key
-  const sealed = Boolean(kiwi.pq?.active && kiwi.pq.known(pk));
+  // their post-quantum key is looked for when the conversation opens (also when this device has one: someone who is
+  // no friend is not watched): the mark by the name says how a note would travel, and a key that changed shows
+  // before anything is written
+  useEffect(() => {
+    kiwi.pq?.refresh?.(pk).catch(() => {});
+  }, [kiwi, pk]);
+  // how notes to this person travel (shared/pq.js): 'sealed', in a post-quantum envelope both ways (I have the second
+  // secret, they have published a key); 'signed', and they have a signing key this device holds; 'changed', their key
+  // event changed and the key known before did not sign the new one, which waits for my word
+  const pqState: 'none' | 'sealed' | 'signed' | 'changed' = kiwi.pq?.state?.(pk) || 'none';
+  const pqText = t(pqState === 'signed' ? 'pq.signed' : pqState === 'changed' ? 'pq.keyChangedShort' : 'chat.pq');
+  const acceptKey = async () => {
+    if (!(await confirmDialog({ title: t('pq.keyAccept'), message: t('pq.keyAcceptText', { name }), confirm: t('pq.keyAccept') }))) return;
+    kiwi.pq.trust(pk).catch(toastError);
+  };
   const pinned = Boolean(groups?.pinned().includes(pk));
   const addFriend = () =>
     people
@@ -118,11 +131,11 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
       <div className="page-head">
         <BackLink href="#/" label={t('chat.back')} />
         <div className="who">
-          {sealed ? (
+          {pqState !== 'none' ? (
             <h1 className="with-mark">
               <span className="who-name">{name}</span>
-              <span className="pq-mark" id="pqMark" role="img" aria-label={t('chat.pq')} title={t('chat.pq')}>
-                <Icon name="shield-check" />
+              <span className={`pq-mark${pqState === 'changed' ? ' warn' : ''}`} id="pqMark" data-state={pqState} role="img" aria-label={pqText} title={pqText}>
+                <Icon name={pqState === 'signed' ? 'shield-check' : pqState === 'changed' ? 'shield-alert' : 'shield'} />
               </span>
             </h1>
           ) : (
@@ -153,6 +166,15 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
           <Icon name="ellipsis" />
         </button>
       </div>
+      {pqState === 'changed' && !blocked ? (
+        <div className="banner" id="keyChanged">
+          <Icon name="shield-alert" />
+          <p>{t('pq.keyChanged', { name })}</p>
+          <button type="button" className="btn btn-sm" data-act="accept-key" onClick={acceptKey}>
+            {t('pq.keyAccept')}
+          </button>
+        </div>
+      ) : null}
       {blocked ? (
         <div className="banner" id="blockedBanner">
           <Icon name="shield" />

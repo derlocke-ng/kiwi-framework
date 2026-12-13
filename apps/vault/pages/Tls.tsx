@@ -26,6 +26,7 @@ const KEY_TYPES = [
   ['rsa-2048', 'RSA 2048'],
   ['rsa-3072', 'RSA 3072'],
   ['rsa-4096', 'RSA 4096'],
+  ['ml-dsa-65', 'ML-DSA-65'], // signatures that hold against a quantum computer (shared/x509.js); not for browsers yet
 ];
 const DAYS = 825; // the longest a certificate may live for Apple's devices, as kiwi-server issues them
 
@@ -59,17 +60,26 @@ function saveBytes(name: string, bytes: Uint8Array, type: string) {
 
 function KeyTypeField({ name = 'keyType', value }: { name?: string; value: string }) {
   const t = useT();
+  const [type, setType] = useState(value);
+  // one element, so it stays one cell where the field stands beside another (the issue form's two columns)
   return (
-    <label className="field">
-      <span>{t('pw.ca.keyType')}</span>
-      <select name={name} defaultValue={value}>
-        {KEY_TYPES.map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="pw-keytype">
+      <label className="field">
+        <span>{t('pw.ca.keyType')}</span>
+        <select name={name} value={type} onChange={(e) => setType(e.target.value)}>
+          {KEY_TYPES.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+      {type === 'ml-dsa-65' ? (
+        <p className="hint" data-hint="ml-dsa">
+          <Icon name="shield-check" /> {t('pw.ca.mlDsa')}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

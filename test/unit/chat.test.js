@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 const { LocalStore } = await import('../../shared/store.js');
 const { DirectMessages } = await import('../../shared/chat.js');
-const { PostQuantum, buildKeyEvent } = await import('../../shared/pq.js');
+const { PostQuantum, buildKeyEvent, signingTags, wrapRumor } = await import('../../shared/pq.js');
 const { announceRoot, newRoot } = await import('../../shared/account.js');
 const { Groups } = await import('../../shared/groups.js');
 const { KINDS } = await import('../../shared/events.js');
@@ -401,17 +401,21 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   const bo = person('Bo');
   const A = await device(r, ada);
   const B = await device(r, bo);
-  // each publishes the key their second secret gives
-  for (const d of [A, B]) r.publish(buildKeyEvent((await d.pq.myKeys()).publicKey, d.id.sk));
+  // each publishes the keys their second secret gives: the hybrid key, and the signing key that vouches for it
+  for (const d of [A, B]) {
+    const kem = (await d.pq.myKeys()).publicKey;
+    r.publish(buildKeyEvent(kem, d.id.sk, null, await signingTags(d.id.pk, kem, await d.pq.mySigner())));
+  }
   const envelopes = () => r.events.filter((e) => e.kind === KINDS.GIFT_WRAP).map((w) => nip59.unwrapEvent(w, hexToBytes(w.tags.find((t) => t[0] === 'p')[1] === A.id.pk ? ada.sk : bo.sk)));
 
   const first = await A.dm.send(B.id.pk, 'the nutrient mix: 2-1-3');
   await until(async () => (await B.dm.messages(A.id.pk)).length === 1, 'B reads it');
   const onB = await B.dm.messages(A.id.pk);
   assert.equal(onB[0].text, 'the nutrient mix: 2-1-3');
-  assert.equal(onB[0].pq, 1, 'it says it came in an envelope');
+  assert.equal(onB[0].pq, 2, 'it says it came in an envelope, signed with Ada’s signing key');
+  assert.equal(onB[0].nosig, undefined);
   await until(async () => (await A.dm.messages(B.id.pk)).length === 1, 'A has its own copy');
-  assert.equal((await A.dm.messages(B.id.pk))[0].pq, 1, 'which is sealed to A’s own key');
+  assert.equal((await A.dm.messages(B.id.pk))[0].pq, 2, 'which is sealed to A’s own key, and signed with it');
   assert.equal(envelopes().length, 2);
   assert.ok(envelopes().every((e) => e.kind === KINDS.PQ_ENVELOPE), 'both wraps hold an envelope: the nostr keys alone do not give the text');
   assert.ok(!JSON.stringify(envelopes()).includes('nutrient'));
@@ -445,6 +449,14 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   await until(async () => (await B2.dm.messages(A.id.pk)).length === 1, 'the conversation on the other device');
   assert.equal((await B2.dm.messages(A.id.pk))[0].text, 'the nutrient mix: 3-1-2');
   await until(() => B2.groups.invites().length === 1, 'and the invitation');
+
+  // an envelope in Ada's name without her signature (a device of hers on 0.33; or, one day, someone who forges
+  // nostr's signatures): read, and marked as unsigned, because Bo's device holds a signing key of hers
+  const unsigned = nip59.createRumor({ kind: KINDS.CHAT_MESSAGE, created_at: Math.floor(Date.now() / 1000) + 5, tags: [['p', B.id.pk]], content: 'no signature on this one' }, hexToBytes(ada.sk));
+  r.publish(await wrapRumor(unsigned, ada.sk, B.id.pk, (await B.pq.myKeys()).publicKey));
+  await until(async () => (await B.dm.messages(A.id.pk)).some((m) => m.text === 'no signature on this one'), 'B reads the unsigned one');
+  const marked = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'no signature on this one');
+  assert.deepEqual({ pq: marked.pq, nosig: marked.nosig }, { pq: 1, nosig: 1 });
 
   // someone who has not updated gets wraps as before, and is read as before
   const C = await device(r, { alias: 'Cy' });

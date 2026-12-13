@@ -302,5 +302,6 @@
   "pw.tls.wildcardText": "Eén certificaat voor de host en al zijn subdomeinen, zoals kiwi-server ze uitgeeft: cloud.host, mail.host, …",
   "ca.error.encryptedKey": "Deze sleutel is versleuteld: open hem eerst met openssl pkey -in key.pem -out plain.pem.",
   "ca.error.notCa": "Dat certificaat is niet van een CA.",
-  "ca.error.noCa": "Kies een CA, of maak er eerst een."
+  "ca.error.noCa": "Kies een CA, of maak er eerst een.",
+  "pw.ca.mlDsa": "ML-DSA-65-handtekeningen houden stand tegen kwantumcomputers. OpenSSL 3.5 en wat daarop is gebouwd aanvaarden zulke certificaten (diensten in je eigen netwerk, curl, nginx). Browsers nog niet."
 }

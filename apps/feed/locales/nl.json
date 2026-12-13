@@ -163,5 +163,6 @@
   "fd.unpinnedDone": "Losgemaakt",
   "fd.person.diaries": "Dagboeken",
   "fd.error.noTitle": "Een dagboek heeft een titel nodig.",
-  "fd.how.2": "Een dagboek is een eigen bericht met een titel, een paar regels en een omslag, verzegeld voor zijn lezers zoals een bericht. Elk bericht erin noemt het dagboek en zijn stap in zijn eigen zegel, dus relays zien niet welke berichten bij elkaar horen of wat erin staat; wie het dagboek leest, zet ze op volgorde. Wat je vastzet staat bovenaan je profiel; de dagboeken die je vastzet in het tabblad Dagboeken zijn alleen voor jou."
+  "fd.how.2": "Een dagboek is een eigen bericht met een titel, een paar regels en een omslag, verzegeld voor zijn lezers zoals een bericht. Elk bericht erin noemt het dagboek en zijn stap in zijn eigen zegel, dus relays zien niet welke berichten bij elkaar horen of wat erin staat; wie het dagboek leest, zet ze op volgorde. Wat je vastzet staat bovenaan je profiel; de dagboeken die je vastzet in het tabblad Dagboeken zijn alleen voor jou.",
+  "fd.aud.plain": "{plain} van de {readers} lezers hebben nog niet bijgewerkt: de sleutel van deze berichten bereikt hen op de oude manier, niet verzegeld tegen kwantumcomputers."
 }

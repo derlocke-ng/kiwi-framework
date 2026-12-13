@@ -6,7 +6,12 @@
 // was made; a self-signed certificate; a key and a request for another CA. Keys
 // come in as PKCS #8, PKCS #1 (RSA) or SEC1 (EC), as openssl writes them.
 // ECDSA (P-256, P-384) and RSA (2048 to 4096 bits) keys; SHA-256 (or SHA-384
-// with P-384) signatures. The vault keeps the keys; nothing of them goes
+// with P-384) signatures. Since 0.34 also ML-DSA-65 (FIPS 204), for a CA and
+// for the certificates it issues: signatures that hold against a quantum
+// computer (RFC 9881: the key as its 32-byte seed in PKCS #8, pure ML-DSA
+// with no context, the vendored library of shared/pq.js, since WebCrypto has
+// no such keys everywhere). OpenSSL 3.5 and what is built on it take them;
+// browsers do not yet. The vault keeps the keys; nothing of them goes
 // anywhere else.
 //
 //   const ca = await createCA({ cn: 'Example Root CA', o: 'Example' });
@@ -155,6 +160,7 @@ const OID = {
   ecdsaSha256: '1.2.840.10045.4.3.2',
   ecdsaSha384: '1.2.840.10045.4.3.3',
   rsaSha256: '1.2.840.113549.1.1.11',
+  mlDsa65: '2.16.840.1.101.3.4.3.18', // id-ml-dsa-65: the key's algorithm and the signature's, no parameters
   cn: '2.5.4.3',
   c: '2.5.4.6',
   l: '2.5.4.7',
@@ -173,7 +179,38 @@ const OID = {
   extensionRequest: '1.2.840.113549.1.9.14',
 };
 
-export const KEY_TYPES = ['ec-p256', 'ec-p384', 'rsa-2048', 'rsa-3072', 'rsa-4096'];
+export const KEY_TYPES = ['ec-p256', 'ec-p384', 'rsa-2048', 'rsa-3072', 'rsa-4096', 'ml-dsa-65'];
+const ML_DSA = 'ML-DSA-65';
+const ML_DSA_SEED = 32;
+const ML_DSA_SECRET = 4032;
+
+let pq = null;
+/** The vendored ML-DSA-65 (shared/pq-lib.mjs), loaded when such a key is made or used. */
+const mlDsa = async () => {
+  pq ||= import('./pq-lib.mjs');
+  return (await pq).mldsa65;
+};
+
+/** The public key's bytes in a SubjectPublicKeyInfo (the BIT STRING without its count of unused bits). */
+const spkiKey = (spki) => children(readTlv(spki).value)[1].value.subarray(1);
+const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * An ML-DSA-65 secret key from its PKCS #8 (RFC 9881): the seed alone (as this module writes it), the expanded key
+ * alone, or both, as OpenSSL writes them.
+ */
+async function mlDsaSecret(pkcs8) {
+  const ml = await mlDsa();
+  const key = children(readTlv(pkcs8).value)[2];
+  const inner = key && readTlv(key.value);
+  if (inner?.tag === 0x80 && inner.value.length === ML_DSA_SEED) return ml.keygen(inner.value).secretKey;
+  if (inner?.tag === 0x04 && inner.value.length === ML_DSA_SECRET) return inner.value;
+  if (inner?.tag === 0x30) {
+    const seed = children(inner.value).find((x) => x.tag === 0x04 && x.value.length === ML_DSA_SEED);
+    if (seed) return ml.keygen(seed.value).secretKey;
+  }
+  throw Object.assign(new Error('Not an ML-DSA-65 key'), { code: 'ca.error.notKey' });
+}
 
 const genParams = (type) =>
   type.startsWith('ec-')
@@ -181,7 +218,10 @@ const genParams = (type) =>
     : { name: 'RSASSA-PKCS1-v1_5', modulusLength: Number(type.split('-')[1]), publicExponent: Uint8Array.from([1, 0, 1]), hash: 'SHA-256' };
 
 const signParams = (alg) => (alg.name === 'ECDSA' ? { name: 'ECDSA', hash: alg.namedCurve === 'P-384' ? 'SHA-384' : 'SHA-256' } : { name: 'RSASSA-PKCS1-v1_5' });
-const sigAlgId = (alg) => seq(oid(alg.name === 'ECDSA' ? (alg.namedCurve === 'P-384' ? OID.ecdsaSha384 : OID.ecdsaSha256) : OID.rsaSha256), ...(alg.name === 'ECDSA' ? [] : [nullDer]));
+const sigAlgId = (alg) =>
+  alg.name === ML_DSA
+    ? seq(oid(OID.mlDsa65))
+    : seq(oid(alg.name === 'ECDSA' ? (alg.namedCurve === 'P-384' ? OID.ecdsaSha384 : OID.ecdsaSha256) : OID.rsaSha256), ...(alg.name === 'ECDSA' ? [] : [nullDer]));
 
 /** WebCrypto's ECDSA signature (r ‖ s) as X.509 wants it: SEQUENCE { INTEGER r, INTEGER s }. */
 function ecdsaDer(raw) {
@@ -192,6 +232,14 @@ function ecdsaDer(raw) {
 /** A new key pair; the private key as PKCS #8 PEM, the public key's SubjectPublicKeyInfo. */
 export async function newKey(type = 'ec-p256') {
   if (!KEY_TYPES.includes(type)) throw new Error(`Unknown key type ${type}`);
+  if (type === 'ml-dsa-65') {
+    // the key is its seed: 32 random bytes, from which the key pair is made again wherever it is used
+    const ml = await mlDsa();
+    const seed = crypto.getRandomValues(new Uint8Array(ML_DSA_SEED));
+    const { publicKey, secretKey } = ml.keygen(seed);
+    const algId = seq(oid(OID.mlDsa65));
+    return { type, keyPem: pem('PRIVATE KEY', seq(int(0), algId, octets(ctxPrim(0, seed)))), spki: seq(algId, bits(publicKey)), privateKey: { algorithm: { name: ML_DSA }, secretKey } };
+  }
   const pair = await crypto.subtle.generateKey(genParams(type), true, ['sign', 'verify']);
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
   const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
@@ -210,18 +258,22 @@ function spkiAlgorithm(spki) {
     throw Object.assign(new Error('Unsupported curve'), { code: 'ca.error.keyType' });
   }
   if (k === OID.rsaEncryption) return { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+  if (k === OID.mlDsa65) return { name: ML_DSA };
   throw Object.assign(new Error('Unsupported key'), { code: 'ca.error.keyType' });
 }
 
-/** A signing key from its PKCS #8 PEM. */
+/** A signing key from its PKCS #8 PEM: WebCrypto's, or for ML-DSA-65 { algorithm, secretKey } (sign takes both). */
 export async function importSigningKey(keyPem, spki) {
   const p = unpem(keyPem, 'PRIVATE KEY');
   if (!p) throw Object.assign(new Error('Not a PKCS #8 key'), { code: 'ca.error.notKey' });
-  return crypto.subtle.importKey('pkcs8', p.der, spkiAlgorithm(spki), false, ['sign']);
+  const alg = spkiAlgorithm(spki);
+  if (alg.name === ML_DSA) return { algorithm: alg, secretKey: await mlDsaSecret(p.der) };
+  return crypto.subtle.importKey('pkcs8', p.der, alg, false, ['sign']);
 }
 
 async function sign(privateKey, data) {
   const alg = privateKey.algorithm;
+  if (alg.name === ML_DSA) return (await mlDsa()).sign(data, privateKey.secretKey); // pure ML-DSA, no context: as X.509 has it
   const sig = new Uint8Array(await crypto.subtle.sign(signParams(alg), privateKey, data));
   return alg.name === 'ECDSA' ? ecdsaDer(sig) : sig;
 }
@@ -341,7 +393,7 @@ async function makeCert(o) {
   const subjectName = o.subject instanceof Uint8Array ? o.subject : name(o.subject);
   const ski = await keyId(o.spki);
   const aki = o.issuerSpki ? await keyId(o.issuerSpki) : ski;
-  const rsa = spkiAlgorithm(o.spki).name !== 'ECDSA';
+  const rsa = spkiAlgorithm(o.spki).name === 'RSASSA-PKCS1-v1_5'; // an RSA key also carries key encipherment; the others only sign
   const exts = [
     ext(OID.basicConstraints, true, o.ca ? seq(bool(true), ...(o.pathLen != null ? [int(o.pathLen)] : [])) : seq()),
     keyUsage(o.ca ? [0, 5, 6] : rsa ? [0, 2] : [0]),
@@ -505,6 +557,7 @@ function readTime(e) {
 function keyTypeOf(spki) {
   const alg = spkiAlgorithm(spki);
   if (alg.name === 'ECDSA') return alg.namedCurve === 'P-384' ? 'ec-p384' : 'ec-p256';
+  if (alg.name === ML_DSA) return 'ml-dsa-65';
   const [, pub] = children(readTlv(spki).value);
   const [n] = children(readTlv(pub.value.subarray(1)).value);
   const bytes = n.value[0] === 0 ? n.value.length - 1 : n.value.length;
@@ -561,10 +614,15 @@ export async function describe(certPem, keyPem = '') {
     let ok = false;
     try {
       const signer = await importSigningKey(importKey(keyPem), spki);
-      const probe = te.encode('kiwi-vault key check');
-      const sig = new Uint8Array(await crypto.subtle.sign(signParams(signer.algorithm), signer, probe));
-      const pub = await crypto.subtle.importKey('spki', spki, spkiAlgorithm(spki), false, ['verify']);
-      ok = await crypto.subtle.verify(signParams(signer.algorithm), pub, sig, probe);
+      if (signer.algorithm.name === ML_DSA) {
+        // the certificate's key is the one this secret key gives
+        ok = sameBytes((await mlDsa()).getPublicKey(signer.secretKey), spkiKey(spki));
+      } else {
+        const probe = te.encode('kiwi-vault key check');
+        const sig = new Uint8Array(await crypto.subtle.sign(signParams(signer.algorithm), signer, probe));
+        const pub = await crypto.subtle.importKey('spki', spki, spkiAlgorithm(spki), false, ['verify']);
+        ok = await crypto.subtle.verify(signParams(signer.algorithm), pub, sig, probe);
+      }
     } catch {
       ok = false;
     }
@@ -576,33 +634,8 @@ export async function describe(certPem, keyPem = '') {
 
 // ---- certificate signing requests ----
 
-/**
- * What a PKCS #10 request asks for: its subject (DER, or the parts as an object), key and SANs; its signature checked.
- * @param {string} csrPem
- */
-export async function readCsr(csrPem) {
-  const p = unpem(csrPem);
-  if (!p || !/CERTIFICATE REQUEST/.test(p.label)) throw Object.assign(new Error('Not a certificate signing request'), { code: 'ca.error.notCsr' });
-  const [info, algId, sig] = children(readTlv(p.der).value);
-  const [, subject, spki, attrs] = children(info.value);
-  // the request is signed with its own key: proof that whoever asks holds it
-  const alg = spkiAlgorithm(spki.raw);
-  const pub = await crypto.subtle.importKey('spki', spki.raw, alg, false, ['verify']);
-  let signature = sig.value.subarray(1);
-  if (alg.name === 'ECDSA') {
-    const [r, s] = children(readTlv(signature).value);
-    const size = alg.namedCurve === 'P-384' ? 48 : 32;
-    const fix = (v) => {
-      const t = v.value[0] === 0 ? v.value.subarray(1) : v.value;
-      const out = new Uint8Array(size);
-      out.set(t, size - t.length);
-      return out;
-    };
-    signature = cat([fix(r), fix(s)]);
-  }
-  const hash = oidString(children(algId.value)[0].value) === OID.ecdsaSha384 ? 'SHA-384' : 'SHA-256';
-  const ok = await crypto.subtle.verify(alg.name === 'ECDSA' ? { name: 'ECDSA', hash } : { name: 'RSASSA-PKCS1-v1_5' }, pub, signature, info.raw);
-  if (!ok) throw Object.assign(new Error('The request’s signature does not hold'), { code: 'ca.error.badCsr' });
+/** The names a request asks for (its extensionRequest's subjectAltName). */
+function csrNames(attrs) {
   const san = { dns: [], ips: [], emails: [] };
   if (attrs && attrs.tag === 0xa0) {
     for (const attr of children(attrs.value)) {
@@ -621,5 +654,45 @@ export async function readCsr(csrPem) {
       }
     }
   }
-  return { subject: subject.raw, spki: spki.raw, san };
+  return san;
+}
+
+/**
+ * What a PKCS #10 request asks for: its subject (DER, or the parts as an object), key and SANs; its signature checked.
+ * @param {string} csrPem
+ */
+export async function readCsr(csrPem) {
+  const p = unpem(csrPem);
+  if (!p || !/CERTIFICATE REQUEST/.test(p.label)) throw Object.assign(new Error('Not a certificate signing request'), { code: 'ca.error.notCsr' });
+  const [info, algId, sig] = children(readTlv(p.der).value);
+  const [, subject, spki, attrs] = children(info.value);
+  // the request is signed with its own key: proof that whoever asks holds it
+  const alg = spkiAlgorithm(spki.raw);
+  let signature = sig.value.subarray(1);
+  if (alg.name === ML_DSA) {
+    let held = false;
+    try {
+      held = (await mlDsa()).verify(signature, info.raw, spkiKey(spki.raw));
+    } catch {
+      held = false;
+    }
+    if (!held) throw Object.assign(new Error('The request’s signature does not hold'), { code: 'ca.error.badCsr' });
+    return { subject: subject.raw, spki: spki.raw, san: csrNames(attrs) };
+  }
+  const pub = await crypto.subtle.importKey('spki', spki.raw, alg, false, ['verify']);
+  if (alg.name === 'ECDSA') {
+    const [r, s] = children(readTlv(signature).value);
+    const size = alg.namedCurve === 'P-384' ? 48 : 32;
+    const fix = (v) => {
+      const t = v.value[0] === 0 ? v.value.subarray(1) : v.value;
+      const out = new Uint8Array(size);
+      out.set(t, size - t.length);
+      return out;
+    };
+    signature = cat([fix(r), fix(s)]);
+  }
+  const hash = oidString(children(algId.value)[0].value) === OID.ecdsaSha384 ? 'SHA-384' : 'SHA-256';
+  const ok = await crypto.subtle.verify(alg.name === 'ECDSA' ? { name: 'ECDSA', hash } : { name: 'RSASSA-PKCS1-v1_5' }, pub, signature, info.raw);
+  if (!ok) throw Object.assign(new Error('The request’s signature does not hold'), { code: 'ca.error.badCsr' });
+  return { subject: subject.raw, spki: spki.raw, san: csrNames(attrs) };
 }

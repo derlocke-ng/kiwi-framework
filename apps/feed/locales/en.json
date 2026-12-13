@@ -163,5 +163,6 @@
   "fd.unpinnedDone": "Unpinned",
   "fd.person.diaries": "Diaries",
   "fd.error.noTitle": "A diary needs a title.",
-  "fd.how.2": "A diary is an entry of its own with a title, a few lines about it and a cover, sealed to its readers like an entry. Each entry in it names the diary and its step inside its own seal, so relays see neither which entries belong together nor what they say; whoever reads the diary puts them in order. What you pin goes to the top of your profile; the diaries you pin in the Diaries tab are for you alone."
+  "fd.how.2": "A diary is an entry of its own with a title, a few lines about it and a cover, sealed to its readers like an entry. Each entry in it names the diary and its step inside its own seal, so relays see neither which entries belong together nor what they say; whoever reads the diary puts them in order. What you pin goes to the top of your profile; the diaries you pin in the Diaries tab are for you alone.",
+  "fd.aud.plain": "{plain} of {readers} readers have not updated yet: the key to these entries reaches them the old way, not sealed against quantum computers."
 }

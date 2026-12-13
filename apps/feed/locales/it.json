@@ -166,5 +166,6 @@
   "fd.unpinnedDone": "Tolto",
   "fd.person.diaries": "Diari",
   "fd.error.noTitle": "Un diario ha bisogno di un titolo.",
-  "fd.how.2": "Un diario è una voce a sé con un titolo, qualche riga e una copertina, sigillata per i suoi lettori come una voce. Ogni voce al suo interno nomina il diario e il suo passo dentro il proprio sigillo, così i relay non vedono quali voci stanno insieme né cosa dicono; chi legge il diario le mette in ordine. Ciò che fissi va in cima al tuo profilo; i diari che fissi nella scheda Diari sono solo per te."
+  "fd.how.2": "Un diario è una voce a sé con un titolo, qualche riga e una copertina, sigillata per i suoi lettori come una voce. Ogni voce al suo interno nomina il diario e il suo passo dentro il proprio sigillo, così i relay non vedono quali voci stanno insieme né cosa dicono; chi legge il diario le mette in ordine. Ciò che fissi va in cima al tuo profilo; i diari che fissi nella scheda Diari sono solo per te.",
+  "fd.aud.plain": "{plain} lettori su {readers} non hanno ancora aggiornato: la chiave di queste voci li raggiunge per la vecchia via, non sigillata contro i computer quantistici."
 }

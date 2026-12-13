@@ -77,6 +77,62 @@ test('a change made on a page that went away before it was published goes out fr
   assert.equal((await read(next.published[0])).lang, 'de', 'and publishes it');
 });
 
+test('two changes one after the other: the second is not lost when the page goes away while the first is being stored', async () => {
+  mem.clear();
+  const patchKey = `wjs.settings.suite.${pk.slice(0, 16)}.patch`;
+  const A = device();
+  // a store that takes its time: the test says when each publish is done
+  const held = [];
+  A.net.sync.publish = (ev) => new Promise((resolve) => held.push(() => (A.published.push(ev), A.net.db.put(ev).then(resolve))));
+  const s = await new AccountSettings(id, A.net, 'suite').start();
+  A.eose();
+  await s.synced;
+  s.set({ devices: { a: { name: 'A', seen: 1 } } }).catch(() => {}); // the device records itself the moment the relays answered
+  await until(() => held.length === 1);
+  s.set({ alias: 'ada', accountPk: 'f'.repeat(64) }).catch(() => {}); // and a moment later the account is named (a sign-in does both)
+  assert.deepEqual(Object.keys(JSON.parse(mem.get(patchKey))).sort(), ['accountPk', 'alias', 'devices'], 'what no stored event carries yet is all in localStorage');
+  held.shift()(); // the first is stored
+  await until(() => held.length === 1); // the second is on its way, one after the other
+  assert.deepEqual(Object.keys(JSON.parse(mem.get(patchKey))).sort(), ['accountPk', 'alias'], 'the second change is still there: it is not stored yet');
+  assert.deepEqual(Object.keys(await read(A.published[0])).sort(), ['devices', 'u']);
+  // the page goes away here (the second publish never ends); the next page finds the change and publishes it
+  const next = device();
+  next.relay(A.published[0]);
+  await next.net.db.put(A.published[0]);
+  const s2 = await new AccountSettings(id, next.net, 'suite').start();
+  assert.equal(s2.get('alias'), 'ada', 'shown at once');
+  next.eose();
+  await until(() => next.published.length === 1);
+  const sent = await read(next.published[0]);
+  assert.equal(sent.alias, 'ada', 'the account’s name reaches the settings after all');
+  assert.deepEqual(sent.devices, { a: { name: 'A', seen: 1 } }, 'on top of what the first page stored');
+  await until(() => !mem.has(patchKey));
+  assert.equal(mem.has(patchKey), false, 'nothing waits any more');
+});
+
+test('a change whose publish fails waits again, and goes out with the next one', async () => {
+  mem.clear();
+  const patchKey = `wjs.settings.suite.${pk.slice(0, 16)}.patch`;
+  const A = device();
+  const real = A.net.sync.publish;
+  let fail = true;
+  A.net.sync.publish = async (ev) => {
+    if (fail) throw new Error('the store is full');
+    return real(ev);
+  };
+  const s = await new AccountSettings(id, A.net, 'suite').start();
+  A.eose();
+  await assert.rejects(s.set({ lang: 'de' }), /store is full/);
+  assert.equal(s.get('lang'), 'de', 'still shown');
+  assert.deepEqual(JSON.parse(mem.get(patchKey)), { lang: 'de' }, 'and still waiting');
+  fail = false;
+  await s.set({ theme: 'dark' });
+  assert.equal(A.published.length, 1);
+  const sent = await read(A.published[0]);
+  assert.deepEqual({ lang: sent.lang, theme: sent.theme }, { lang: 'de', theme: 'dark' });
+  assert.equal(mem.has(patchKey), false);
+});
+
 test('a slow store: the relays’ answer counts once their events are stored and read, so a change does not go out over them', async () => {
   mem.clear();
   const B = device();

@@ -7,7 +7,7 @@
 import { type FormEvent, useState } from 'react';
 import { tErr } from '../../../shared/i18n.js';
 import { Icon } from '../../../ui/components';
-import { useSpace, useT } from '../../../ui/hooks';
+import { useAudiences, useSpace, useT } from '../../../ui/hooks';
 import { toast } from '../../../ui/toast';
 import { ImageUpload } from '../../../ui/widgets/ImageUpload';
 import { MediaImage } from '../../../ui/widgets/MediaImage';
@@ -55,6 +55,9 @@ export function Compose({
   const [entryLabel, setEntryLabel] = useState<string>(existing?.label || '');
   const [busy, setBusy] = useState(false);
   const hint = audience === 'space' ? 'space' : audience.startsWith('c:') ? 'circle' : audience;
+  const audiences = useAudiences();
+  const plain: { plain: number; readers: number } =
+    audience !== 'space' && audience !== 'me' && audiences?.sealing ? audiences.sealing(audience) : { plain: 0, readers: 0 };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!text.trim() && !media.length) return toast(t('fd.error.empty'), 'error');
@@ -162,6 +165,12 @@ export function Compose({
             <p className="hint" id="audienceHint">
               <Icon name={audience === 'space' ? 'users-round' : 'lock'} /> {t(`fd.aud.${hint}.hint`, { space: space?.name || '' })}
             </p>
+            {/* readers who have no post-quantum key yet get this audience's key in a plain wrap (shared/audiences.js) */}
+            {plain.plain > 0 ? (
+              <p className="hint" id="audiencePlain" data-plain={plain.plain}>
+                <Icon name="shield-alert" /> {t('fd.aud.plain', { plain: plain.plain, readers: plain.readers })}
+              </p>
+            ) : null}
           </>
         )}
         <label className="field">

@@ -277,7 +277,22 @@ export async function boardsSuite(env, { app, settings, name }) {
   await P2.fill('#authForm [name=key]', await A.evaluate(() => (({ sk, root }) => `${sk}\n${root}`)(JSON.parse(localStorage.getItem('wjs.identity')))));
   await P2.click('#authBtn');
   await P2.waitForSelector('.toast-success');
-  await until(async () => (await P2.textContent('#accountBody')).includes(alias), 'the key’s own settings name the account', 40000);
+  await until(async () => (await P2.textContent('#accountBody')).includes(alias), 'the key’s own settings name the account', 40000).catch(async (err) => {
+    // what the device made of the key's settings, and what there is to read (it tells settings it cannot open from settings that never came)
+    const seen = (page) =>
+      page.evaluate(() => {
+        const k = window.kiwi;
+        const id = k.identity();
+        const flags = (st) => ({ form: st.form, moved: st.moved, locked: st.locked, answered: st.answered, keys: Object.keys(st.data || {}) });
+        return { alias: id.alias, root: String(id.root || '').slice(0, 8), prev: (id.prevRoots || []).map((r) => r.slice(0, 8)), state: k.rootState(), suite: flags(k.suite) };
+      });
+    const pk = await A.evaluate(() => window.kiwi.identity().pk);
+    const onRelay = (await env.relayEvents([{ kinds: [30791], authors: [pk] }])).map((e) => `${e.tags.find((t) => t[0] === 'd')?.[1]}@${e.created_at}`);
+    const held = (page) => page.evaluate(() => ({ device: localStorage.getItem('wjs.device'), data: window.kiwi.suite.data }));
+    throw new Error(
+      `${err.message}\n  P2 ${JSON.stringify(await seen(P2))}\n  A ${JSON.stringify(await seen(A))}\n  E ${JSON.stringify(await seen(E))}\n  settings on the relay: ${onRelay.join(' ')}\n  A holds ${JSON.stringify(await held(A))}\n  E holds ${JSON.stringify(await held(E))}`,
+    );
+  });
   await P2.goto(APP);
   await P2.waitForSelector('.home');
   await until(async () => (await texts(P2, '.board-title')).length === 3, 'the boards on P2', 20000);

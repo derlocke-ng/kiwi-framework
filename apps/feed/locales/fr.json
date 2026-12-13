@@ -166,5 +166,6 @@
   "fd.unpinnedDone": "Retiré",
   "fd.person.diaries": "Journaux",
   "fd.error.noTitle": "Un journal a besoin d’un titre.",
-  "fd.how.2": "Un journal est une entrée à part, avec un titre, quelques lignes et une couverture, scellée pour ses lecteurs comme une entrée. Chaque entrée qu’il contient nomme le journal et son étape dans son propre sceau : les relais ne voient ni quelles entrées vont ensemble, ni ce qu’elles disent ; qui lit le journal les remet dans l’ordre. Ce que vous épinglez va en haut de votre profil ; les journaux que vous épinglez dans l’onglet Journaux sont pour vous seul."
+  "fd.how.2": "Un journal est une entrée à part, avec un titre, quelques lignes et une couverture, scellée pour ses lecteurs comme une entrée. Chaque entrée qu’il contient nomme le journal et son étape dans son propre sceau : les relais ne voient ni quelles entrées vont ensemble, ni ce qu’elles disent ; qui lit le journal les remet dans l’ordre. Ce que vous épinglez va en haut de votre profil ; les journaux que vous épinglez dans l’onglet Journaux sont pour vous seul.",
+  "fd.aud.plain": "{plain} lecteurs sur {readers} n’ont pas encore mis à jour : la clé de ces entrées leur parvient par l’ancienne voie, sans être scellée contre les ordinateurs quantiques."
 }

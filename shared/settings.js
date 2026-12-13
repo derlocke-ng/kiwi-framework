@@ -69,6 +69,8 @@ export class AccountSettings {
     this.formKey = `${this.cacheKey}.form`;
     this.base = store.get(this.cacheKey, {}) || {}; // what the newest event said, as far as this device knows
     this.patch = store.get(this.patchKey, {}) || {}; // changes made here that no event carries yet
+    this.sending = null; // the part of them a flush has taken and not stored yet: kept in localStorage until it is
+    this.flushing = Promise.resolve(); // flushes run one after another
     this.form = store.get(this.formKey, 1) === 2 ? 2 : 1; // the form `base` came from
     this.data = { ...this.base, ...this.patch };
     this.listeners = new Set();
@@ -203,7 +205,7 @@ export class AccountSettings {
     }
     this.base = data;
     this.form = form;
-    this.data = { ...this.base, ...this.patch };
+    this.data = { ...this.base, ...(this.sending || {}), ...this.patch };
     this.persist();
   }
 
@@ -295,14 +297,35 @@ export class AccountSettings {
   /** A change: shown here at once, published over the newest event once the relays have answered. */
   async set(patch) {
     this.patch = { ...this.patch, ...patch };
-    store.set(this.patchKey, this.patch);
-    this.data = { ...this.base, ...this.patch };
+    this.keepPatch();
+    this.data = { ...this.base, ...(this.sending || {}), ...this.patch };
     this.persist();
     await this.flush();
   }
 
-  /** Publish what is changed here, on top of the newest event known; in the second form when this device has the second secret. */
-  async flush() {
+  /**
+   * What no stored event carries yet, in localStorage: the changes that wait and those a flush has taken and not
+   * stored. A page that goes away finds them on its next start and publishes them (start).
+   */
+  keepPatch() {
+    const waiting = { ...(this.sending || {}), ...this.patch };
+    if (Object.keys(waiting).length) store.set(this.patchKey, waiting);
+    else store.remove(this.patchKey);
+  }
+
+  /**
+   * Publish what is changed here, on top of the newest event known; in the second form when this device has the
+   * second secret. One flush at a time: until 0.34 two could be under way at once (a device's entry in the list of
+   * devices, then the account's name a moment later), the first one's end took the second one's change out of
+   * localStorage before it was stored, and a page that went away right then had lost it.
+   */
+  flush() {
+    const run = this.flushing.then(() => this.flushNow());
+    this.flushing = run.catch(() => {});
+    return run;
+  }
+
+  async flushNow() {
     await this.synced;
     if (this.blocked) return; // it waits for the second secret (adoptRoot publishes it)
     if (!Object.keys(this.patch).length && !this.owes) return; // a change made meanwhile went out with an earlier call
@@ -310,16 +333,25 @@ export class AccountSettings {
     const key = form === 2 ? this.key2 : this.key;
     const d = form === 2 ? this.d2 : this.d;
     const payload = { ...this.base, ...this.patch, u: Math.max(Date.now(), (this.base.u || 0) + 1) };
+    this.sending = this.patch;
     this.patch = {};
     this.owes = false;
     this.base = payload;
     this.form = form;
     this.data = { ...this.base };
     this.persist();
-    const event = makeAddressable(KINDS.SETTINGS, d, await seal(key, payload), this.sk);
-    await this.net.sync.publish(event); // stored and owed to the relays in one step: from here on nothing is lost
-    if (!Object.keys(this.patch).length) store.remove(this.patchKey);
-    else store.set(this.patchKey, this.patch);
+    try {
+      const event = makeAddressable(KINDS.SETTINGS, d, await seal(key, payload), this.sk);
+      await this.net.sync.publish(event); // stored and owed to the relays in one step: from here on nothing is lost
+    } catch (err) {
+      // not stored: the change waits again (one made meanwhile to the same key counts over it)
+      this.patch = { ...this.sending, ...this.patch };
+      this.sending = null;
+      this.keepPatch();
+      throw err;
+    }
+    this.sending = null;
+    this.keepPatch();
     if (form === 2) await this.bury();
   }
 

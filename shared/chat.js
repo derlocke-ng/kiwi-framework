@@ -20,6 +20,12 @@
 // the reader's copy to the reader's key, my copy to mine. A wrap this device
 // cannot open because it has no second secret yet is left unread, not marked
 // seen, and read by retry() once the secret is here.
+// Since 0.34 an envelope is signed with the sender's post-quantum signing key
+// (ML-DSA), and a message says how it came: `pq: 2` sealed and signed, `pq: 1`
+// sealed, `nosig` sealed without a signature by someone whose signing key this
+// device holds (a device of theirs on an older version sends that; so would
+// someone who could forge nostr's signatures). One whose signature does not
+// hold is dropped.
 //
 //   const dm = await new DirectMessages(identity, net, { isBlocked }).start();
 //   await dm.send(pk, 'hello', { reply });   dm.onChange(fn);   await dm.messages(pk)
@@ -119,9 +125,10 @@ export class DirectMessages {
     if (this.seen.has(ev.id)) return;
     let rumor;
     let sealed = false; // it came in a post-quantum envelope
+    let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
     try {
-      // verifies the seal and that the rumor is the sealer's, in or out of an envelope
-      ({ rumor, pq: sealed } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      // verifies the seal and that the rumor is the sealer's, in or out of an envelope, and an envelope's signature
+      ({ rumor, pq: sealed, signed = null } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
@@ -168,7 +175,8 @@ export class DirectMessages {
       ...(file ? { file } : {}),
       ...(reply ? { reply } : {}),
       ...(expires ? { expires } : {}),
-      ...(sealed ? { pq: 1 } : {}),
+      ...(sealed ? { pq: signed === true ? 2 : 1 } : {}),
+      ...(sealed && signed === false ? { nosig: 1 } : {}),
       wrap: ev.id,
     };
     if (!(await this.net.db.hasMessage(message.id))) {
@@ -476,16 +484,19 @@ export class DirectMessages {
   /**
    * A rumor of another kind to one person, wrapped for them (on their network) and, unless `self` is false,
    * for my other devices. `wait` (default): resolves once a relay has the reader's copy; false: once it is
-   * stored and owed to the relays (the outbox delivers it when they are reachable).
+   * stored and owed to the relays (the outbox delivers it when they are reachable). Resolves with how it went:
+   * { pq, signed } (in a post-quantum envelope; signed with my signing key), which a key handed out remembers.
    */
   async sendRumor(toPk, kind, body, { self = true, wait = true } = {}) {
     const network = this.networkOf(toPk);
     const rumor = nip59.createRumor({ kind, created_at: now(), tags: [['p', toPk], ...this.relaysFor(network)], content: JSON.stringify(body) }, hexToBytes(this.sk));
     const { sync } = this.net;
-    const theirs = await this.wrap(rumor, toPk);
+    const sent = this.pq ? await this.pq.wrapped(rumor, toPk) : { wrap: await this.wrap(rumor, toPk), pq: false, signed: false };
+    const theirs = sent.wrap;
     await whole(sync).publish(theirs, { ...(wait ? { wait: 'one' } : {}), network });
     this.reach?.deliver(toPk, network, theirs).catch(() => {});
     if (self) await sync.publish(await this.wrap(rumor, this.pk));
+    return { pq: sent.pq, signed: sent.signed };
   }
 
   /** The `relays` tag for a sealed note on `network`: where I read on it, so the reader can answer. */

@@ -312,5 +312,6 @@
   "pw.tls.wildcardText": "Un certificado para el host y todos sus subdominios, como los emite kiwi-server: cloud.host, mail.host, …",
   "ca.error.encryptedKey": "Esta clave está cifrada: ábrela antes con openssl pkey -in key.pem -out plain.pem.",
   "ca.error.notCa": "Ese certificado no es de una CA.",
-  "ca.error.noCa": "Elige una CA o crea una primero."
+  "ca.error.noCa": "Elige una CA o crea una primero.",
+  "pw.ca.mlDsa": "Las firmas ML-DSA-65 resisten a los ordenadores cuánticos. OpenSSL 3.5 y lo que se apoya en él aceptan estos certificados (servicios de tu propia red, curl, nginx). Los navegadores todavía no."
 }

@@ -166,5 +166,6 @@
   "fd.unpinnedDone": "Quitado",
   "fd.person.diaries": "Diarios",
   "fd.error.noTitle": "Un diario necesita un título.",
-  "fd.how.2": "Un diario es una entrada propia con un título, unas líneas y una portada, sellada para sus lectores como una entrada. Cada entrada en él nombra el diario y su paso dentro de su propio sello, así que los relays no ven qué entradas van juntas ni qué dicen; quien lee el diario las pone en orden. Lo que fijas va arriba en tu perfil; los diarios que fijas en la pestaña Diarios son solo para ti."
+  "fd.how.2": "Un diario es una entrada propia con un título, unas líneas y una portada, sellada para sus lectores como una entrada. Cada entrada en él nombra el diario y su paso dentro de su propio sello, así que los relays no ven qué entradas van juntas ni qué dicen; quien lee el diario las pone en orden. Lo que fijas va arriba en tu perfil; los diarios que fijas en la pestaña Diarios son solo para ti.",
+  "fd.aud.plain": "{plain} de {readers} lectores aún no han actualizado: la clave de estas entradas les llega por la vía antigua, sin sellar contra ordenadores cuánticos."
 }

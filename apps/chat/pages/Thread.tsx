@@ -563,6 +563,12 @@ export function Thread({
                 {m.expires ? <Icon name="timer" /> : null}
                 <time dateTime={new Date(m.at * 1000).toISOString()}>{relTime(m.at * 1000)}</time>
                 {m.edited ? <span className="edited">{t('chat.edited')}</span> : null}
+                {/* sealed, but not signed with the sender's post-quantum key, which this device holds (shared/pq.js) */}
+                {m.nosig ? (
+                  <span className="nosig" role="img" aria-label={t('pq.nosig')} title={t('pq.nosig')}>
+                    <Icon name="shield-alert" />
+                  </span>
+                ) : null}
               </button>
               {m.reactions?.length ? (
                 <div className="reactions">

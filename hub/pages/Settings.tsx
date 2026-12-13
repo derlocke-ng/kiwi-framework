@@ -14,6 +14,7 @@ import { SPACES } from '../../shared/spaces.js';
 import { ACCENTS, accent, theme } from '../../shared/theme.js';
 import { store } from '../../shared/util.js';
 import { Icon, RelayList, StatusPill, Toasts, TopBar } from '../../ui/components';
+import { confirmDialog } from '../../ui/dialogs';
 import { useBlocks, useIdentity, useKiwi, useKiwiTick, usePeople, useRelayInfos, useT } from '../../ui/hooks';
 import { usePeopleNotices } from '../../ui/notices';
 import { chatMount, notificationsSupported, notifyEnabled, setNotify } from '../../ui/notify';
@@ -316,7 +317,31 @@ function PeopleCard() {
           friends.map((f: any) => (
             <li key={f.pk} data-pk={f.pk}>
               <Who name={f.name} pk={f.pk} />
+              {/* their post-quantum signing key (shared/pq.js): pinned in the account, or changed without the pinned key's word */}
+              {kiwi.pq?.state?.(f.pk) === 'changed' ? (
+                <span className="key-changed small" data-key-changed={f.pk} title={t('pq.keyChanged', { name: f.name || fingerprint(f.pk) })}>
+                  <Icon name="shield-alert" /> {t('pq.keyChangedShort')}
+                </span>
+              ) : kiwi.pq?.pinned?.(f.pk) ? (
+                <span className="key-pinned" data-key-pinned={f.pk} role="img" aria-label={t('pq.keyPinned')} title={t('pq.keyPinned')}>
+                  <Icon name="shield-check" />
+                </span>
+              ) : null}
               <span className="actions">
+                {kiwi.pq?.state?.(f.pk) === 'changed' ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-accept-key={f.pk}
+                    onClick={async () => {
+                      const name = f.name || fingerprint(f.pk);
+                      if (await confirmDialog({ title: t('pq.keyAccept'), message: t('pq.keyAcceptText', { name }), confirm: t('pq.keyAccept') }))
+                        act(kiwi.pq.trust(f.pk));
+                    }}
+                  >
+                    {t('pq.keyAccept')}
+                  </button>
+                ) : null}
                 {chatMount() ? (
                   <a className="btn btn-sm" data-message={f.pk} href={`${kiwi.base}${chatMount()?.id}/#/dm/${f.pk}`}>
                     {t('settings.message')}

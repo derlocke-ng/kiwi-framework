@@ -447,8 +447,18 @@
   "gate.secret.ownKey": "Usar uma chave nova neste dispositivo",
   "gate.secret.done": "Este dispositivo tem o segundo segredo.",
   "notify.secondSecret": "Sela esta conta também contra computadores quânticos: introduz a palavra-passe uma vez.",
-  "how.quantum": "O que selas para ti e o que te enviam é selado duas vezes: com as chaves do nostr e com um segundo segredo do qual nada de público é calculado. As notas entre quem atualizou viajam num envelope sob X25519 com ML-KEM-768, o par que os navegadores e o SSH usam contra computadores quânticos. Quem escreve a quem, e as assinaturas, continuam a assentar nas chaves do nostr.",
+  "how.quantum": "O que selas para ti e o que te enviam é selado duas vezes: com as chaves do nostr e com um segundo segredo do qual nada de público é calculado. As notas entre quem atualizou viajam num envelope sob X25519 com ML-KEM-768, o par que os navegadores e o SSH usam contra computadores quânticos, e são assinadas com ML-DSA-65. As chaves com que são seladas as entradas para os teus amigos, os teus círculos e para ti também vêm do segundo segredo. As chaves de assinatura dos teus amigos estão fixadas na tua conta: uma chave que muda sem a palavra da antiga espera até a aceitares. Quem escreve a quem, e as assinaturas das publicações públicas, continuam a assentar nas chaves do nostr.",
   "gate.secret.stuckTitle": "Algumas definições estão seladas com outro segredo",
   "gate.secret.stuck": "Este dispositivo já tem o teu segundo segredo, mas algumas das tuas definições foram seladas com outro, criado no mesmo momento noutro dos teus dispositivos. Abre o hub nesse dispositivo e introduz lá a palavra-passe: ele sela-as de novo, e esta página continua sozinha. Se esse dispositivo já não existir, continua com a cópia dessas definições que este dispositivo tem.",
-  "gate.secret.takeOver": "Continuar com a cópia deste dispositivo"
+  "gate.secret.takeOver": "Continuar com a cópia deste dispositivo",
+  "pq.signed": "Selado também contra computadores quânticos e assinado com uma chave dessa pessoa que este dispositivo conhece",
+  "pq.keyChanged": "A chave de {name} mudou, e a chave que conhecias não assinou a nova. Isso acontece quando alguém perde o segundo segredo e recomeça do zero. Também é esse o aspeto que teria a chave de um impostor, por isso pergunta-lhe por outra via antes de a aceitares. Até lá, o que envias é selado para a chave que conhecias.",
+  "pq.keyChangedShort": "Chave alterada",
+  "pq.keyAccept": "Aceitar a nova chave",
+  "pq.keyAcceptText": "A partir de agora, o que envias a {name} é selado para a nova chave, em todos os teus dispositivos. Aceita-a apenas se essa pessoa te disse ela própria que recomeçou do zero.",
+  "pq.keyPinned": "A chave de assinatura dessa pessoa está fixada na tua conta",
+  "pq.nosig": "Selado, mas não assinado com a chave pós-quântica dessa pessoa. É assim que envia mensagens um dispositivo dela que ainda não foi atualizado.",
+  "pq.changed": "A chave dessa pessoa mudou e ainda não aceitaste a nova, por isso nada foi enviado. Abre a conversa com ela para decidir.",
+  "pq.noKey": "De momento não é possível encontrar a chave dessa pessoa nos relays, e nada lhe chega sem selo. Tenta de novo daqui a pouco.",
+  "audience.needsSecret": "Este dispositivo precisa do teu segundo segredo antes de poder publicar para estes leitores."
 }
