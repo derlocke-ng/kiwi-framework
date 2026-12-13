@@ -325,7 +325,10 @@ export class Kiwi {
     return true;
   }
 
-  /** This device in the key's list of devices: an id, a name, when it was last seen; written at most once an hour. */
+  /**
+   * This device in the key's list of devices: an id, a name, when it was last seen; written at most once an hour.
+   * And the account's name and address, when the key's settings lack them.
+   */
   private touchDevice(): void {
     const suite = this.suite;
     // after the relays' first answer: the list is then the newest, and no other device's entry is written over
@@ -337,14 +340,24 @@ export class Kiwi {
   private writeDevice(): void {
     const me = this.identity();
     if (!me.alias && !me.accountPk) return;
+    const patch: Record<string, unknown> = {};
+    // The key's own settings name the person and their account: a device that gets the key pasted learns them there.
+    // The page that signs in or makes the account writes them (rememberAccount), but only once everything has started
+    // over, and the name is on the screen before that: a page left in between never wrote them (until 0.34; the boards
+    // suite leaves that page at once, and one run in three the next device was not named). So whichever device finds
+    // them missing puts them there, at its start.
+    if (me.alias && !this.suite.get('alias')) patch.alias = me.alias;
+    if (me.accountPk && !this.suite.get('accountPk')) patch.accountPk = me.accountPk;
     const id = deviceId();
     const devices: Record<string, { name: string; seen: number }> = { ...(this.suite.get('devices') || {}) };
     const mine = devices[id];
     const name = deviceName();
-    if (mine && mine.name === name && Date.now() - (mine.seen || 0) < 3_600_000) return;
-    devices[id] = { name, seen: Date.now() };
-    for (const [k, v] of Object.entries(devices)) if (k !== id && Date.now() - (v.seen || 0) > 90 * 86_400_000) delete devices[k]; // not seen for 90 days: gone from the list
-    this.suite.set({ devices }).catch(() => {});
+    if (!(mine && mine.name === name && Date.now() - (mine.seen || 0) < 3_600_000)) {
+      devices[id] = { name, seen: Date.now() };
+      for (const [k, v] of Object.entries(devices)) if (k !== id && Date.now() - (v.seen || 0) > 90 * 86_400_000) delete devices[k]; // not seen for 90 days: gone from the list
+      patch.devices = devices;
+    }
+    if (Object.keys(patch).length) this.suite.set(patch).catch(() => {});
   }
 
   /** The devices this key is signed in on, as far as they reported in; this one first, then by last seen. */

@@ -317,8 +317,7 @@ export class AccountSettings {
    * Publish what is changed here, on top of the newest event known; in the second form when this device has the
    * second secret. One flush at a time: until 0.34 two could be under way at once (a device's entry in the list of
    * devices, then the account's name a moment later), the first one's end took the second one's change out of
-   * localStorage before it was stored, and a page that went away right then had lost it (an account's name never
-   * reached its settings when the person left the page at once; the boards suite, one run in three).
+   * localStorage before it was stored, and a page that went away right then had lost it.
    */
   flush() {
     const run = this.flushing.then(() => this.flushNow());
