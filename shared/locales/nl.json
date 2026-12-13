@@ -435,8 +435,18 @@
   "gate.secret.ownKey": "Een nieuwe sleutel gebruiken op dit apparaat",
   "gate.secret.done": "Dit apparaat heeft het tweede geheim.",
   "notify.secondSecret": "Verzegel dit account ook tegen kwantumcomputers: voer je wachtwoord één keer in.",
-  "how.quantum": "Wat je voor jezelf verzegelt en wat mensen je sturen is dubbel verzegeld: met de sleutels van nostr, en met een tweede geheim waar niets openbaars uit wordt berekend. Notities tussen mensen die hebben bijgewerkt reizen in een envelop onder X25519 met ML-KEM-768, het paar dat browsers en SSH tegen kwantumcomputers gebruiken. Wie aan wie schrijft, en handtekeningen, rusten nog op de sleutels van nostr.",
+  "how.quantum": "Wat je voor jezelf verzegelt en wat mensen je sturen is dubbel verzegeld: met de sleutels van nostr, en met een tweede geheim waar niets openbaars uit wordt berekend. Notities tussen mensen die hebben bijgewerkt reizen in een envelop onder X25519 met ML-KEM-768, het paar dat browsers en SSH tegen kwantumcomputers gebruiken, en zijn ondertekend met ML-DSA-65. Ook de sleutels waarmee berichten voor je vrienden, je kringen en jezelf zijn verzegeld komen uit het tweede geheim. De ondertekeningssleutels van je vrienden zijn vastgelegd in je account: een sleutel die verandert zonder het woord van de oude wacht tot je hem aanvaardt. Wie aan wie schrijft, en de handtekeningen onder openbare berichten, rusten nog op de sleutels van nostr.",
   "gate.secret.stuckTitle": "Sommige instellingen zijn verzegeld met een ander geheim",
   "gate.secret.stuck": "Dit apparaat heeft nu je tweede geheim, maar sommige van je instellingen zijn verzegeld met een ander, dat op hetzelfde moment op een ander apparaat van jou is gemaakt. Open de hub op dat apparaat en voer daar je wachtwoord in: het verzegelt ze opnieuw, en deze pagina gaat vanzelf verder. Als dat apparaat er niet meer is, ga dan verder met de kopie van die instellingen op dit apparaat.",
-  "gate.secret.takeOver": "Verdergaan met de kopie van dit apparaat"
+  "gate.secret.takeOver": "Verdergaan met de kopie van dit apparaat",
+  "pq.signed": "Ook verzegeld tegen kwantumcomputers, en ondertekend met een sleutel van deze persoon die dit apparaat kent",
+  "pq.keyChanged": "De sleutel van {name} is veranderd, en de sleutel die je kende heeft de nieuwe niet ondertekend. Dat gebeurt als iemand het tweede geheim kwijtraakt en opnieuw begint. Zo zou de sleutel van een bedrieger er ook uitzien: vraag het dus op een andere manier na voordat je hem aanvaardt. Tot dan wordt wat je stuurt verzegeld voor de sleutel die je kende.",
+  "pq.keyChangedShort": "Sleutel veranderd",
+  "pq.keyAccept": "Nieuwe sleutel aanvaarden",
+  "pq.keyAcceptText": "Vanaf nu wordt wat je {name} stuurt verzegeld voor de nieuwe sleutel, op al je apparaten. Aanvaard hem alleen als deze persoon je zelf heeft verteld dat die opnieuw is begonnen.",
+  "pq.keyPinned": "De ondertekeningssleutel van deze persoon is vastgelegd in je account",
+  "pq.nosig": "Verzegeld, maar niet ondertekend met de post-kwantumsleutel van deze persoon. Zo verstuurt een apparaat van deze persoon dat nog niet is bijgewerkt.",
+  "pq.changed": "De sleutel van deze persoon is veranderd en je hebt de nieuwe niet aanvaard, dus er is niets verstuurd. Open het gesprek met deze persoon om te beslissen.",
+  "pq.noKey": "De sleutel van deze persoon is nu niet te vinden op de relays, en onverzegeld gaat er niets naartoe. Probeer het zo opnieuw.",
+  "audience.needsSecret": "Dit apparaat heeft je tweede geheim nodig voordat het voor deze lezers kan plaatsen."
 }

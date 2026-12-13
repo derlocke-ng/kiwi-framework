@@ -15,7 +15,7 @@
 // (Armory's mount).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { X509Certificate, createHash, createPublicKey } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { exportPrivateKey, newSshKey } from '../../shared/ssh.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
 import { cleanEntry, totp } from '../../shared/totp.js';
+import { certParts, children, readTlv } from '../../shared/x509.js';
 import { device, run, testHub, until } from './env.mjs';
 
 const step = (s) => console.log(`• ${s}`);
@@ -436,6 +437,41 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
     const leaf = save(`${host}.pem`, await block(A, 'cert'));
     if (ok) assert.match(tool('openssl', 'verify', '-CAfile', path.join(tmp, 'office2.pem'), leaf), /: OK/);
     else assert.throws(() => tool('openssl', 'verify', '-CAfile', path.join(tmp, 'office2.pem'), leaf), /permitted subtree violation|name constraints/i);
+  }
+
+  step('a CA with ML-DSA-65 keys: the screen says what takes such certificates; a certificate under it carries the CA’s signature');
+  await toList();
+  await newEntry(A, 'ca');
+  await A.fill('#entryForm [name=cn]', 'Quantum Root');
+  assert.equal(await A.locator('#entryForm [data-hint=ml-dsa]').count(), 0);
+  await A.selectOption('#entryForm [name=keyType]', 'ml-dsa-65');
+  assert.match(await A.textContent('#entryForm [data-hint=ml-dsa]'), /Browsers do not yet/);
+  await A.click('#saveEntry');
+  await A.waitForSelector('#pkiView', { timeout: 20000 });
+  const pqCa = await block(A, 'cert');
+  await A.fill('#issueForm [name=cn]', 'svc.mesh');
+  await A.fill('#issueForm [name=names]', 'svc.mesh');
+  await A.selectOption('#issueForm [name=keyType]', 'ml-dsa-65');
+  await A.click('#issueBtn');
+  await A.waitForSelector('#pkiView [data-block=chain]', { timeout: 20000 });
+  const pqLeaf = await block(A, 'cert');
+  await A.click('[data-act=show-key]');
+  assert.match(await block(A, 'key'), /^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]{60,120}-----END PRIVATE KEY-----/, 'the key is its 32-byte seed in PKCS #8');
+  {
+    // the signatures, by the vendored library; and by node's OpenSSL where it knows ML-DSA (3.5 does)
+    const { mldsa65 } = await import('../../shared/pq-lib.mjs');
+    const caKey = children(readTlv(certParts(pqCa).spki).value)[1].value.subarray(1);
+    for (const cert of [pqCa, pqLeaf]) {
+      const [tbs, , sig] = children(readTlv(certParts(cert).der).value);
+      assert.equal(mldsa65.verify(sig.value.subarray(1), tbs.raw, caKey), true, 'signed with the CA’s ML-DSA key');
+    }
+    let theirs = null;
+    try {
+      theirs = createPublicKey({ key: Buffer.from(certParts(pqCa).spki), format: 'der', type: 'spki' });
+    } catch {
+      theirs = null; // an OpenSSL before 3.5
+    }
+    if (theirs) assert.equal(new X509Certificate(pqLeaf).verify(theirs), true, 'which OpenSSL takes');
   }
 
   step('an old CA brought in as openssl made it (a PKCS #1 key); a short-lived certificate shows in the health report');

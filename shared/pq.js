@@ -1,9 +1,10 @@
-// Post-quantum sealing (0.33). What travels from one person to another goes
-// in a gift wrap (NIP-59), whose key agreement is nostr's secp256k1: someone
-// who keeps the ciphertext and can one day compute a secret key from a public
-// key reads it. So the rumor is sealed once more before it is wrapped, under a
-// key from a hybrid key encapsulation, X25519 with ML-KEM-768 (the X-Wing
-// KEM, the pairing TLS and OpenSSH use), to the reader's hybrid public key:
+// Post-quantum sealing (0.33) and signing (0.34). What travels from one person
+// to another goes in a gift wrap (NIP-59), whose key agreement is nostr's
+// secp256k1: someone who keeps the ciphertext and can one day compute a secret
+// key from a public key reads it. So the rumor is sealed once more before it is
+// wrapped, under a key from a hybrid key encapsulation, X25519 with ML-KEM-768
+// (the X-Wing KEM, the pairing TLS and OpenSSH use), to the reader's hybrid
+// public key:
 //
 //   their key      kind 10790 (replaceable), signed by the person's nostr key:
 //                  tags [["alg","mlkem768x25519"],["k", <key id>]], content the
@@ -22,12 +23,34 @@
 // sender down. A device without the second secret cannot open an envelope and
 // says so (`pq.needsSecret`): the wrap stays unread until the secret is there.
 //
-//   const pq = new PostQuantum(identity, net, { peers });  await pq.start();
-//   const wrap = await pq.wrap(rumor, toPk, { expires });   const { rumor, pq: sealed } = await pq.unwrap(wrap);
+// Who a key belongs to rested on nostr's signature alone, which the same
+// computer forges. So a person has a signing key too, ML-DSA-65 (FIPS 204),
+// from HKDF(second secret, "wjs/root/sig/v1"):
+//
+//   in the key event   ["sig","mldsa65", <public key, 1952 bytes>, <signature, 3309 bytes>]:
+//                      the signing key's word for the hybrid key and the person
+//                      ("wjs/pq/key/v1|<person>|<sha256 hybrid key>|<sha256 signing key>");
+//                      ["prev", <an earlier signing key>, <its signature>]: an earlier key's
+//                      word for this one ("wjs/pq/next/v1|<person>|<sha256 earlier>|<sha256 this>"),
+//                      made by a device whose second secret gave way to the account's
+//   pins               the first signing key seen of a friend, by its SHA-256, in the account's
+//                      settings (namespace `pq`, `pin:<friend>`): a later key event counts only
+//                      when the pinned key signed it or signed the key that follows it. One
+//                      that does not is kept aside (`changed`), and the person decides (`trust`).
+//                      Someone who is no friend is remembered by the key event this device took.
+//   in the envelope    s: <sha256 signing key>, sig: ML-DSA over
+//                      "wjs/pq/env/v1|<sender>|<reader>|<kid>|<sha256 kem>|<sha256 box>":
+//                      the ciphertexts, so it says nothing of the text. unwrap() says how a
+//                      rumor came: signed true (it holds), false (none, from someone whose
+//                      signing key this device has), null (nothing to check it against); a
+//                      signature that does not hold is an error, and the wrap is dropped.
+//
+//   const pq = new PostQuantum(identity, net, { peers, pins });  await pq.start();
+//   const wrap = await pq.wrap(rumor, toPk, { expires });   const { rumor, pq: sealed, signed } = await pq.unwrap(wrap);
 
 import { previousRoots, rootKey } from './account.js';
 import { KINDS, isHex64, keyId, now, open, seal, sign, supersedes } from './events.js';
-import { finalizeEvent, generateSecretKey, getEventHash, getPublicKey, hexToBytes, hkdf, nip44, nip59, sha256 } from './nostr.mjs';
+import { bytesToHex, finalizeEvent, generateSecretKey, getEventHash, getPublicKey, hexToBytes, hkdf, nip44, nip59, sha256 } from './nostr.mjs';
 import { baseStore, whole } from './peers.js';
 import { directoryRelays, hintsAllowed } from './relaylists.js';
 import { isSpaceNetwork } from './spaces.js';
@@ -36,6 +59,11 @@ import { b64urlToBytes, bytesToB64url, store } from './util.js';
 export const ALG = 'mlkem768x25519';
 export const KEY_BYTES = 1216;
 export const KEM_BYTES = 1120;
+export const SIG_ALG = 'mldsa65';
+export const SIG_KEY_BYTES = 1952;
+export const SIG_BYTES = 3309;
+const MAX_PREV = 3; // earlier signing keys a key event vouches for: as many second secrets as a device keeps
+const SUSPECTS = 'pq:changed'; // the store's meta entry: key events kept aside, per person
 const TWO_DAYS = 2 * 86_400;
 const ASK_MS = 2500; // how long a first note to someone waits for their key
 const ASK_AGAIN = 600_000; // someone without a key is asked for one again after ten minutes
@@ -45,7 +73,7 @@ const OPENED_MAX = 300;
 const te = new TextEncoder();
 
 let lib = null;
-/** The vendored KEM (shared/pq-lib.mjs), loaded when the first note needs it. */
+/** The vendored KEM and signatures (shared/pq-lib.mjs), loaded when the first note needs them. */
 const load = () => {
   lib ||= import('./pq-lib.mjs');
   return lib;
@@ -63,18 +91,61 @@ export async function kemKeys(rootHex) {
   return { publicKey, secretKey, kid: keyId(publicKey) };
 }
 
-/** The event that tells others a person's hybrid public key; `after`: a key event it has to take the place of. */
-export const buildKeyEvent = (publicKey, skHex, after = null) =>
+/** A key's fingerprint: the SHA-256 of its bytes, as hex. What a pin holds and what an envelope names its signer by. */
+export const fingerprintOf = (bytes) => bytesToHex(sha256(bytes));
+
+/** The signing key pair a second secret gives (ML-DSA-65): { publicKey, secretKey, sid }, sid its fingerprint. */
+export async function sigKeys(rootHex) {
+  const { mldsa65 } = await load();
+  const { publicKey, secretKey } = mldsa65.keygen(rootKey(rootHex, 'sig/v1'));
+  return { publicKey, secretKey, sid: fingerprintOf(publicKey) };
+}
+
+const bindMsg = (pk, kemKey, sigKey) => te.encode(`wjs/pq/key/v1|${pk}|${fingerprintOf(kemKey)}|${fingerprintOf(sigKey)}`);
+const nextMsg = (pk, prevSid, sid) => te.encode(`wjs/pq/next/v1|${pk}|${prevSid}|${sid}`);
+const envMsg = (from, to, kid, kem, box) => te.encode(`wjs/pq/env/v1|${from}|${to}|${kid}|${fingerprintOf(kem)}|${fingerprintOf(te.encode(box))}`);
+
+/**
+ * The event that tells others a person's hybrid public key; `after`: a key event it has to take the place of;
+ * `more`: the tags that carry the signing key (signingTags).
+ */
+export const buildKeyEvent = (publicKey, skHex, after = null, more = []) =>
   sign(
     {
       kind: KINDS.PQ_KEY,
       // newest wins on a relay: later than the one it replaces, whatever this device's clock says
       ...(after ? { created_at: Math.max(now(), after.created_at + 1) } : {}),
-      tags: [['alg', ALG], ['k', keyId(publicKey)]],
+      tags: [['alg', ALG], ['k', keyId(publicKey)], ...more],
       content: bytesToB64url(publicKey),
     },
     skHex,
   );
+
+/**
+ * The tags of a key event that carry the signing key: its public key with its signature over the person and the
+ * hybrid key, and for each earlier signing key its word for this one.
+ * @param {string} pk  the person
+ * @param {Uint8Array} kemKey  their hybrid public key
+ * @param {{ publicKey: Uint8Array, secretKey: Uint8Array, sid: string }} keys  the signing key pair
+ * @param {{ publicKey: Uint8Array, secretKey: Uint8Array, sid: string }[]} [previous]  key pairs of second secrets held before
+ * @param {{ publicKey: Uint8Array, signature: Uint8Array, sid: string }[]} [carried]  proofs another device made, taken along
+ */
+export async function signingTags(pk, kemKey, keys, previous = [], carried = []) {
+  const { mldsa65 } = await load();
+  const tags = [['sig', SIG_ALG, bytesToB64url(keys.publicKey), bytesToB64url(mldsa65.sign(bindMsg(pk, kemKey, keys.publicKey), keys.secretKey))]];
+  const seen = new Set([keys.sid]);
+  for (const old of previous) {
+    if (seen.has(old.sid)) continue;
+    seen.add(old.sid);
+    tags.push(['prev', bytesToB64url(old.publicKey), bytesToB64url(mldsa65.sign(nextMsg(pk, old.sid, keys.sid), old.secretKey))]);
+  }
+  for (const proof of carried) {
+    if (seen.has(proof.sid)) continue;
+    seen.add(proof.sid);
+    tags.push(['prev', bytesToB64url(proof.publicKey), bytesToB64url(proof.signature)]);
+  }
+  return tags.slice(0, 1 + MAX_PREV);
+}
 
 /** The hybrid public key a key event carries, or null when it is not one this version reads. */
 export function keyFromEvent(ev) {
@@ -83,6 +154,61 @@ export function keyFromEvent(ev) {
   try {
     const key = b64urlToBytes(String(ev.content || ''));
     return key.length === KEY_BYTES ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+const sized = (text, bytes) => {
+  try {
+    const b = b64urlToBytes(String(text || ''));
+    return b.length === bytes ? b : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What a key event says about signing: { publicKey, sid, signature, prev: [{ publicKey, sid, signature }] }, or null
+ * when it has no signing key (a version before 0.34) or not one this version reads. Nothing is verified here.
+ */
+export function signingFromEvent(ev) {
+  const tag = ev?.tags?.find((t) => t[0] === 'sig');
+  if (!tag || tag[1] !== SIG_ALG) return null;
+  const publicKey = sized(tag[2], SIG_KEY_BYTES);
+  const signature = sized(tag[3], SIG_BYTES);
+  if (!publicKey || !signature) return null;
+  const prev = ev.tags
+    .filter((t) => t[0] === 'prev')
+    .slice(0, MAX_PREV)
+    .map((t) => ({ publicKey: sized(t[1], SIG_KEY_BYTES), signature: sized(t[2], SIG_BYTES) }))
+    .filter((x) => x.publicKey && x.signature)
+    .map((x) => ({ ...x, sid: fingerprintOf(x.publicKey) }));
+  return { publicKey, sid: fingerprintOf(publicKey), signature, prev };
+}
+
+/** Whether a key event's signing key vouches for the person and the hybrid key it carries. */
+export async function selfSigned(ev, signing = signingFromEvent(ev)) {
+  const kemKey = keyFromEvent(ev);
+  if (!kemKey || !signing) return false;
+  const { mldsa65 } = await load();
+  try {
+    return mldsa65.verify(signing.signature, bindMsg(ev.pubkey, kemKey, signing.publicKey), signing.publicKey);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The earlier signing key with the fingerprint `sid` that a key event names, when that key signed for the event's
+ * own signing key: { publicKey, sid }, else null.
+ */
+export async function predecessor(ev, sid, signing = signingFromEvent(ev)) {
+  const proof = signing?.prev.find((p) => p.sid === sid);
+  if (!proof) return null;
+  const { mldsa65 } = await load();
+  try {
+    return mldsa65.verify(proof.signature, nextMsg(ev.pubkey, proof.sid, signing.sid), proof.publicKey) ? { publicKey: proof.publicKey, sid: proof.sid } : null;
   } catch {
     return null;
   }
@@ -107,17 +233,22 @@ const info = (from, to, kid) => te.encode(`wjs/pq/v1|${from}|${to}|${kid}`);
 
 /**
  * The envelope for a rumor: the rumor sealed under a key from one encapsulation to the reader's hybrid key.
- * It says nothing of the rumor (not its kind, not its time: the envelope's own is up to two days back).
+ * It says nothing of the rumor (not its kind, not its time: the envelope's own is up to two days back). With a
+ * signing key, it is signed: the signature is over the ciphertexts and who they go between, and stands beside them.
  * @param {object} rumor  with its id and pubkey
  * @param {Uint8Array} sk  the sender's
  * @param {Uint8Array} theirKey  the reader's hybrid public key
+ * @param {{ secretKey: Uint8Array, sid: string } | null} [signer]  the sender's signing key (sigKeys)
  */
-export async function sealEnvelope(rumor, sk, toPk, theirKey) {
-  const { xwing } = await load();
+export async function sealEnvelope(rumor, sk, toPk, theirKey, signer = null) {
+  const { xwing, mldsa65 } = await load();
   const { cipherText, sharedSecret } = xwing.encapsulate(theirKey);
   const kid = keyId(theirKey);
-  const k = hkdf(sha256, sharedSecret, undefined, info(getPublicKey(sk), toPk, kid), 32); // bound to who seals it and who reads it
-  const content = JSON.stringify({ v: 1, alg: ALG, kid, kem: bytesToB64url(cipherText), box: await seal(k, rumor) });
+  const from = getPublicKey(sk);
+  const k = hkdf(sha256, sharedSecret, undefined, info(from, toPk, kid), 32); // bound to who seals it and who reads it
+  const box = await seal(k, rumor);
+  const signed = signer ? { s: signer.sid, sig: bytesToB64url(mldsa65.sign(envMsg(from, toPk, kid, cipherText, box), signer.secretKey)) } : {};
+  const content = JSON.stringify({ v: 1, alg: ALG, kid, kem: bytesToB64url(cipherText), box, ...signed });
   return nip59.createRumor({ kind: KINDS.PQ_ENVELOPE, created_at: Math.round(now() - Math.random() * TWO_DAYS), tags: [['p', toPk]], content }, sk);
 }
 
@@ -127,6 +258,14 @@ export async function sealEnvelope(rumor, sk, toPk, theirKey) {
  * @param {{ secretKey: Uint8Array, kid: string }} keys
  */
 export async function openEnvelope(envelope, myPk, keys) {
+  return (await readEnvelope(envelope, myPk, keys)).rumor;
+}
+
+/**
+ * An envelope opened: its rumor, and its signature as it stands (`sig`: { s, signature, message }, to be checked
+ * against the sender's signing key with the fingerprint `s`; null when the envelope carries none).
+ */
+async function readEnvelope(envelope, myPk, keys) {
   let body;
   try {
     body = JSON.parse(envelope.content);
@@ -150,30 +289,49 @@ export async function openEnvelope(envelope, myPk, keys) {
     Array.isArray(rumor.tags) &&
     typeof rumor.content === 'string';
   if (!sound || getEventHash(rumor) !== rumor.id) throw new Error('pq: not the sender’s rumor');
-  return rumor;
+  let sig = null;
+  if (body.sig !== undefined || body.s !== undefined) {
+    const signature = sized(body.sig, SIG_BYTES);
+    if (!signature || !/^[0-9a-f]{64}$/.test(String(body.s || ''))) throw new Error('pq: not a signature');
+    sig = { s: body.s, signature, message: envMsg(envelope.pubkey, myPk, keys.kid, ct, body.box) };
+  }
+  return { rumor, sig };
+}
+
+/** Whether an envelope's signature (readEnvelope's `sig`) is the signing key's. */
+export async function verifyEnvelope(sig, publicKey) {
+  const { mldsa65 } = await load();
+  try {
+    return mldsa65.verify(sig.signature, sig.message, publicKey);
+  } catch {
+    return false;
+  }
 }
 
 /**
- * A wrap for one reader: with their hybrid key, the rumor in an envelope; without, the rumor as it is.
+ * A wrap for one reader: with their hybrid key, the rumor in an envelope (signed, with `signer`); without, the
+ * rumor as it is.
  * @param {object} rumor  a rumor, or what nip59.createRumor makes one of
  * @param {string} skHex
  * @param {Uint8Array | null} theirKey
+ * @param {{ expires?: number, signer?: { secretKey: Uint8Array, sid: string } | null }} [options]
  */
-export async function wrapRumor(rumor, skHex, toPk, theirKey = null, { expires = 0 } = {}) {
+export async function wrapRumor(rumor, skHex, toPk, theirKey = null, { expires = 0, signer = null } = {}) {
   const sk = hexToBytes(skHex);
   const full = rumor.id && rumor.pubkey ? rumor : nip59.createRumor(rumor, sk);
-  return classicWrap(theirKey ? await sealEnvelope(full, sk, toPk, theirKey) : full, sk, toPk, expires);
+  return classicWrap(theirKey ? await sealEnvelope(full, sk, toPk, theirKey, signer) : full, sk, toPk, expires);
 }
 
 /**
- * What a wrap holds: { rumor, pq } (pq: it came in an envelope). Throws as nip59.unwrapEvent does, as openEnvelope
- * does, or `pq.needsSecret` when it is an envelope and this device has no hybrid keys.
+ * What a wrap holds: { rumor, pq, sig } (pq: it came in an envelope; sig: the envelope's signature, unchecked, or
+ * null). Throws as nip59.unwrapEvent does, as openEnvelope does, or `pq.needsSecret` when it is an envelope and
+ * this device has no hybrid keys.
  * @param {{ secretKey: Uint8Array, kid: string } | null} keys
  * @param {{ secretKey: Uint8Array, kid: string }[]} [previous]  keys of second secrets this device held before
  */
 export async function unwrapRumor(ev, skHex, myPk, keys = null, previous = []) {
   const outer = nip59.unwrapEvent(ev, hexToBytes(skHex)); // verifies the seal and that the rumor is the sealer's
-  if (outer.kind !== KINDS.PQ_ENVELOPE) return { rumor: outer, pq: false };
+  if (outer.kind !== KINDS.PQ_ENVELOPE) return { rumor: outer, pq: false, sig: null };
   if (!keys) throw needsSecret();
   let kid = '';
   try {
@@ -181,16 +339,28 @@ export async function unwrapRumor(ev, skHex, myPk, keys = null, previous = []) {
   } catch {
     kid = '';
   }
-  return { rumor: await openEnvelope(outer, myPk, previous.find((k) => k.kid === kid) || keys), pq: true };
+  const { rumor, sig } = await readEnvelope(outer, myPk, previous.find((k) => k.kid === kid) || keys);
+  return { rumor, pq: true, sig };
 }
+
+/** Nothing is sealed to a friend whose key changed in a way their pinned key did not sign, on a device that has no key of theirs it trusts. */
+const changedKey = () => Object.assign(new Error('Their key changed, and the key you knew did not sign the new one.'), { code: 'pq.changed' });
+/** A friend's signing key is pinned, and their key is nowhere to be found right now: no plain wrap in its place. */
+const missingKey = () => Object.assign(new Error('Their key could not be found right now.'), { code: 'pq.noKey' });
+const badSignature = () => new Error('pq: a signature that does not hold');
+
+/** What a key event is, in a few words: its hybrid key, its signing key, the earlier keys it names. Two events of one shape say the same. */
+const shapeOf = (kid, sid, prevSids) => `${kid} ${sid || '-'} ${[...prevSids].sort().join(',')}`;
 
 export class PostQuantum {
   /**
    * @param {{ sk: string, pk: string, root?: string | null }} identity  root: the second secret, when this device has it
    * @param {{ pool: any, db: any }} net  any network's view; keys are looked for on every network people are reached on
-   * @param {{ peers?: any }} [options]  peers: which network each person is reached on, and where they said they read
+   * @param {{ peers?: any, pins?: any }} [options]  peers: which network each person is reached on, and where they said
+   *   they read; pins: the account's settings in the namespace `pq` (shared/settings.js, started), where the signing
+   *   keys of friends are pinned; without it nobody is pinned and every person is remembered per device
    */
-  constructor(identity, net, { peers = null } = {}) {
+  constructor(identity, net, { peers = null, pins = null } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.root = isHex64(identity.root) ? identity.root : null;
@@ -198,7 +368,11 @@ export class PostQuantum {
     this.pool = whole(net.pool);
     this.db = baseStore(net.db);
     this.peers = peers;
-    this.keys = new Map(); // pk -> { key, kid, event }: the newest key event seen of each person
+    this.pins = pins;
+    this.keys = new Map(); // pk -> { key, kid, event, sid, spk }: the key event this device goes by, of each person
+    this.changed = new Map(); // pk -> a key event kept aside: newer, and not what the key known before vouches for
+    this.vetting = new Map(); // pk -> the last look at one of their key events (one at a time per person)
+    this.earlierKeys = new Map(); // `${event id}:${sid}` -> an earlier signing key that event vouches for, once checked
     this.asked = new Map(); // pk -> { at, done }: the relays were asked for this person's key
     this.watching = new Set([this.pk]);
     this.opened = new Map(); // wrap id -> what it holds (People and the inbox both look at every wrap)
@@ -206,16 +380,23 @@ export class PostQuantum {
     this.doneKey = `wjs.pq.${this.pk.slice(0, 16)}`;
     this.mine = null; // my hybrid keys, once asked for
     this.myKid = null; // their id, once they are made
+    this.signer = null; // my signing keys, once asked for
     this.synced = Promise.resolve(); // start() replaces it: the relays' first answer about the keys watched
   }
 
   async start() {
-    // listen first, then read: a key stored between the two would be lost to this page otherwise
-    this.offStore = this.db.subscribe((ev) => ev.kind === KINDS.PQ_KEY && this.take(ev));
-    for (const ev of await this.db.query([{ kinds: [KINDS.PQ_KEY] }])) this.take(ev);
+    // listen first, then read: a key stored between the two would be lost to this page otherwise. What the store
+    // holds was looked at before it was stored (offer), so it is taken as it is.
+    this.offStore = this.db.subscribe((ev) => ev.kind === KINDS.PQ_KEY && this.take(ev, { trusted: true }));
+    const aside = (await Promise.resolve(this.db.getMeta?.(SUSPECTS)).catch(() => null)) || {};
+    for (const [pk, ev] of Object.entries(aside)) if (isHex64(pk) && ev?.pubkey === pk && keyFromEvent(ev)) this.changed.set(pk, ev);
+    for (const ev of await this.db.query([{ kinds: [KINDS.PQ_KEY] }])) await this.take(ev, { trusted: true });
+    // a pin made or moved on another device of mine: what this device holds is looked at again
+    this.offPins = this.pins?.onChange(() => this.recheck());
     this.listen();
     this.offConnect = this.pool.onConnect?.(() => this.announceSoon());
     this.announceSoon();
+    this.pinSoon();
     return this;
   }
 
@@ -223,8 +404,10 @@ export class PostQuantum {
     this.sub?.close();
     this.offStore?.();
     this.offConnect?.();
+    this.offPins?.();
     if (this.announcing) clearTimeout(this.announcing);
     if (this.relisten) clearTimeout(this.relisten);
+    if (this.pinning) clearTimeout(this.pinning);
   }
 
   /** The keys of the people watched (me, my friends), from the relays, kept current while the page is open. */
@@ -236,7 +419,7 @@ export class PostQuantum {
       const arriving = [];
       this.sub = this.pool.subscribe([{ kinds: [KINDS.PQ_KEY], authors }], {
         onevent: (ev, url) => {
-          arriving.push(Promise.resolve(this.db.put(ev, this.pool.networkOf?.(url) || 'hub')).catch(() => {}));
+          arriving.push(this.offer(ev, this.pool.networkOf?.(url) || 'hub').catch(() => {}));
         },
         oneose: () => {
           clearTimeout(t);
@@ -249,23 +432,174 @@ export class PostQuantum {
     });
   }
 
-  /** People whose keys are kept current (friends): a friend who gets a key is sealed to from then on. */
+  /** People whose keys are kept current, and whose signing keys are pinned (friends): a friend who gets a key is sealed to from then on. */
   watch(pks) {
     const next = new Set([this.pk, ...pks.filter(isHex64)]);
     if (next.size === this.watching.size && [...next].every((pk) => this.watching.has(pk))) return;
     this.watching = next;
     if (this.relisten) clearTimeout(this.relisten);
     this.relisten = setTimeout(() => this.sub && this.listen(), 300);
+    this.pinSoon();
   }
 
-  /** A key event from the store or a relay: the newest per person counts. */
-  take(ev) {
+  // ---- other people's keys: which key event counts ----
+
+  /** A key event from a relay: looked at, and stored when it is the one this device goes by from now on. */
+  async offer(ev, network = 'hub') {
+    if (!(await this.take(ev))) return false;
+    await Promise.resolve(this.db.put(ev, network)).catch(() => {});
+    return true;
+  }
+
+  /**
+   * A key event: the newest per person counts, when the key known before vouches for it (vet). Resolves with
+   * whether it is the person's key event now. `trusted`: from this device's store, where it was looked at before.
+   */
+  take(ev, { trusted = false } = {}) {
+    if (!keyFromEvent(ev)) return Promise.resolve(false);
+    const run = (this.vetting.get(ev.pubkey) || Promise.resolve()).then(() => this.vet(ev, trusted)).catch(() => false);
+    this.vetting.set(ev.pubkey, run);
+    return run;
+  }
+
+  /** The fingerprint of the signing key pinned for a person (a friend, on any device of mine), or null. */
+  pinOf(pk) {
+    const pin = this.pins?.get?.(`pin:${pk}`);
+    return typeof pin?.s === 'string' && /^[0-9a-f]{64}$/.test(pin.s) ? pin.s : null;
+  }
+
+  async vet(ev, trusted) {
     const key = keyFromEvent(ev);
-    if (!key) return;
     const have = this.keys.get(ev.pubkey);
-    if (have && !supersedes(ev, have.event)) return;
-    this.keys.set(ev.pubkey, { key, kid: keyId(key), event: ev });
+    if (have && (have.event.id === ev.id || !supersedes(ev, have.event))) return false;
+    const signing = signingFromEvent(ev);
+    const entry = { key, kid: keyId(key), event: ev, sid: signing?.sid || null, spk: signing?.publicKey || null };
+    // my own, whichever device published it (another second secret's shows as `foreign`); the store's
+    if (trusted || ev.pubkey === this.pk) return this.accept(entry);
+    if (this.pins) await this.pins.synced; // the pins of my other devices, before a first key is taken for the person's
+    if (signing && !(await selfSigned(ev, signing))) return false; // a signing key that does not vouch for this hybrid key: no key event
+    const ref = this.pinOf(ev.pubkey) || this.keys.get(ev.pubkey)?.sid || null;
+    if (ref) {
+      if (!signing) {
+        // a device of theirs that does not sign yet published the same key again: nothing new, and the signed one stays
+        if (have && have.kid === entry.kid) return false;
+        return this.doubt(ev);
+      }
+      if (signing.sid !== ref && !(await predecessor(ev, ref, signing))) return this.doubt(ev);
+    }
+    return this.accept(entry);
+  }
+
+  accept(entry) {
+    const pk = entry.event.pubkey;
+    this.keys.set(pk, entry);
+    // what was kept aside is settled by this one, unless it is newer still (the store's older key, read at a page's start)
+    const aside = this.changed.get(pk);
+    if (aside && !supersedes(aside, entry.event)) {
+      this.changed.delete(pk);
+      this.saveChanged();
+    }
     this.emit();
+    this.pinSoon();
+    return true;
+  }
+
+  /** A key event the key known before does not vouch for: kept aside, not gone by, until the person says so (trust). */
+  doubt(ev) {
+    const had = this.changed.get(ev.pubkey);
+    if (had?.id === ev.id) return false;
+    if (had && !supersedes(ev, had)) return false;
+    this.changed.set(ev.pubkey, ev);
+    this.saveChanged();
+    this.emit();
+    return false;
+  }
+
+  saveChanged() {
+    Promise.resolve(this.db.setMeta?.(SUSPECTS, Object.fromEntries(this.changed))).catch(() => {});
+  }
+
+  /** The pins changed (this device or another of mine pinned a key, or accepted a changed one): what is held here follows. */
+  recheck() {
+    this.emit(); // a page that shows who is pinned draws again
+    for (const [pk, ev] of [...this.changed]) {
+      if (this.pinOf(pk) && this.pinOf(pk) === signingFromEvent(ev)?.sid) this.retake(pk, ev);
+    }
+    for (const [pk, entry] of [...this.keys]) {
+      const pin = this.pinOf(pk);
+      if (!pin || pk === this.pk || entry.sid === pin) continue;
+      // this device went by a key the pin does not name: it stays only as the pinned key's successor
+      const run = (this.vetting.get(pk) || Promise.resolve())
+        .then(async () => {
+          const now_ = this.keys.get(pk);
+          if (!now_ || now_.event.id !== entry.event.id || this.pinOf(pk) === now_.sid) return;
+          if (now_.sid && (await predecessor(now_.event, this.pinOf(pk)))) return this.pinSoon();
+          this.keys.delete(pk);
+          await Promise.resolve(this.db.remove?.(now_.event.id)).catch(() => {});
+          this.doubt(now_.event);
+        })
+        .catch(() => {});
+      this.vetting.set(pk, run);
+    }
+  }
+
+  /** A key event kept aside is looked at afresh, without the key this device went by standing in its way. */
+  async retake(pk, ev) {
+    const had = this.keys.get(pk);
+    if (had?.event.id === ev.id) return true;
+    this.keys.delete(pk);
+    await this.offer(ev, this.peers?.of?.(pk) || 'hub');
+    // whoever asked first had it taken (the pins' change and the person's word arrive together): what counts is that it is
+    if (this.keys.get(pk)?.event.id === ev.id) return true;
+    if (had && !this.keys.has(pk)) this.keys.set(pk, had);
+    return false;
+  }
+
+  /**
+   * The person's word that a changed key is theirs (they asked the friend, or the friend lost their second secret
+   * and said so): the pin moves to it, on every device of mine, and it is the key gone by from now on.
+   */
+  async trust(pk) {
+    const ev = this.changed.get(pk);
+    if (!ev) return false;
+    const signing = signingFromEvent(ev);
+    if (signing && !(await selfSigned(ev, signing))) return false;
+    // the pin follows, on every device of mine (written by a device that holds the second secret, like every pin)
+    if (this.pins && this.root && (this.pinOf(pk) || this.watching.has(pk))) await this.pins.set({ [`pin:${pk}`]: signing ? { s: signing.sid, at: now() } : undefined });
+    const ok = await this.retake(pk, ev);
+    if (ok) this.asked.delete(pk);
+    return ok;
+  }
+
+  /** The people whose key changed in a way the key known before did not sign. */
+  changedKeys() {
+    return [...this.changed.keys()];
+  }
+
+  /** Friends' signing keys are pinned a moment after they are known (once the pins of my other devices are in). */
+  pinSoon() {
+    if (!this.pins || this.pinning) return;
+    this.pinning = setTimeout(() => {
+      this.pinning = null;
+      this.pinFriends().catch(() => {});
+    }, 400);
+  }
+
+  async pinFriends() {
+    // pins are written by a device that holds the second secret: the settings they are in are sealed with it
+    if (!this.pins || !this.root) return;
+    await this.pins.synced;
+    if (this.pins.blocked) return;
+    const patch = {};
+    for (const pk of this.watching) {
+      if (pk === this.pk) continue;
+      const entry = this.keys.get(pk);
+      if (!entry?.sid) continue;
+      const pin = this.pinOf(pk);
+      // the first signing key seen of a friend; or the key that the pinned one signed for (vet took it for that)
+      if (!pin || (pin !== entry.sid && (await predecessor(entry.event, pin)))) patch[`pin:${pk}`] = { s: entry.sid, at: now() };
+    }
+    if (Object.keys(patch).length) await this.pins.set(patch);
   }
 
   /** The second secret arrived on this page: my keys exist now, and my key is published. */
@@ -274,12 +608,17 @@ export class PostQuantum {
     if (this.root) this.prevRoots = [this.root, ...this.prevRoots.filter((r) => r !== this.root)].filter((r) => r !== root).slice(0, 3);
     this.root = root;
     this.before = null;
+    this.beforeSig = null;
     this.mine = null;
     this.myKid = null;
+    this.signer = null;
     this.opened.clear(); // what could not be opened without it is tried again
     this.announceSoon();
+    this.pinSoon();
     this.emit();
   }
+
+  // ---- my keys ----
 
   /** My hybrid keys, or null without the second secret. */
   myKeys() {
@@ -298,6 +637,19 @@ export class PostQuantum {
   oldKeys() {
     this.before ||= Promise.all(this.prevRoots.map((root) => kemKeys(root)));
     return this.before;
+  }
+
+  /** My signing keys, or null without the second secret. */
+  mySigner() {
+    if (!this.root) return Promise.resolve(null);
+    this.signer ||= sigKeys(this.root);
+    return this.signer;
+  }
+
+  /** The signing keys of second secrets this device held before: they sign for the key that took their place. */
+  oldSigners() {
+    this.beforeSig ||= Promise.all(this.prevRoots.map((root) => sigKeys(root)));
+    return this.beforeSig;
   }
 
   /** Whether this device seals to itself and reads what is sealed to the person. */
@@ -322,6 +674,24 @@ export class PostQuantum {
   /** A person's hybrid public key as far as this device knows it (no asking), or null. */
   known(pk) {
     return this.keys.get(pk)?.key || null;
+  }
+
+  /**
+   * How things stand with a person, for a page to show: 'changed' (their key changed and the one known did not
+   * sign the new one), 'signed' (what goes between us is sealed, and signed with a signing key of theirs this
+   * device holds), 'sealed' (sealed; they have no signing key yet), 'none'.
+   */
+  state(pk) {
+    if (this.changed.has(pk)) return 'changed';
+    const entry = this.keys.get(pk);
+    if (!this.root || !entry) return 'none';
+    return entry.sid ? 'signed' : 'sealed';
+  }
+
+  /** Whether a person's signing key is pinned in the account (a friend's), and is the one this device goes by. */
+  pinned(pk) {
+    const pin = this.pinOf(pk);
+    return Boolean(pin && this.keys.get(pk)?.sid === pin);
   }
 
   /**
@@ -352,8 +722,8 @@ export class PostQuantum {
       Promise.resolve(asking)
         .catch(() => [])
         .then(async (events) => {
-          for (const ev of events) await Promise.resolve(this.db.put(ev, network)).catch(() => {});
-          for (const ev of events) this.take(ev); // a store that hands nothing back (a test's) is no reason to miss it
+          // looked at, then stored; a store that hands nothing back (a test's) is no reason to miss it
+          for (const ev of events) await this.offer(ev, network).catch(() => {});
           return found(events);
         }),
     );
@@ -374,14 +744,26 @@ export class PostQuantum {
   async announce({ force = false } = {}) {
     const mine = await this.myKeys();
     if (!mine || (this.foreign && !force)) return; // over another secret's key only when told this one counts (force)
+    const signer = await this.mySigner();
+    const olds = (await this.oldSigners()).filter((k) => k.sid !== signer.sid);
+    // what the published event of mine says, when it is this secret's: the words of earlier keys another device of
+    // mine put there are taken along (only a device that held such a secret can make them)
+    const seen = this.keys.get(this.pk);
+    const seenSigning = seen ? signingFromEvent(seen.event) : null;
+    const carried = seen?.kid === mine.kid && seenSigning?.sid === signer.sid ? seenSigning.prev : [];
+    const prevSids = [...new Set([...olds.map((k) => k.sid), ...carried.map((p) => p.sid)])].slice(0, MAX_PREV);
+    const shape = shapeOf(mine.kid, signer.sid, prevSids);
+    // a device of mine on a version before 0.34 publishes the key without its signing key: said again with it
+    const stale = !seen || shapeOf(seen.kid, seenSigning?.sid, seenSigning?.prev.map((p) => p.sid) || []) !== shape;
     const done = store.get(this.doneKey, {}) || {};
-    const event = buildKeyEvent(mine.publicKey, this.sk, this.published);
+    let event = null;
     for (const network of Object.keys(this.pool.networks || {})) {
       if (isSpaceNetwork(network)) continue; // people are reached on the hub's or the public network
       const urls = this.pool.urlsOf(network);
       if (!urls.length || !this.pool.onlineOf(network)) continue;
-      const sig = `${mine.kid} ${urls.join(' ')}`;
-      if (!force && done[network]?.sig === sig && Date.now() - (done[network].at || 0) < ANNOUNCE_EVERY) continue;
+      const sig = `${shape} ${urls.join(' ')}`;
+      if (!force && !stale && done[network]?.sig === sig && Date.now() - (done[network].at || 0) < ANNOUNCE_EVERY) continue;
+      event ||= buildKeyEvent(mine.publicKey, this.sk, this.published, await signingTags(this.pk, mine.publicKey, signer, olds, carried));
       const res = await this.pool.publish(event, { network });
       if (hintsAllowed(network)) this.pool.publishAt?.(directoryRelays(), event).catch(() => {});
       if (res.ok.length > 0) {
@@ -392,27 +774,81 @@ export class PostQuantum {
     store.set(this.doneKey, done);
   }
 
+  // ---- wraps ----
+
   /** A wrap of a rumor for `toPk`: in an envelope when their key is known or the relays have it. */
   async wrap(rumor, toPk, { expires = 0 } = {}) {
+    return (await this.wrapped(rumor, toPk, { expires })).wrap;
+  }
+
+  /**
+   * The same, with how it went: { wrap, pq, signed } (in an envelope; signed with my signing key). Someone whose
+   * signing key is pinned never gets a plain wrap: with no key of theirs to seal to it throws `pq.changed` (their
+   * key changed, and the person has not accepted it) or `pq.noKey` (the relays have none right now).
+   */
+  async wrapped(rumor, toPk, { expires = 0 } = {}) {
     let key = null;
     try {
       key = await this.keyOf(toPk);
     } catch {
       key = null;
     }
-    return wrapRumor(rumor, this.sk, toPk, key, { expires });
+    if (!key && toPk !== this.pk && this.pinOf(toPk)) throw this.changed.has(toPk) ? changedKey() : missingKey();
+    const signer = key ? await this.mySigner() : null;
+    return { wrap: await wrapRumor(rumor, this.sk, toPk, key, { expires, signer }), pq: Boolean(key), signed: Boolean(signer) };
   }
 
-  /** What a wrap for me holds: { rumor, pq }. Throws `pq.needsSecret` for an envelope while this device has no second secret. */
+  /**
+   * What a wrap for me holds: { rumor, pq, signed }. `signed`: true, the envelope's signature is the sender's;
+   * false, it has none (or one by a key this device does not hold for them) though this device holds a signing key
+   * of the sender; null, nothing to check it against (a plain wrap, a sender without a signing key). Throws
+   * `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does not hold.
+   */
   unwrap(ev) {
     let p = this.opened.get(ev.id);
     if (!p) {
-      p = Promise.all([this.myKeys(), this.oldKeys()]).then(([keys, old]) => unwrapRumor(ev, this.sk, this.pk, keys, old));
+      p = Promise.all([this.myKeys(), this.oldKeys()]).then(async ([keys, old]) => {
+        const { rumor, pq, sig } = await unwrapRumor(ev, this.sk, this.pk, keys, old);
+        return { rumor, pq, signed: pq ? await this.check(rumor.pubkey, sig) : null };
+      });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);
       p.catch((err) => err?.code === 'pq.needsSecret' && this.opened.delete(ev.id)); // tried again when the secret is here
     }
     return p;
+  }
+
+  /** An envelope's signature against the signing key this device holds for its sender (see unwrap). */
+  async check(from, sig) {
+    if (from === this.pk) {
+      // my own copy, or a note to myself: this secret's signing key, or one of a secret this device held before
+      if (!sig) return this.root ? false : null;
+      const mine = [await this.mySigner(), ...(await this.oldSigners())].find((k) => k?.sid === sig.s);
+      if (!mine) return null; // another device of mine, with another second secret
+      if (!(await verifyEnvelope(sig, mine.publicKey))) throw badSignature();
+      return true;
+    }
+    let entry = this.keys.get(from);
+    if (!entry && sig) {
+      await this.keyOf(from).catch(() => null); // someone who signs has a key event: the relays are asked for it once
+      entry = this.keys.get(from);
+    }
+    if (!entry?.sid) return null;
+    if (!sig) return false;
+    const publicKey = entry.sid === sig.s ? entry.spk : (await this.earlier(entry, sig.s))?.publicKey;
+    if (!publicKey) return false; // signed with a key this device does not hold for them
+    if (!(await verifyEnvelope(sig, publicKey))) throw badSignature();
+    return true;
+  }
+
+  /** An earlier signing key of a person, by its fingerprint, when the key event gone by vouches for it (checked once). */
+  earlier(entry, sid) {
+    const name = `${entry.event.id}:${sid}`;
+    if (!this.earlierKeys.has(name)) {
+      this.earlierKeys.set(name, predecessor(entry.event, sid));
+      if (this.earlierKeys.size > 200) this.earlierKeys.delete(this.earlierKeys.keys().next().value);
+    }
+    return this.earlierKeys.get(name);
   }
 
   onChange(fn) {

@@ -613,6 +613,25 @@ select:focus-visible {
   gap: 0.3rem;
 }
 
+/* a friend's post-quantum signing key (shared/pq.js): pinned in the account, or changed without the pinned key's word */
+.people-list .key-pinned {
+  display: inline-flex;
+  color: var(--accent-strong);
+}
+
+.people-list .key-changed {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: #b45309;
+}
+
+.people-list .key-pinned .icon,
+.people-list .key-changed .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
 .my-key code {
   overflow-wrap: anywhere;
 }

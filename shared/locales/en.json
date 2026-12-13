@@ -435,8 +435,18 @@
   "gate.secret.ownKey": "Use a new key on this device",
   "gate.secret.done": "This device has the second secret.",
   "notify.secondSecret": "Seal this account against quantum computers too: enter your password once.",
-  "how.quantum": "What you seal to yourself and what people send you is sealed twice over: with nostr’s keys, and with a second secret that nothing public is computed from. Notes between people who have updated travel in an envelope under X25519 with ML-KEM-768, the pairing browsers and SSH use against quantum computers. Who writes to whom, and signatures, still rest on nostr’s keys.",
+  "how.quantum": "What you seal to yourself and what people send you is sealed twice over: with nostr’s keys, and with a second secret that nothing public is computed from. Notes between people who have updated travel in an envelope under X25519 with ML-KEM-768, the pairing browsers and SSH use against quantum computers, and are signed with ML-DSA-65. The keys that entries for your friends, your circles and yourself are sealed with come from the second secret too. Your friends’ signing keys are pinned in your account: a key that changes without the old key’s word waits until you accept it. Who writes to whom, and the signatures on public posts, still rest on nostr’s keys.",
   "gate.secret.stuckTitle": "Some settings are sealed with another secret",
   "gate.secret.stuck": "This device has your second secret now, but some of your settings were sealed with a different one, made on another of your devices at the same moment. Open the hub on that device and enter your password there: it seals them again, and this page goes on by itself. If that device is gone, continue with this device’s copy of those settings.",
-  "gate.secret.takeOver": "Continue with this device’s copy"
+  "gate.secret.takeOver": "Continue with this device’s copy",
+  "pq.signed": "Sealed against quantum computers, and signed with a key of theirs that this device knows",
+  "pq.keyChanged": "{name}’s key changed, and the key you knew did not sign the new one. That happens when someone loses their second secret and starts over. It is also what an impostor’s key would look like, so ask them another way before you accept it. Until then, what you send is sealed to the key you knew.",
+  "pq.keyChangedShort": "Key changed",
+  "pq.keyAccept": "Accept the new key",
+  "pq.keyAcceptText": "From now on, what you send {name} is sealed to the new key, on all your devices. Accept it only if they told you themselves that they started over.",
+  "pq.keyPinned": "Their signing key is pinned in your account",
+  "pq.nosig": "Sealed, but not signed with their post-quantum key. A device of theirs that has not updated yet sends messages like this.",
+  "pq.changed": "Their key changed and you have not accepted the new one, so nothing was sent. Open the conversation with them to decide.",
+  "pq.noKey": "Their key could not be found on the relays right now, and nothing goes to them unsealed. Try again in a moment.",
+  "audience.needsSecret": "This device needs your second secret before it can post to these readers."
 }

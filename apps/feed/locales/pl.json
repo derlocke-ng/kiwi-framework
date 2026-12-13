@@ -169,5 +169,6 @@
   "fd.unpinnedDone": "Odpięto",
   "fd.person.diaries": "Dzienniki",
   "fd.error.noTitle": "Dziennik potrzebuje tytułu.",
-  "fd.how.2": "Dziennik to osobny wpis z tytułem, kilkoma zdaniami i okładką, zapieczętowany dla czytelników jak wpis. Każdy wpis w nim podaje dziennik i swój etap wewnątrz własnej pieczęci, więc przekaźniki nie widzą, które wpisy należą do siebie ani co zawierają; kto czyta dziennik, układa je po kolei. To, co przypinasz, trafia na górę twojego profilu; dzienniki przypięte w zakładce Dzienniki są tylko dla ciebie."
+  "fd.how.2": "Dziennik to osobny wpis z tytułem, kilkoma zdaniami i okładką, zapieczętowany dla czytelników jak wpis. Każdy wpis w nim podaje dziennik i swój etap wewnątrz własnej pieczęci, więc przekaźniki nie widzą, które wpisy należą do siebie ani co zawierają; kto czyta dziennik, układa je po kolei. To, co przypinasz, trafia na górę twojego profilu; dzienniki przypięte w zakładce Dzienniki są tylko dla ciebie.",
+  "fd.aud.plain": "Czytelnicy bez aktualizacji: {plain} z {readers}. Klucz do tych wpisów trafia do nich starą drogą, bez pieczęci przed komputerami kwantowymi."
 }

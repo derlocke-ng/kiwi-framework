@@ -435,8 +435,18 @@
   "gate.secret.ownKey": "Auf diesem Gerät einen neuen Schlüssel nutzen",
   "gate.secret.done": "Dieses Gerät hat das zweite Geheimnis.",
   "notify.secondSecret": "Versiegle dieses Konto auch gegen Quantencomputer: Gib dein Passwort einmal ein.",
-  "how.quantum": "Was du für dich selbst versiegelst und was andere dir schicken, ist doppelt versiegelt: mit den Schlüsseln von Nostr und mit einem zweiten Geheimnis, aus dem nichts Öffentliches berechnet wird. Notizen zwischen Leuten, die aktualisiert haben, reisen in einem Umschlag unter X25519 mit ML-KEM-768, der Paarung, die Browser und SSH gegen Quantencomputer nutzen. Wer wem schreibt, und Signaturen, beruhen weiter auf den Schlüsseln von Nostr.",
+  "how.quantum": "Was du für dich selbst versiegelst und was andere dir schicken, ist doppelt versiegelt: mit den Schlüsseln von Nostr und mit einem zweiten Geheimnis, aus dem nichts Öffentliches berechnet wird. Notizen zwischen Leuten, die aktualisiert haben, reisen in einem Umschlag unter X25519 mit ML-KEM-768, der Paarung, die Browser und SSH gegen Quantencomputer nutzen, und sind mit ML-DSA-65 signiert. Auch die Schlüssel, mit denen Einträge für deine Freunde, deine Kreise und dich selbst versiegelt sind, kommen aus dem zweiten Geheimnis. Die Signaturschlüssel deiner Freunde sind in deinem Konto festgehalten: Ein Schlüssel, der sich ohne das Wort des alten ändert, wartet, bis du ihn annimmst. Wer wem schreibt, und die Signaturen öffentlicher Beiträge, beruhen weiter auf den Schlüsseln von Nostr.",
   "gate.secret.stuckTitle": "Einige Einstellungen sind mit einem anderen Geheimnis versiegelt",
   "gate.secret.stuck": "Dieses Gerät hat jetzt dein zweites Geheimnis, aber einige deiner Einstellungen wurden mit einem anderen versiegelt, das im selben Moment auf einem anderen deiner Geräte entstand. Öffne den Hub auf jenem Gerät und gib dort dein Passwort ein: Es versiegelt sie neu, und diese Seite geht von selbst weiter. Wenn es jenes Gerät nicht mehr gibt, mach mit der Kopie dieser Einstellungen auf diesem Gerät weiter.",
-  "gate.secret.takeOver": "Mit der Kopie dieses Geräts weitermachen"
+  "gate.secret.takeOver": "Mit der Kopie dieses Geräts weitermachen",
+  "pq.signed": "Auch gegen Quantencomputer versiegelt und mit einem Schlüssel dieser Person signiert, den dieses Gerät kennt",
+  "pq.keyChanged": "Der Schlüssel von {name} hat sich geändert, und der Schlüssel, den du kanntest, hat den neuen nicht signiert. Das passiert, wenn jemand sein zweites Geheimnis verliert und neu anfängt. Genauso sähe aber der Schlüssel von jemandem aus, der sich als diese Person ausgibt. Frag deshalb auf anderem Weg nach, bevor du ihn annimmst. Bis dahin wird alles, was du sendest, für den Schlüssel versiegelt, den du kanntest.",
+  "pq.keyChangedShort": "Schlüssel geändert",
+  "pq.keyAccept": "Neuen Schlüssel annehmen",
+  "pq.keyAcceptText": "Ab jetzt wird alles, was du {name} sendest, auf all deinen Geräten für den neuen Schlüssel versiegelt. Nimm ihn nur an, wenn dir die Person selbst gesagt hat, dass sie neu angefangen hat.",
+  "pq.keyPinned": "Der Signaturschlüssel dieser Person ist in deinem Konto festgehalten",
+  "pq.nosig": "Versiegelt, aber nicht mit dem Post-Quanten-Schlüssel dieser Person signiert. So sendet ein Gerät von ihr, das noch nicht aktualisiert ist.",
+  "pq.changed": "Der Schlüssel dieser Person hat sich geändert, und du hast den neuen noch nicht angenommen. Deshalb wurde nichts gesendet. Öffne die Unterhaltung mit ihr, um zu entscheiden.",
+  "pq.noKey": "Der Schlüssel dieser Person ist auf den Relays gerade nicht zu finden, und unversiegelt geht nichts an sie. Versuch es gleich noch einmal.",
+  "audience.needsSecret": "Dieses Gerät braucht dein zweites Geheimnis, bevor es für diese Leser posten kann."
 }

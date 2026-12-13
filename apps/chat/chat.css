@@ -1127,3 +1127,19 @@ video.mirror {
   width: 1.05rem;
   height: 1.05rem;
 }
+
+/* their key changed and the one known before did not sign the new one: the mark warns, the banner below says what to do */
+.page-head .who h1 .pq-mark.warn {
+  color: #b45309;
+}
+
+/* a message that came sealed but unsigned from someone whose signing key this device holds: a small mark by its time */
+.msg .meta .nosig {
+  display: inline-flex;
+  color: #b45309;
+}
+
+.msg .meta .nosig .icon {
+  width: 0.85rem;
+  height: 0.85rem;
+}

@@ -116,6 +116,8 @@ export class Kiwi {
   audiences!: any;
   /** the post-quantum keys: mine from the second secret, other people's as they publish them (shared/pq.js) */
   pq!: any;
+  /** the signing keys pinned for friends: the account's settings in the namespace `pq` (shared/pq.js) */
+  pins!: any;
   version = 0;
   private listeners = new Set<() => void>();
   private offSuite: (() => void) | null = null;
@@ -430,12 +432,16 @@ export class Kiwi {
     this.groups?.stop();
     this.audiences?.stop();
     this.pq?.stop();
+    this.pins?.stop();
     this.offBlocks?.();
     this.offConnect?.();
     const id = this.identity();
     this.peers = new PeerNetworks(id.pk, { fallback: this.network }); // someone first met on this page is reached on its network
-    // the post-quantum keys, before anything unwraps: mine with the second secret, other people's as they publish them
-    this.pq = new PostQuantum(id, this.whole, { peers: this.peers });
+    // the post-quantum keys, before anything unwraps: mine with the second secret, other people's as they publish them;
+    // the signing keys of friends are pinned in the account (namespace `pq`), so every device holds the same pins
+    this.pins = new AccountSettings(id, this.hubNet, 'pq');
+    await this.pins.start();
+    this.pq = new PostQuantum(id, this.whole, { peers: this.peers, pins: this.pins });
     this.pq.onChange(() => this.emit());
     await this.pq.start();
     this.reach = new RelayLists(id, this.whole.pool, { peers: this.peers });

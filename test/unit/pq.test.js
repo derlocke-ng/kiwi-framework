@@ -2,8 +2,11 @@
 // second computation of its combiner (node's SHAKE256, SHA3-256 and X25519); keys from the second secret; the
 // envelope inside a gift wrap (what a reader with the keys gets, what someone with only the nostr key gets, what a
 // changed or mislabelled envelope gets); and the keys of others as a device learns and keeps them.
+// And the signatures (0.34): the vendored ML-DSA-65 against OpenSSL (node's own, where it has it); the signing key
+// in the key event and what it vouches for; envelopes signed and checked; the signing keys of friends pinned, a
+// key that follows another by its word, and one that does not kept aside until the person accepts it.
 import assert from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, diffieHellman } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, diffieHellman, verify as nodeVerify } from 'node:crypto';
 import { test } from 'node:test';
 
 const mem = new Map();
@@ -13,11 +16,32 @@ globalThis.localStorage = {
   removeItem: (k) => mem.delete(k),
 };
 const { ml_kem768 } = await import('@noble/post-quantum/ml-kem.js');
-const { xwing } = await import('../../shared/pq-lib.mjs');
+const { xwing, mldsa65 } = await import('../../shared/pq-lib.mjs');
 const { newRoot, rootKey } = await import('../../shared/account.js');
 const { KINDS, keyId } = await import('../../shared/events.js');
 const { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, matchFilters, nip59, verifyEvent } = await import('../../shared/nostr.mjs');
-const { ALG, KEM_BYTES, KEY_BYTES, PostQuantum, buildKeyEvent, kemKeys, keyFromEvent, openEnvelope, sealEnvelope, unwrapRumor, wrapRumor } = await import('../../shared/pq.js');
+const {
+  ALG,
+  KEM_BYTES,
+  KEY_BYTES,
+  SIG_BYTES,
+  SIG_KEY_BYTES,
+  PostQuantum,
+  buildKeyEvent,
+  fingerprintOf,
+  kemKeys,
+  keyFromEvent,
+  openEnvelope,
+  predecessor,
+  sealEnvelope,
+  selfSigned,
+  sigKeys,
+  signingFromEvent,
+  signingTags,
+  unwrapRumor,
+  verifyEnvelope,
+  wrapRumor,
+} = await import('../../shared/pq.js');
 
 const hex = (s) => Uint8Array.from(Buffer.from(s, 'hex'));
 const sha256hex = (b) => createHash('sha256').update(b).digest('hex');
@@ -125,8 +149,8 @@ test('a wrap for a reader with a key: the rumor in an envelope; the nostr key al
   assert.throws(() => nip59.unwrapEvent(wrap, hexToBytes(cid.sk)));
   // without a key: the rumor as it always travelled
   const plain = await wrapRumor(rumor, ada.sk, bea.pk);
-  assert.deepEqual(await unwrapRumor(plain, bea.sk, bea.pk, beaKeys), { rumor, pq: false });
-  assert.deepEqual(await unwrapRumor(plain, bea.sk, bea.pk, null), { rumor, pq: false }, 'which a device without the second secret reads too');
+  assert.deepEqual(await unwrapRumor(plain, bea.sk, bea.pk, beaKeys), { rumor, pq: false, sig: null });
+  assert.deepEqual(await unwrapRumor(plain, bea.sk, bea.pk, null), { rumor, pq: false, sig: null }, 'which a device without the second secret reads too');
   // a rumor that is not one yet is made one, as nip59.wrapEvent does
   const bare = { kind: KINDS.GROUP_KEYS, created_at: 1_800_000_000, tags: [['p', bea.pk]], content: '{"pub":"x"}' };
   const fromBare = await unwrapRumor(await wrapRumor(bare, ada.sk, bea.pk, beaKeys.publicKey), bea.sk, bea.pk, beaKeys);
@@ -164,21 +188,56 @@ test('an envelope is the sender’s own and for this reader: another’s rumor, 
   await assert.rejects(openEnvelope(good, eve.pk, beaKeys));
 });
 
+/** The account's settings in the namespace `pq`, as far as PostQuantum uses them: one object for all devices of a person. */
+function pinStore() {
+  const listeners = new Set();
+  return {
+    data: {},
+    blocked: false,
+    synced: Promise.resolve(),
+    get(k) {
+      return this.data[k];
+    },
+    async set(patch) {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) delete this.data[k];
+        else this.data[k] = v;
+      }
+      for (const fn of listeners) fn();
+    },
+    onChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+  };
+}
+
 /** A relay in memory and a device on it, with what PostQuantum asks of a store and a pool. */
 function world() {
   const relay = [];
   let asked = 0;
-  const device = (who) => {
+  const device = (who, { pins = null } = {}) => {
     const events = [];
+    const meta = new Map();
     const listeners = new Set();
     const db = {
+      events,
       put: async (ev) => {
         if (events.some((e) => e.id === ev.id)) return;
+        // a replaceable kind: the newest of a person stays, as in the real store
+        const older = events.findIndex((e) => e.kind === ev.kind && e.pubkey === ev.pubkey);
+        if (older >= 0) {
+          if (events[older].created_at > ev.created_at) return;
+          events.splice(older, 1);
+        }
         events.push(ev);
         for (const fn of listeners) fn(ev, 'hub');
       },
+      remove: async (id) => {
+        const at = events.findIndex((e) => e.id === id);
+        if (at >= 0) events.splice(at, 1);
+      },
       query: async (filters) => events.filter((e) => matchFilters(filters, e)),
       subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+      getMeta: async (k) => meta.get(k) ?? null,
+      setMeta: async (k, v) => void meta.set(k, JSON.parse(JSON.stringify(v))),
     };
     const pool = {
       networks: { hub: ['wss://r'] },
@@ -195,7 +254,7 @@ function world() {
         return { close() {} };
       },
     };
-    return { who, db, pool, pq: new PostQuantum(who, { db, pool }) };
+    return { who, db, pool, pins, pq: new PostQuantum(who, { db, pool }, { pins }) };
   };
   return { relay, device, asked: () => asked };
 }
@@ -219,10 +278,12 @@ test('a device learns a person’s key from the relays once, keeps it, and seals
   assert.equal(w.asked(), 1, 'asked for when the first note goes to her');
   assert.equal((await B.pq.unwrap(theirs)).pq, true);
   assert.deepEqual((await B.pq.unwrap(theirs)).rumor, rumor);
+  assert.equal(w.asked(), 2, 'Bea’s device asks for the key of who signed the envelope, once');
+  assert.equal((await B.pq.unwrap(theirs)).signed, null, 'Ada has published none: nothing to check her signature against');
   // the relay loses the key (or withholds it): the device has it, and does not go back to plain wraps
   w.relay.length = 0;
   const again = await A.pq.wrap(rumorOf(ada, bea.pk, 'again'), bea.pk);
-  assert.equal(w.asked(), 1, 'not asked again');
+  assert.equal(w.asked(), 2, 'not asked again');
   assert.equal(nip59.unwrapEvent(again, hexToBytes(bea.sk)).kind, KINDS.PQ_ENVELOPE);
   // the next page on that device finds the key in its store
   const A2 = new PostQuantum(ada, { db: A.db, pool: A.pool });
@@ -237,7 +298,7 @@ test('a device learns a person’s key from the relays once, keeps it, and seals
   const plain = await A.pq.wrap(rumorOf(ada, cid.pk, 'hi'), cid.pk);
   assert.equal(nip59.unwrapEvent(plain, hexToBytes(cid.sk)).kind, KINDS.CHAT_MESSAGE);
   await A.pq.wrap(rumorOf(ada, cid.pk, 'hi again'), cid.pk);
-  assert.equal(w.asked(), 2);
+  assert.equal(w.asked(), 3);
   for (const d of [A, B, { pq: A2 }]) d.pq.stop();
 });
 
@@ -308,4 +369,325 @@ test('a second secret that gave way to the account’s: what was sealed to its k
   await B2.start();
   assert.deepEqual((await B2.unwrap(early)).rumor.content, 'sealed to the first key');
   for (const d of [A, B, other, { pq: B2 }]) d.pq.stop();
+});
+
+// ---- signatures (0.34) ----
+
+/** A SubjectPublicKeyInfo and a PKCS #8 (the seed alone) for ML-DSA-65, as RFC 9881 writes them, for OpenSSL to read. */
+const der = (tag, body) => Buffer.concat([Buffer.from([tag, ...(body.length < 128 ? [body.length] : body.length < 256 ? [0x81, body.length] : [0x82, body.length >> 8, body.length & 255])]), body]);
+const MLDSA65 = Buffer.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]);
+const spkiOf = (publicKey) => der(0x30, Buffer.concat([der(0x30, MLDSA65), der(0x03, Buffer.concat([Buffer.from([0]), Buffer.from(publicKey)]))]));
+const openssl = (() => {
+  try {
+    return createPublicKey({ key: spkiOf(mldsa65.keygen(new Uint8Array(32)).publicKey), format: 'der', type: 'spki' }) ? true : false;
+  } catch {
+    return false;
+  }
+})();
+
+test('the vendored ML-DSA-65 against OpenSSL: the public key from the seed, a signature, a changed one', { skip: openssl ? false : 'this node’s OpenSSL has no ML-DSA (3.5 has)' }, () => {
+  const seed = hexToBytes(newRoot());
+  const { publicKey, secretKey } = mldsa65.keygen(seed);
+  assert.equal(publicKey.length, SIG_KEY_BYTES);
+  // OpenSSL makes the same public key of the same seed (FIPS 204's key generation, read from a seed-only PKCS #8)
+  const pkcs8 = der(0x30, Buffer.concat([Buffer.from([2, 1, 0]), der(0x30, MLDSA65), der(0x04, der(0x80, Buffer.from(seed)))]));
+  const theirs = createPublicKey(createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' })).export({ type: 'spki', format: 'der' });
+  assert.equal(Buffer.compare(theirs, spkiOf(publicKey)), 0, 'the same public key, in the same encoding');
+  // and takes the library's signature (pure ML-DSA, no context), not a changed one or one on other words
+  const msg = Buffer.from('wjs/pq/key/v1|…');
+  const sig = mldsa65.sign(msg, secretKey);
+  assert.equal(sig.length, SIG_BYTES);
+  const key = createPublicKey({ key: spkiOf(publicKey), format: 'der', type: 'spki' });
+  assert.equal(nodeVerify(null, msg, key, sig), true);
+  assert.equal(nodeVerify(null, Buffer.from('other words'), key, sig), false);
+  const changed = Uint8Array.from(sig);
+  changed[100] ^= 1;
+  assert.equal(nodeVerify(null, msg, key, changed), false);
+  assert.equal(mldsa65.verify(changed, msg, publicKey), false);
+});
+
+test('the signing key: from the second secret, in the key event, vouching for the person and the hybrid key', async () => {
+  const ada = person();
+  const eve = person();
+  const kem = await kemKeys(ada.root);
+  const sig = await sigKeys(ada.root);
+  assert.deepEqual((await sigKeys(ada.root)).publicKey, sig.publicKey, 'the same secret, the same key');
+  assert.notDeepEqual((await sigKeys(eve.root)).publicKey, sig.publicKey);
+  assert.deepEqual(mldsa65.keygen(rootKey(ada.root, 'sig/v1')).publicKey, sig.publicKey, 'from HKDF(root, "wjs/root/sig/v1")');
+  assert.equal(sig.sid, sha256hex(sig.publicKey));
+  const ev = buildKeyEvent(kem.publicKey, ada.sk, null, await signingTags(ada.pk, kem.publicKey, sig));
+  assert.ok(verifyEvent(ev));
+  assert.deepEqual(keyFromEvent(ev), kem.publicKey, 'a version before 0.34 reads the hybrid key as it did');
+  const signing = signingFromEvent(ev);
+  assert.equal(signing.sid, sig.sid);
+  assert.deepEqual(signing.prev, []);
+  assert.equal(await selfSigned(ev), true);
+  // the same tags under another person's event: the signature names Ada
+  const stolen = buildKeyEvent(kem.publicKey, eve.sk, null, ev.tags.filter((t) => t[0] === 'sig'));
+  assert.equal(await selfSigned(stolen), false);
+  // the signing key beside another hybrid key (a stranger's, put in Ada's place): it does not vouch for it
+  const swapped = buildKeyEvent((await kemKeys(eve.root)).publicKey, ada.sk, ev, ev.tags.filter((t) => t[0] === 'sig'));
+  assert.ok(verifyEvent(swapped), 'nostr’s signature is all a forger of those would need');
+  assert.equal(await selfSigned(swapped), false);
+  // an event without one, as 0.33 wrote it
+  assert.equal(signingFromEvent(buildKeyEvent(kem.publicKey, ada.sk)), null);
+  // an earlier key's word for this one
+  const older = await sigKeys(newRoot());
+  const withPrev = buildKeyEvent(kem.publicKey, ada.sk, ev, await signingTags(ada.pk, kem.publicKey, sig, [older]));
+  assert.equal(signingFromEvent(withPrev).prev.length, 1);
+  assert.deepEqual((await predecessor(withPrev, older.sid)).publicKey, older.publicKey);
+  assert.equal(await predecessor(withPrev, (await sigKeys(newRoot())).sid), null, 'a key it does not name');
+  const lying = buildKeyEvent(kem.publicKey, eve.sk, null, withPrev.tags.filter((t) => t[0] !== 'alg' && t[0] !== 'k'));
+  assert.equal(await predecessor(lying, older.sid), null, 'the word was for Ada’s key, not for whoever copies it');
+});
+
+test('a signed envelope: the signature is over the ciphertexts, holds for the sender’s key only, and is dropped when it does not hold', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const A = w.device(ada);
+  const B = w.device(bea);
+  await A.pq.start();
+  await B.pq.start();
+  await A.pq.announce();
+  await B.pq.announce();
+  const rumor = rumorOf(ada, bea.pk, 'signed, for you');
+  const sent = await A.pq.wrapped(rumor, bea.pk);
+  assert.deepEqual({ pq: sent.pq, signed: sent.signed }, { pq: true, signed: true });
+  const outer = nip59.unwrapEvent(sent.wrap, hexToBytes(bea.sk));
+  const body = JSON.parse(outer.content);
+  assert.deepEqual(Object.keys(body).sort(), ['alg', 'box', 'kem', 'kid', 's', 'sig', 'v']);
+  assert.equal(body.s, (await sigKeys(ada.root)).sid);
+  const got = await B.pq.unwrap(sent.wrap);
+  assert.deepEqual({ rumor: got.rumor, pq: got.pq, signed: got.signed }, { rumor, pq: true, signed: true });
+  assert.equal(B.pq.state(ada.pk), 'signed');
+  // what a version before 0.34 makes of it: the rumor, as before
+  assert.deepEqual(await openEnvelope(outer, bea.pk, await kemKeys(bea.root)), rumor);
+  // the signature checked by hand: over who, to whom, which key and the two ciphertexts
+  const { sig } = await unwrapRumor(sent.wrap, bea.sk, bea.pk, await kemKeys(bea.root));
+  assert.equal(new TextDecoder().decode(sig.message), `wjs/pq/env/v1|${ada.pk}|${bea.pk}|${body.kid}|${sha256hex(Buffer.from(body.kem, 'base64url'))}|${sha256hex(Buffer.from(body.box))}`);
+  assert.equal(await verifyEnvelope(sig, (await sigKeys(ada.root)).publicKey), true);
+  assert.equal(await verifyEnvelope(sig, (await sigKeys(bea.root)).publicKey), false);
+  // an envelope of Ada's without a signature (a device of hers on 0.33; or someone who forges nostr's signatures)
+  const bare = await wrapRumor(rumorOf(ada, bea.pk, 'unsigned'), ada.sk, bea.pk, (await kemKeys(bea.root)).publicKey);
+  assert.equal((await B.pq.unwrap(bare)).signed, false, 'read, and said to be unsigned');
+  // signed with a key that is not the one Bea's device holds for Ada
+  const other = await wrapRumor(rumorOf(ada, bea.pk, 'another key'), ada.sk, bea.pk, (await kemKeys(bea.root)).publicKey, { signer: await sigKeys(newRoot()) });
+  assert.equal((await B.pq.unwrap(other)).signed, false);
+  // a signature that does not hold: the right key named, over other ciphertexts (the wrap is not read at all)
+  const real = await sigKeys(ada.root);
+  const forged = await wrapRumor(rumorOf(ada, bea.pk, 'forged'), ada.sk, bea.pk, (await kemKeys(bea.root)).publicKey, {
+    signer: { sid: real.sid, secretKey: (await sigKeys(newRoot())).secretKey },
+  });
+  await assert.rejects(B.pq.unwrap(forged), /signature that does not hold/);
+  // someone who has no signing key: nothing to say about theirs
+  const cid = person();
+  const C = w.device({ sk: cid.sk, pk: cid.pk });
+  await C.pq.start();
+  const fromCid = await C.pq.wrapped(rumorOf(cid, bea.pk, 'no second secret here'), bea.pk);
+  assert.deepEqual({ pq: fromCid.pq, signed: fromCid.signed }, { pq: true, signed: false }, 'sealed to her key, unsigned: it has no signing key');
+  assert.equal((await B.pq.unwrap(fromCid.wrap)).signed, null);
+  // my own copy: signed with my key, checked against it
+  const mine = await A.pq.wrap(rumor, ada.pk);
+  assert.equal((await A.pq.unwrap(mine)).signed, true);
+  for (const d of [A, B, C]) d.pq.stop();
+});
+
+/** A key event of a person with a second secret; `after`: the one it takes the place of; `previous`: secrets it speaks for. */
+async function keyEventOf(who, root, after = null, previous = []) {
+  const kem = await kemKeys(root);
+  const tags = await signingTags(who.pk, kem.publicKey, await sigKeys(root), await Promise.all(previous.map((r) => sigKeys(r))));
+  return buildKeyEvent(kem.publicKey, who.sk, after, tags);
+}
+const settle = () => new Promise((r) => setTimeout(r, 450)); // the pins are written a moment after a key is taken
+
+test('pins: a friend’s first signing key is pinned; a later key counts when the pinned one signed for it; one that does not is kept aside until accepted', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const pins = pinStore();
+  const A = w.device(ada, { pins });
+  await A.pq.start();
+  A.pq.watch([bea.pk]); // Bea is a friend
+  const first = await keyEventOf(bea, bea.root);
+  assert.equal(await A.pq.offer(first), true);
+  await settle();
+  const sid1 = (await sigKeys(bea.root)).sid;
+  assert.equal(pins.data[`pin:${bea.pk}`].s, sid1, 'pinned in the account’s settings, by its fingerprint');
+  assert.equal(A.pq.pinned(bea.pk), true);
+  assert.equal(A.pq.state(bea.pk), 'signed');
+
+  // a forger's key event: Bea's nostr signature (forged, some day), a hybrid and a signing key of their own
+  const forgerRoot = newRoot();
+  const forged = await keyEventOf(bea, forgerRoot, first);
+  assert.ok(verifyEvent(forged) && (await selfSigned(forged)), 'valid in every way but one: the pinned key did not sign for it');
+  assert.equal(await A.pq.offer(forged), false);
+  assert.equal(A.pq.state(bea.pk), 'changed');
+  assert.deepEqual(A.pq.changedKeys(), [bea.pk]);
+  assert.deepEqual(A.pq.known(bea.pk), (await kemKeys(bea.root)).publicKey, 'the key gone by is still the one known');
+  assert.equal(A.db.events.filter((e) => e.kind === KINDS.PQ_KEY && e.pubkey === bea.pk)[0].id, first.id, 'and the store keeps it, not the newer one');
+  const toBea = await A.pq.wrap(rumorOf(ada, bea.pk, 'still to the key I knew'), bea.pk);
+  assert.equal((await unwrapRumor(toBea, bea.sk, bea.pk, await kemKeys(bea.root))).rumor.content, 'still to the key I knew');
+  await assert.rejects(unwrapRumor(toBea, bea.sk, bea.pk, await kemKeys(forgerRoot)), /another key/);
+
+  // the same key again from a device of hers that does not sign yet (0.33): nothing new, nothing lost
+  const unsignedAgain = buildKeyEvent((await kemKeys(bea.root)).publicKey, bea.sk, forged);
+  assert.equal(await A.pq.offer(unsignedAgain), false);
+  assert.equal(A.pq.pinned(bea.pk), true);
+  // another hybrid key with no signing key at all: a step back that the pinned key did not sign either
+  const stepBack = buildKeyEvent((await kemKeys(newRoot())).publicKey, bea.sk, unsignedAgain);
+  assert.equal(await A.pq.offer(stepBack), false);
+  assert.deepEqual(A.pq.known(bea.pk), (await kemKeys(bea.root)).publicKey);
+
+  // the next page on this device: the key gone by and the one kept aside are both still there
+  const A2 = w.device(ada, { pins });
+  A2.db.events.push(...A.db.events);
+  await A2.db.setMeta('pq:changed', await A.db.getMeta('pq:changed'));
+  await A2.pq.start();
+  assert.equal(A2.pq.state(bea.pk), 'changed');
+  assert.deepEqual(A2.pq.known(bea.pk), (await kemKeys(bea.root)).publicKey);
+
+  // Bea's second secret really changed, and the device that held the old one says so: the old key's word for the new
+  const moved = newRoot();
+  const succession = await keyEventOf(bea, moved, stepBack, [bea.root]);
+  assert.equal(await A.pq.offer(succession), true, 'taken by itself');
+  await settle();
+  assert.equal(pins.data[`pin:${bea.pk}`].s, (await sigKeys(moved)).sid, 'and the pin moves along');
+  assert.equal(A.pq.state(bea.pk), 'signed');
+  assert.deepEqual(A.pq.changedKeys(), []);
+  // an envelope she signed with the earlier key (before it gave way) still checks out, by that word
+  const B = w.device(bea);
+  const early = await wrapRumor(rumorOf(bea, ada.pk, 'from before'), bea.sk, ada.pk, (await kemKeys(ada.root)).publicKey, { signer: await sigKeys(bea.root) });
+  assert.equal((await A.pq.unwrap(early)).signed, true);
+
+  // a key with no word from the pinned one (she lost her second secret and made a new one): the person decides
+  const fresh = newRoot();
+  const restart = await keyEventOf(bea, fresh, succession);
+  assert.equal(await A.pq.offer(restart), false);
+  assert.equal(A.pq.state(bea.pk), 'changed');
+  assert.equal(await A.pq.trust(bea.pk), true);
+  assert.equal(pins.data[`pin:${bea.pk}`].s, (await sigKeys(fresh)).sid);
+  assert.deepEqual(A.pq.known(bea.pk), (await kemKeys(fresh)).publicKey);
+  assert.equal(A.pq.state(bea.pk), 'signed');
+  assert.equal(await A.pq.trust(bea.pk), false, 'nothing is kept aside any more');
+  for (const d of [A, A2, B]) d.pq.stop();
+});
+
+test('pins on a new device: a friend is never written to in a plain wrap; with only a changed key on the relays, nothing goes out until it is accepted', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const pins = pinStore();
+  const A = w.device(ada, { pins });
+  await A.pq.start();
+  A.pq.watch([bea.pk]);
+  const first = await keyEventOf(bea, bea.root);
+  w.relay.push(first);
+  await A.pq.offer(first);
+  await settle();
+  // the relays hold a newer key event of Bea's that her pinned key did not sign; Ada signs in on a new device
+  const forged = await keyEventOf(bea, newRoot(), first);
+  w.relay.length = 0;
+  w.relay.push(forged);
+  const N = w.device(ada, { pins });
+  await N.pq.start();
+  N.pq.watch([bea.pk]);
+  await settle(); // the friends' keys are asked for a moment after the list is known
+  await N.pq.synced;
+  assert.equal(N.pq.known(bea.pk), null, 'it has the pin, and no key the pin vouches for');
+  assert.equal(N.pq.state(bea.pk), 'changed');
+  await assert.rejects(N.pq.wrap(rumorOf(ada, bea.pk, 'hello'), bea.pk), (err) => err.code === 'pq.changed', 'not in a plain wrap, and not to the changed key');
+  // the relays hold nothing of hers at all (withheld, or lost): the same, with another word for it
+  w.relay.length = 0;
+  const M = w.device(ada, { pins });
+  await M.pq.start();
+  await assert.rejects(M.pq.wrap(rumorOf(ada, bea.pk, 'hello'), bea.pk), (err) => err.code === 'pq.noKey');
+  // someone who is not pinned and has no key: a plain wrap, as ever
+  const cid = person();
+  assert.equal((await M.pq.wrapped(rumorOf(ada, cid.pk, 'hi'), cid.pk)).pq, false);
+  // Ada accepts the changed key on the new device: the pin moves for all her devices, and the first one follows
+  assert.equal(await N.pq.trust(bea.pk), true);
+  assert.equal((await N.pq.wrapped(rumorOf(ada, bea.pk, 'hello'), bea.pk)).pq, true);
+  assert.equal(pins.data[`pin:${bea.pk}`].s, signingFromEvent(forged).sid);
+  // the first device knew the old key and had not seen the new one: it comes from the relay, and the pin now names it
+  w.relay.push(forged);
+  assert.equal(await A.pq.offer(forged), true);
+  assert.deepEqual(A.pq.known(bea.pk), keyFromEvent(forged));
+  for (const d of [A, N, M]) d.pq.stop();
+});
+
+test('a pin from another device of mine: a key this device took before it knew the pin gives way to it', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const pins = pinStore();
+  // this device took a key event of Bea's when she was no friend yet (remembered here only)
+  const A = w.device(ada, { pins });
+  await A.pq.start();
+  const taken = await keyEventOf(bea, newRoot());
+  assert.equal(await A.pq.offer(taken), true);
+  assert.equal(A.pq.pinned(bea.pk), false);
+  // another device of Ada's pinned the key it saw: Bea's real one
+  const real = await keyEventOf(bea, bea.root, taken);
+  await pins.set({ [`pin:${bea.pk}`]: { s: signingFromEvent(real).sid, at: 1 } });
+  await settle();
+  assert.equal(A.pq.known(bea.pk), null, 'the key the pin does not name is not gone by any more');
+  assert.equal(A.pq.state(bea.pk), 'changed');
+  assert.equal(A.db.events.filter((e) => e.kind === KINDS.PQ_KEY).length, 0);
+  // and the pinned one is taken when it comes
+  assert.equal(await A.pq.offer(real), true);
+  assert.equal(A.pq.pinned(bea.pk), true);
+  assert.equal(A.pq.state(bea.pk), 'signed');
+  A.pq.stop();
+});
+
+test('my key event: published with the signing key; said again when a device on an older version published it without; a secret that gave way signs for the one that counts', async () => {
+  mem.clear();
+  const w = world();
+  const bea = person();
+  const B = w.device(bea);
+  await B.pq.start();
+  await B.pq.announce();
+  const mine = () => w.relay.filter((e) => e.kind === KINDS.PQ_KEY && e.pubkey === bea.pk);
+  assert.equal(mine().length, 1);
+  assert.equal(await selfSigned(mine()[0]), true);
+  assert.ok(JSON.stringify(mine()[0]).length < 10_000, 'about 9 KB');
+  await B.pq.announce();
+  assert.equal(mine().length, 1, 'once while it is current');
+  // a device of hers on 0.33 publishes the same hybrid key without a signing key, later
+  const old = buildKeyEvent((await kemKeys(bea.root)).publicKey, bea.sk, mine()[0]);
+  w.relay.push(old);
+  await B.pq.offer(old);
+  await B.pq.announce();
+  assert.equal(mine().length, 3);
+  assert.equal(await selfSigned(mine()[2]), true, 'said again with the signing key');
+  assert.ok(mine()[2].created_at > old.created_at);
+  // the account's secret arrives on this device, whose own gave way: its key event carries the old key's word
+  const accounts = newRoot();
+  B.pq.setRoot(accounts);
+  await B.pq.announce({ force: true });
+  const now_ = mine().at(-1);
+  assert.equal(signingFromEvent(now_).sid, (await sigKeys(accounts)).sid);
+  assert.ok(await predecessor(now_, (await sigKeys(bea.root)).sid));
+  // another device of hers, which only ever had the account's secret, says the key again: the word is taken along
+  const other = w.device({ sk: bea.sk, pk: bea.pk, root: accounts });
+  await other.pq.start();
+  await other.pq.offer(now_);
+  await other.pq.announce({ force: true });
+  assert.ok(await predecessor(mine().at(-1), (await sigKeys(bea.root)).sid), 'only a device that held the earlier secret can make it');
+  // a friend who pinned the first key follows to the account's
+  const ada = person();
+  const pins = pinStore();
+  const A = w.device(ada, { pins });
+  await A.pq.start();
+  A.pq.watch([bea.pk]);
+  await A.pq.synced;
+  await settle();
+  assert.equal(pins.data[`pin:${bea.pk}`].s, (await sigKeys(accounts)).sid);
+  assert.equal(A.pq.state(bea.pk), 'signed');
+  for (const d of [A, B, other]) d.pq.stop();
 });

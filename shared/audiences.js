@@ -4,17 +4,32 @@
 // in its current epoch, and the event names the key by its id (`key` tag), so
 // a reader knows which of the keys they hold opens it.
 //
-// The keys are derived, never stored: k = HKDF(sk, "wjs/audience/v1/<audience>/<epoch>"),
-// so every device of the person has every key they ever used, and two devices
-// that start a new epoch at the same moment start the same one. The epoch of
-// each audience and whom its key went to are in the person's account settings
-// (kind 30791, d = 'audiences'). The key of the current epoch goes to each
-// member once, as a gift-wrapped rumor (kind 7805, { kid, k }); someone added
-// later gets it then, and reads what was posted under it before. Someone who
-// leaves (unfriended, blocked, taken out of the circle) starts a new epoch: its
-// key goes to those still in, so they read what comes next and the one who
-// left does not. Nothing is re-encrypted: what someone could read stays
-// readable to them.
+// The keys are derived, never stored, so every device of the person has every
+// key they ever used, and two devices that start a new epoch at the same moment
+// start the same one. Until 0.34 from the nostr secret key,
+// k = HKDF(sk, "wjs/audience/v1/<audience>/<epoch>"): whoever can one day
+// compute that key from the public one would have every audience key with it.
+// Since 0.34 from the second secret (shared/account.js),
+// k = HKDF(root, "wjs/root/audience/v2/<audience>/<epoch>"): each audience gets
+// one new epoch, the first of the new kind, and the settings say which it is
+// (`r:<audience>`), so earlier epochs are still derived the old way and what
+// was posted under them stays readable.
+//
+// The epoch of each audience and whom its key went to are in the person's
+// account settings (kind 30791, d = 'audiences'). The key of the current epoch
+// goes to each member once, as a gift-wrapped rumor (kind 7805, { kid, k }), in
+// a post-quantum envelope to members who have a key for one (shared/pq.js);
+// someone added later gets it then, and reads what was posted under it before.
+// Someone who leaves (unfriended, blocked, taken out of the circle) starts a
+// new epoch: its key goes to those still in, so they read what comes next and
+// the one who left does not. So does the day the last member who got the key
+// in a plain wrap (`plain`) has a post-quantum key: a key that went out in a
+// plain wrap is as exposed as that wrap. Nothing is re-encrypted: what someone
+// could read stays readable to them.
+//
+// A second secret that gave way to the account's (two devices each made one)
+// derived other keys: the device that held it keeps those in the settings
+// (`kept`), so every device of the person opens what was posted under them.
 //
 // A reader keeps the keys they were given, per author (the last few), in their
 // own account settings under `got:<author>`, so every device of theirs reads
@@ -27,6 +42,7 @@
 //   const audiences = await new Audiences(identity, hubNet, { inbox, people, isBlocked }).start();
 //   const { k, kid } = await audiences.current('friends');   // seal(k, …), tag ['key', kid]
 //   audiences.key(author, kid)                                // the key to open it with, or null
+import { onRoot, previousRoots, rootKey } from './account.js';
 import { deriveKey, isHex64, KINDS, keyId } from './events.js';
 import { bytesToHex, hexToBytes } from './nostr.mjs';
 import { AccountSettings } from './settings.js';
@@ -36,13 +52,20 @@ const LABEL = 'wjs/audience/v1';
 const KEEP = 12; // keys kept per author: enough for a long time of rotations
 const AUTHORS = 300; // authors whose keys are kept; strangers go first when there are more
 const SEND_AT_ONCE = 8;
+const KEPT = 60; // keys of a second secret that gave way: a handful in practice
 
-/** The key of one of my audiences in one epoch. */
+/** The key of one of my audiences in one epoch, as it was derived until 0.34: from the nostr secret key. */
 export const audienceKey = (skHex, audience, epoch) => deriveKey(skHex, `${LABEL}/${audience}/${epoch}`);
+
+/** The key of one of my audiences in one epoch, from the second secret: every epoch from the one the settings mark. */
+export const audienceKey2 = (rootHex, audience, epoch) => rootKey(rootHex, `audience/v2/${audience}/${epoch}`);
+
+/** This device cannot derive an audience's key: the audience has moved to the second secret, which this device lacks. */
+const needsSecret = () => Object.assign(new Error('This audience’s keys come from the second secret, which this device does not have.'), { code: 'audience.needsSecret' });
 
 export class Audiences {
   /**
-   * @param {{ sk: string, pk: string }} identity
+   * @param {{ sk: string, pk: string, root?: string | null, prevRoots?: string[] }} identity  root: the second secret, when this device has it
    * @param {{ db: any, pool: any, sync: any }} net  the hub's own network (where the account's settings live)
    * @param {{ inbox?: any, people?: any, isBlocked?: (pk: string) => boolean }} [options]
    *   inbox: the DirectMessages that unwraps gift wraps (keys arrive through it, and go out through it);
@@ -51,6 +74,8 @@ export class Audiences {
   constructor(identity, net, { inbox = null, people = null, isBlocked = () => false } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
+    this.root = isHex64(identity.root) ? identity.root : null;
+    this.prevRoots = previousRoots(identity); // second secrets this device held before: the keys they gave are kept
     this.net = net;
     this.inbox = inbox;
     this.people = people;
@@ -73,6 +98,16 @@ export class Audiences {
       this.emit();
     });
     this.ready = true;
+    // the second secret arriving while this page is open: the audiences move to it (align), and the keys of one
+    // that gave way are kept
+    this.offRoot = onRoot((pk, root, previous = []) => {
+      if (pk !== this.pk || !isHex64(root) || root === this.root) return;
+      this.root = root;
+      this.prevRoots = previous.filter(isHex64);
+      this.mine.clear();
+      this.emit();
+      this.soon();
+    });
     for (const r of this.pending.splice(0)) this.receive(r);
     // friends and circles change on any page: the audiences follow (after the people settings have synced)
     this.offPeople = this.people?.onChange(() => this.soon());
@@ -82,6 +117,7 @@ export class Audiences {
 
   stop() {
     this.offRumor?.();
+    this.offRoot?.();
     this.offPeople?.();
     this.offSettings?.();
     clearTimeout(this.timer);
@@ -111,6 +147,29 @@ export class Audiences {
     return Number(this.settings.get(`ep:${audience}`)) || 0;
   }
 
+  /** The first epoch of an audience whose key comes from the second secret (0: it has not moved yet). */
+  rootFrom(audience) {
+    return Number(this.settings.get(`r:${audience}`)) || 0;
+  }
+
+  /** The key of one of my audiences in one epoch, or null when it comes from a second secret this device lacks. */
+  keyFor(audience, epoch, root = this.root) {
+    const from = this.rootFrom(audience);
+    if (!from || epoch < from) return audienceKey(this.sk, audience, epoch);
+    return root ? audienceKey2(root, audience, epoch) : null;
+  }
+
+  /**
+   * How an audience stands, for a page to say: { moved, readers, plain }. moved: its key comes from the second
+   * secret; readers: how many people are in it; plain: how many of them have no post-quantum key, so the key
+   * goes to them the old way.
+   */
+  sealing(audience) {
+    const members = this.members(audience);
+    const has = (pk) => Boolean(this.inbox?.pq?.known?.(pk));
+    return { moved: this.rootFrom(audience) > 0, readers: members.length, plain: this.inbox?.pq ? members.filter((pk) => !has(pk)).length : 0 };
+  }
+
   /** Who is in one of my audiences now: friends, a circle's members, nobody for 'me'; never someone blocked. */
   members(audience) {
     if (audience === 'me' || !this.people) return [];
@@ -128,14 +187,40 @@ export class Audiences {
     await this.settings.synced; // the newest epoch and list of whom it went to, not this device's old copy
     await this.reconcile(audience, { create: true });
     const epoch = this.epoch(audience);
-    const k = audienceKey(this.sk, audience, epoch);
+    // no epoch: the settings are under a second secret this device lacks, and nothing could be started
+    const k = epoch ? this.keyFor(audience, epoch) : null;
+    if (!k) throw needsSecret();
     return { audience, epoch, k, kid: keyId(k) };
   }
 
-  /** Every audience I use, brought in line with its members. */
+  /** Every audience I use, brought in line with its members; the keys a second secret that gave way derived are kept. */
   async reconcileAll() {
     await this.settings.synced;
+    await this.keepPrevious();
     for (const audience of this.used()) await this.reconcile(audience);
+  }
+
+  /**
+   * A second secret this device held before derived keys of its own for the epochs since an audience moved: they go
+   * into the settings (once), so every device opens what this one posted under them.
+   */
+  async keepPrevious() {
+    if (!this.root || !this.prevRoots.length || this.settings.blocked) return;
+    const kept = { ...(this.settings.get('kept') || {}) };
+    let added = false;
+    for (const audience of new Set(['me', ...this.used()])) {
+      const from = this.rootFrom(audience);
+      for (let e = from || Infinity; e <= this.epoch(audience); e++) {
+        for (const root of this.prevRoots) {
+          const k = audienceKey2(root, audience, e);
+          const kid = keyId(k);
+          if (kept[kid]) continue;
+          kept[kid] = { k: bytesToHex(k), a: audience, e };
+          added = true;
+        }
+      }
+    }
+    if (added) await this.settings.set({ kept: Object.fromEntries(Object.entries(kept).slice(-KEPT)) });
   }
 
   soon(ms = 1500) {
@@ -153,27 +238,49 @@ export class Audiences {
   async align(audience, create) {
     let epoch = this.epoch(audience);
     if (!epoch && !create) return;
+    const from = this.rootFrom(audience);
+    // an audience that has moved to the second secret is another device's to look after while this one lacks it
+    if (from && !this.root) return;
+    if (this.settings.blocked) return;
     const members = this.members(audience);
     const sent = this.settings.get(`to:${audience}`) || { e: 0, pks: [] };
+    const has = (pk) => Boolean(this.inbox?.pq?.known?.(pk));
     const patch = {};
     let to;
     let kept = [];
+    let plain = [];
     if (!epoch) {
       epoch = 1;
       patch[`ep:${audience}`] = epoch;
+      if (this.root) patch[`r:${audience}`] = epoch;
       to = members;
-    } else if (sent.e !== epoch) {
-      to = members; // this epoch's key has gone to nobody yet (another device started it and went away)
+    } else if (this.root && !from) {
+      // the one new epoch every audience gets: from here on its key comes from the second secret
+      epoch += 1;
+      patch[`ep:${audience}`] = epoch;
+      patch[`r:${audience}`] = epoch;
+      to = members;
+    } else if (sent.e !== epoch || (sent.kid && sent.kid !== keyId(this.keyFor(audience, epoch)))) {
+      // this epoch's key has gone to nobody yet (another device started it and went away), or what went out was
+      // another second secret's key for it (two devices each made one): the key that counts goes to everyone
+      to = members;
     } else if (sent.pks.some((pk) => !members.includes(pk))) {
       epoch += 1; // someone who had the key is out: what comes next is sealed with a key they never get
       patch[`ep:${audience}`] = epoch;
       to = members;
+    } else if (this.root && (sent.plain || []).length && (sent.plain || []).every((pk) => !members.includes(pk) || has(pk))) {
+      // everyone who got this key in a plain wrap has a post-quantum key now: a key that none got that way
+      epoch += 1;
+      patch[`ep:${audience}`] = epoch;
+      to = members;
     } else {
       kept = sent.pks;
+      plain = (sent.plain || []).filter((pk) => members.includes(pk));
       to = members.filter((pk) => !sent.pks.includes(pk));
     }
     if (!to.length && !Object.keys(patch).length) return;
-    const k = audienceKey(this.sk, audience, epoch);
+    const first = patch[`r:${audience}`] || from; // the first epoch whose key comes from the second secret
+    const k = first && epoch >= first ? audienceKey2(this.root, audience, epoch) : audienceKey(this.sk, audience, epoch);
     const body = { kid: keyId(k), k: bytesToHex(k) };
     const delivered = [];
     // stored and owed to the relays in one step each (the outbox delivers them later when offline)
@@ -182,23 +289,36 @@ export class Audiences {
         to.slice(i, i + SEND_AT_ONCE).map((pk) =>
           this.inbox
             ?.sendRumor(pk, KINDS.AUDIENCE_KEY, body, { self: false, wait: false })
-            .then(() => delivered.push(pk))
-            .catch(() => {}),
+            .then((how) => {
+              delivered.push(pk);
+              if (!how?.pq) plain.push(pk); // in a plain wrap: they have no post-quantum key (yet)
+            })
+            .catch(() => {}), // not sent (their key changed and waits to be accepted, the store is full): tried again
         ),
       );
     }
-    patch[`to:${audience}`] = { e: epoch, pks: [...new Set([...kept, ...delivered])] };
+    const pks = [...new Set([...kept, ...delivered])];
+    plain = [...new Set(plain)].filter((pk) => pks.includes(pk));
+    patch[`to:${audience}`] = { e: epoch, kid: body.kid, pks, ...(plain.length ? { plain } : {}) };
     await this.settings.set(patch);
   }
 
-  /** A key of mine by its id, derived: every audience I use, every epoch it had. */
+  /**
+   * A key of mine by its id: derived, for every audience I use and every epoch it had (also from a second secret
+   * this device held before), or kept in the settings by the device that held such a secret.
+   */
   own(kid) {
     if (!this.mine.size) {
       for (const audience of new Set(['me', ...this.used()])) {
         for (let e = 1; e <= Math.max(1, this.epoch(audience)); e++) {
-          const k = audienceKey(this.sk, audience, e);
-          this.mine.set(keyId(k), { k, audience, epoch: e });
+          for (const root of [this.root, ...this.prevRoots]) {
+            const k = this.keyFor(audience, e, root);
+            if (k && !this.mine.has(keyId(k))) this.mine.set(keyId(k), { k, audience, epoch: e });
+          }
         }
+      }
+      for (const [id, entry] of Object.entries(this.settings.get('kept') || {})) {
+        if (!this.mine.has(id) && isHex64(String(entry?.k || '')) && keyId(hexToBytes(entry.k)) === id) this.mine.set(id, { k: hexToBytes(entry.k), audience: String(entry.a || ''), epoch: Number(entry.e) || 0 });
       }
     }
     return this.mine.get(kid) || null;

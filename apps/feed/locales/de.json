@@ -163,5 +163,6 @@
   "fd.unpinnedDone": "Gelöst",
   "fd.person.diaries": "Tagebücher",
   "fd.error.noTitle": "Ein Tagebuch braucht einen Titel.",
-  "fd.how.2": "Ein Tagebuch ist ein eigener Eintrag mit Titel, ein paar Zeilen dazu und einem Titelbild, für seine Leser versiegelt wie ein Eintrag. Jeder Eintrag darin nennt das Tagebuch und seinen Schritt in seinem eigenen Siegel, also sehen Relays weder, welche Einträge zusammengehören, noch was darin steht; wer das Tagebuch liest, bringt sie in ihre Reihenfolge. Was du anheftest, steht oben in deinem Profil; die Tagebücher, die du im Reiter Tagebücher anheftest, sind nur für dich."
+  "fd.how.2": "Ein Tagebuch ist ein eigener Eintrag mit Titel, ein paar Zeilen dazu und einem Titelbild, für seine Leser versiegelt wie ein Eintrag. Jeder Eintrag darin nennt das Tagebuch und seinen Schritt in seinem eigenen Siegel, also sehen Relays weder, welche Einträge zusammengehören, noch was darin steht; wer das Tagebuch liest, bringt sie in ihre Reihenfolge. Was du anheftest, steht oben in deinem Profil; die Tagebücher, die du im Reiter Tagebücher anheftest, sind nur für dich.",
+  "fd.aud.plain": "{plain} von {readers} Lesern haben noch nicht aktualisiert: Der Schlüssel zu diesen Einträgen erreicht sie auf dem alten Weg, nicht gegen Quantencomputer versiegelt."
 }

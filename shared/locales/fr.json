@@ -447,8 +447,18 @@
   "gate.secret.ownKey": "Utiliser une nouvelle clé sur cet appareil",
   "gate.secret.done": "Cet appareil a le second secret.",
   "notify.secondSecret": "Scellez ce compte contre les ordinateurs quantiques aussi : saisissez votre mot de passe une fois.",
-  "how.quantum": "Ce que vous scellez pour vous-même et ce qu’on vous envoie est scellé deux fois : avec les clés de nostr, et avec un second secret dont rien de public n’est calculé. Les notes entre personnes qui ont mis à jour voyagent dans une enveloppe sous X25519 avec ML-KEM-768, le couple que les navigateurs et SSH utilisent contre les ordinateurs quantiques. Qui écrit à qui, et les signatures, reposent toujours sur les clés de nostr.",
+  "how.quantum": "Ce que vous scellez pour vous-même et ce qu’on vous envoie est scellé deux fois : avec les clés de nostr, et avec un second secret dont rien de public n’est calculé. Les notes entre personnes qui ont mis à jour voyagent dans une enveloppe sous X25519 avec ML-KEM-768, le couple que les navigateurs et SSH utilisent contre les ordinateurs quantiques, et sont signées avec ML-DSA-65. Les clés avec lesquelles sont scellées les entrées pour vos amis, vos cercles et vous-même viennent elles aussi du second secret. Les clés de signature de vos amis sont épinglées dans votre compte : une clé qui change sans la parole de l’ancienne attend que vous l’acceptiez. Qui écrit à qui, et les signatures des publications publiques, reposent toujours sur les clés de nostr.",
   "gate.secret.stuckTitle": "Certains réglages sont scellés avec un autre secret",
   "gate.secret.stuck": "Cet appareil a maintenant votre second secret, mais certains de vos réglages ont été scellés avec un autre, créé au même moment sur un autre de vos appareils. Ouvrez le hub sur cet autre appareil et saisissez-y votre mot de passe : il les scelle de nouveau, et cette page continue d’elle-même. Si cet appareil n’existe plus, continuez avec la copie de ces réglages qu’a cet appareil-ci.",
-  "gate.secret.takeOver": "Continuer avec la copie de cet appareil"
+  "gate.secret.takeOver": "Continuer avec la copie de cet appareil",
+  "pq.signed": "Scellé aussi contre les ordinateurs quantiques, et signé avec une clé de cette personne que cet appareil connaît",
+  "pq.keyChanged": "La clé de {name} a changé, et la clé que vous connaissiez n’a pas signé la nouvelle. Cela arrive quand quelqu’un perd son second secret et repart de zéro. C’est aussi ce à quoi ressemblerait la clé d’un imposteur : demandez-lui par un autre moyen avant de l’accepter. D’ici là, ce que vous envoyez est scellé pour la clé que vous connaissiez.",
+  "pq.keyChangedShort": "Clé modifiée",
+  "pq.keyAccept": "Accepter la nouvelle clé",
+  "pq.keyAcceptText": "Désormais, ce que vous envoyez à {name} est scellé pour la nouvelle clé, sur tous vos appareils. Ne l’acceptez que si cette personne vous a dit elle-même qu’elle est repartie de zéro.",
+  "pq.keyPinned": "Sa clé de signature est épinglée dans votre compte",
+  "pq.nosig": "Scellé, mais pas signé avec sa clé post-quantique. C’est ainsi qu’envoie un de ses appareils qui n’a pas encore été mis à jour.",
+  "pq.changed": "Sa clé a changé et vous n’avez pas accepté la nouvelle : rien n’a été envoyé. Ouvrez la conversation avec cette personne pour décider.",
+  "pq.noKey": "Sa clé est introuvable sur les relais pour le moment, et rien ne lui est envoyé sans être scellé. Réessayez dans un instant.",
+  "audience.needsSecret": "Cet appareil a besoin de votre second secret avant de pouvoir publier pour ces lecteurs."
 }

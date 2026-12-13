@@ -447,8 +447,18 @@
   "gate.secret.ownKey": "Usa una chiave nuova su questo dispositivo",
   "gate.secret.done": "Questo dispositivo ha il secondo segreto.",
   "notify.secondSecret": "Sigilla questo account anche contro i computer quantistici: inserisci la password una volta.",
-  "how.quantum": "Ciò che sigilli per te e ciò che ti viene inviato è sigillato due volte: con le chiavi di nostr e con un secondo segreto da cui non si calcola niente di pubblico. Le note tra chi ha aggiornato viaggiano in una busta sotto X25519 con ML-KEM-768, la coppia che i browser e SSH usano contro i computer quantistici. Chi scrive a chi, e le firme, poggiano ancora sulle chiavi di nostr.",
+  "how.quantum": "Ciò che sigilli per te e ciò che ti viene inviato è sigillato due volte: con le chiavi di nostr e con un secondo segreto da cui non si calcola niente di pubblico. Le note tra chi ha aggiornato viaggiano in una busta sotto X25519 con ML-KEM-768, la coppia che i browser e SSH usano contro i computer quantistici, e sono firmate con ML-DSA-65. Anche le chiavi con cui sono sigillate le voci per i tuoi amici, le tue cerchie e te vengono dal secondo segreto. Le chiavi di firma dei tuoi amici sono fissate nel tuo account: una chiave che cambia senza la parola di quella vecchia aspetta che tu la accetti. Chi scrive a chi, e le firme dei post pubblici, poggiano ancora sulle chiavi di nostr.",
   "gate.secret.stuckTitle": "Alcune impostazioni sono sigillate con un altro segreto",
   "gate.secret.stuck": "Questo dispositivo ora ha il tuo secondo segreto, ma alcune delle tue impostazioni sono state sigillate con uno diverso, creato nello stesso momento su un altro dei tuoi dispositivi. Apri l’hub su quel dispositivo e inserisci lì la password: le sigilla di nuovo, e questa pagina prosegue da sola. Se quel dispositivo non c’è più, continua con la copia di quelle impostazioni che ha questo dispositivo.",
-  "gate.secret.takeOver": "Continua con la copia di questo dispositivo"
+  "gate.secret.takeOver": "Continua con la copia di questo dispositivo",
+  "pq.signed": "Sigillato anche contro i computer quantistici e firmato con una sua chiave che questo dispositivo conosce",
+  "pq.keyChanged": "La chiave di {name} è cambiata, e la chiave che conoscevi non ha firmato quella nuova. Succede quando qualcuno perde il secondo segreto e ricomincia da capo. È anche l’aspetto che avrebbe la chiave di un impostore: chiediglielo per un’altra via prima di accettarla. Fino ad allora, ciò che invii è sigillato per la chiave che conoscevi.",
+  "pq.keyChangedShort": "Chiave cambiata",
+  "pq.keyAccept": "Accetta la nuova chiave",
+  "pq.keyAcceptText": "Da ora in poi, ciò che invii a {name} è sigillato per la nuova chiave, su tutti i tuoi dispositivi. Accettala solo se te l’ha detto di persona che ha ricominciato da capo.",
+  "pq.keyPinned": "La sua chiave di firma è fissata nel tuo account",
+  "pq.nosig": "Sigillato, ma non firmato con la sua chiave post-quantistica. Così invia i messaggi un suo dispositivo non ancora aggiornato.",
+  "pq.changed": "La sua chiave è cambiata e non hai accettato quella nuova, quindi non è stato inviato nulla. Apri la conversazione con questa persona per decidere.",
+  "pq.noKey": "In questo momento la sua chiave non si trova sui relay, e niente le arriva senza sigillo. Riprova tra un attimo.",
+  "audience.needsSecret": "Questo dispositivo ha bisogno del tuo secondo segreto prima di poter pubblicare per questi lettori."
 }

@@ -4,6 +4,9 @@
 // tombstones, and its key is published; the account's other device is asked for the password and reads on; a new
 // device signs in and has the secret; messages between people who have it travel in an envelope that the nostr key
 // alone does not open; someone who has not updated is written to and read as before.
+// Since 0.34: an audience from before gets its one new epoch, whose key comes from the second secret; envelopes are
+// signed, and one that is not says so; friends pin each other's signing key, and a key event the pinned key did not
+// sign is kept aside (nothing is sealed to it) until the person accepts it.
 //
 // A distribution runs it against its own site:
 //   import { quantumSuite } from 'kiwi-framework/test/e2e/quantum.mjs';
@@ -12,10 +15,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { buildAccountEvent, deriveLookup, openAccountEvent, selfKey, selfKey2 } from '../../shared/account.js';
-import { KINDS, makeAddressable, open, seal } from '../../shared/events.js';
+import { buildAccountEvent, deriveLookup, newRoot, openAccountEvent, selfKey, selfKey2 } from '../../shared/account.js';
+import { audienceKey, audienceKey2 } from '../../shared/audiences.js';
+import { KINDS, keyId, makeAddressable, open, seal } from '../../shared/events.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, nip59, sha256 } from '../../shared/nostr.mjs';
-import { KEY_BYTES, kemKeys, keyFromEvent, unwrapRumor } from '../../shared/pq.js';
+import { KEY_BYTES, buildKeyEvent, kemKeys, keyFromEvent, selfSigned, sigKeys, signingTags, unwrapRumor, wrapRumor } from '../../shared/pq.js';
 import { absent, device, run, testHub, until } from './env.mjs';
 
 const step = (s) => console.log(`• ${s}`);
@@ -58,6 +62,8 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   step('a device key from before: it gets its second secret by itself after its first sync, and its settings move');
   const old = keypair();
   await publishFirst(old.sk, 'suite', { appOrder: ['boards', 'chat'] });
+  // it has posted to its friends before: an audience in its first epoch, whose key came from the nostr key
+  await publishFirst(old.sk, 'audiences', { 'ep:friends': 1, 'to:friends': { e: 1, pks: [] } });
   const O = await dev('O', { ...old, alias: null, created: Date.now() - 86_400_000 });
   await O.goto(hub);
   await until(async () => /^[0-9a-f]{64}$/.test((await idOf(O)).root || ''), 'the device key has a second secret', 30000);
@@ -67,6 +73,15 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   assert.deepEqual((await open(selfKey2(rootO), (await settingsOf(old.pk))['suite/2'].content)).appOrder, ['boards', 'chat'], 'what it held came along');
   await assert.rejects(open(selfKey(old.sk), (await settingsOf(old.pk))['suite/2'].content), 'the nostr key does not open the second form');
   assert.ok(await absent(O, '#secretGate'));
+  // its audience gets one new epoch, the first whose key comes from the second secret; the first epoch's still opens
+  await until(async () => (await O.evaluate(() => window.kiwi.audiences.rootFrom('friends'))) === 2, 'the audience has its new epoch', 30000);
+  const epoch = await O.evaluate(async () => {
+    const c = await window.kiwi.audiences.current('friends');
+    return { epoch: c.epoch, kid: c.kid };
+  });
+  assert.deepEqual(epoch, { epoch: 2, kid: keyId(audienceKey2(rootO, 'friends', 2)) }, 'its key is the second secret’s');
+  const firstKid = keyId(audienceKey(old.sk, 'friends', 1));
+  assert.equal(await O.evaluate((kid) => Boolean(window.kiwi.audiences.key(window.kiwi.identity().pk, kid)), firstKid), true, 'what was posted before still opens');
   await O.ctx.close();
 
   step('an account from before: told once; with its password it gets a second secret, kept in the account under the password');
@@ -193,8 +208,10 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   await until(async () => (await messages(A)).includes('the mix is 2-1-3'), 'A reads it', 30000);
   await say(A, 'noted, thank you');
   await until(async () => (await messages(D)).includes('noted, thank you'), 'D reads the answer', 30000);
-  await A.waitForSelector('#pqMark');
-  await D.waitForSelector('#pqMark');
+  // sealed, and signed: each holds the other's signing key (from the key event, which that key vouches for)
+  await A.waitForSelector('#pqMark[data-state=signed]');
+  await D.waitForSelector('#pqMark[data-state=signed]');
+  for (const ev of [...(await mine(acct.pk, [KINDS.PQ_KEY])), ...(await mine(dee.pk, [KINDS.PQ_KEY]))]) assert.equal(await selfSigned(ev), true, 'a key event carries its signing key’s word');
   const wraps = await env.relayEvents([{ kinds: [KINDS.GIFT_WRAP], '#p': [acct.pk] }]);
   const outer = wraps.map((w) => nip59.unwrapEvent(w, hexToBytes(acct.sk)));
   const fromD = outer.filter((r) => r.pubkey === dee.pk);
@@ -205,6 +222,62 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   const read = [];
   for (const w of wraps) read.push((await unwrapRumor(w, acct.sk, acct.pk, keysA)).rumor.content);
   assert.ok(read.includes('the mix is 2-1-3') && read.includes('noted, thank you'), 'with the second secret they open');
+  assert.ok(
+    outer.every((r) => /^[0-9a-f]{64}$/.test(JSON.parse(r.content).s) && JSON.parse(r.content).sig.length > 4000),
+    'and every envelope carries a signature',
+  );
+  assert.equal(await A.locator('#messages .msg .nosig').count(), 0, 'no message is marked as unsigned');
+  // an envelope in D's name without D's signature (a device of D's before 0.34; or someone who forges nostr's
+  // signatures, one day): read, and marked
+  const bare = nip59.createRumor({ kind: KINDS.CHAT_MESSAGE, created_at: Math.floor(Date.now() / 1000) + 2, tags: [['p', acct.pk]], content: 'no signature on this one' }, hexToBytes(dee.sk));
+  await env.relayPublish(await wrapRumor(bare, dee.sk, acct.pk, keysA.publicKey));
+  await until(async () => (await messages(A)).includes('no signature on this one'), 'A reads the unsigned one', 30000);
+  assert.equal(await A.locator('#messages .msg', { hasText: 'no signature on this one' }).locator('.nosig').count(), 1);
+  assert.equal(await A.locator('#messages .msg', { hasText: 'the mix is 2-1-3' }).locator('.nosig').count(), 0);
+
+  step('friends pin each other’s signing key; a key event the pinned key did not sign is kept aside until it is accepted');
+  await A.click('#notFriend [data-act=add-friend]');
+  await D.goto(`${settings}#people`);
+  await D.waitForSelector(`#requestList [data-accept="${acct.pk}"]`, { timeout: 30000 });
+  await D.click(`#requestList [data-accept="${acct.pk}"]`);
+  await A.goto(`${settings}#people`);
+  await A.waitForSelector(`#friendList [data-key-pinned="${dee.pk}"]`, { timeout: 30000 });
+  const pinOf = (pk) => A.evaluate((who) => window.kiwi.pins.get(`pin:${who}`)?.s, pk);
+  assert.equal(await pinOf(dee.pk), (await sigKeys(dee.root)).sid, 'the fingerprint of D’s signing key');
+  await until(async () => Boolean((await settingsOf(acct.pk))['pq/2']), 'the pin is in the account’s settings, under the second secret', 30000);
+  await D.waitForSelector(`#friendList [data-key-pinned="${acct.pk}"]`, { timeout: 30000 });
+  await D.ctx.close();
+  // a key event in D's name (D's nostr signature, which a quantum computer forges one day) with keys of someone else
+  const theirs = newRoot();
+  const theirKem = await kemKeys(theirs);
+  const current = (await mine(dee.pk, [KINDS.PQ_KEY]))[0];
+  const forged = buildKeyEvent(theirKem.publicKey, dee.sk, current, await signingTags(dee.pk, theirKem.publicKey, await sigKeys(theirs)));
+  assert.equal(await selfSigned(forged), true, 'valid in every way but one: D’s pinned key did not sign for it');
+  await env.relayPublish(forged);
+  await A.waitForSelector(`#friendList [data-key-changed="${dee.pk}"]`, { timeout: 30000 });
+  await talk(A, dee.pk);
+  await A.waitForSelector('#keyChanged');
+  await A.waitForSelector('#pqMark[data-state=changed]');
+  await say(A, 'still to the key I knew');
+  const sealedFor = async (keys, text) => {
+    for (const w of await env.relayEvents([{ kinds: [KINDS.GIFT_WRAP], '#p': [dee.pk] }])) {
+      const got = await unwrapRumor(w, dee.sk, dee.pk, keys).catch(() => null);
+      if (got?.rumor.content === text) return true;
+    }
+    return false;
+  };
+  const deeKeys = await kemKeys(dee.root);
+  await until(() => sealedFor(deeKeys, 'still to the key I knew'), 'what A sends is sealed to D’s own key', 30000);
+  assert.equal(await sealedFor(theirKem, 'still to the key I knew'), false, 'not to the key in the forged event');
+  assert.equal(await pinOf(dee.pk), (await sigKeys(dee.root)).sid, 'and the pin has not moved');
+  // A accepts it (D lost their second secret and said so, say): the pin moves, and that key is sealed to from now on
+  await A.click('#keyChanged [data-act=accept-key]');
+  await A.click('[data-ok]');
+  await A.waitForSelector('#pqMark[data-state=signed]', { timeout: 20000 });
+  assert.ok(await absent(A, '#keyChanged'));
+  assert.equal(await pinOf(dee.pk), (await sigKeys(theirs)).sid, 'the pin moved, on the person’s word');
+  await say(A, 'to the key I accepted');
+  await until(() => sealedFor(theirKem, 'to the key I accepted'), 'sealed to the accepted key', 30000);
 
   step('someone who has not updated is read as before, and written to as before');
   const eve = keypair(); // another client, or a hub before 0.33: plain NIP-17
