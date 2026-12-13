@@ -25,7 +25,10 @@
 // the one who left does not. So does the day the last member who got the key
 // in a plain wrap (`plain`) has a post-quantum key: a key that went out in a
 // plain wrap is as exposed as that wrap. Nothing is re-encrypted: what someone
-// could read stays readable to them.
+// could read stays readable to them. An epoch that begins for another reason
+// than someone leaving does not shut out who comes later: the settings keep
+// the first epoch of the present membership (`m:<audience>`, set anew when
+// someone leaves), and a member is given every key from there on.
 //
 // A second secret that gave way to the account's (two devices each made one)
 // derived other keys: the device that held it keeps those in the settings
@@ -246,60 +249,71 @@ export class Audiences {
     const sent = this.settings.get(`to:${audience}`) || { e: 0, pks: [] };
     const has = (pk) => Boolean(this.inbox?.pq?.known?.(pk));
     const patch = {};
-    let to;
-    let kept = [];
-    let plain = [];
+    // the first epoch of the present membership: someone given a key is given every key from there on, so a friend
+    // added later reads what was posted since the last time someone left, whatever new epochs began for other reasons
+    let since = Math.min(Number(this.settings.get(`m:${audience}`)) || 1, epoch || 1);
+    // the current key went out, and is the one this device derives: those it went to hold every key from `since` on.
+    // Not so when another device started the epoch and went away, or what went out was another second secret's key
+    // for it (two devices each made one): then everyone is given everything again.
+    const current = epoch > 0 && sent.e === epoch && !(sent.kid && sent.kid !== keyId(this.keyFor(audience, epoch)));
+    const holders = current ? sent.pks.filter((pk) => members.includes(pk)) : [];
+    let plain = current ? (sent.plain || []).filter((pk) => members.includes(pk)) : [];
+    const before = epoch;
     if (!epoch) {
       epoch = 1;
       patch[`ep:${audience}`] = epoch;
       if (this.root) patch[`r:${audience}`] = epoch;
-      to = members;
     } else if (this.root && !from) {
-      // the one new epoch every audience gets: from here on its key comes from the second secret
+      // the one new epoch every audience gets: from here on its key comes from the second secret. The epoch before it
+      // stays part of the present membership, so a friend added later still reads what was posted under it.
+      if (!this.settings.get(`m:${audience}`)) {
+        since = epoch;
+        patch[`m:${audience}`] = since;
+      }
       epoch += 1;
       patch[`ep:${audience}`] = epoch;
       patch[`r:${audience}`] = epoch;
-      to = members;
-    } else if (sent.e !== epoch || (sent.kid && sent.kid !== keyId(this.keyFor(audience, epoch)))) {
-      // this epoch's key has gone to nobody yet (another device started it and went away), or what went out was
-      // another second secret's key for it (two devices each made one): the key that counts goes to everyone
-      to = members;
-    } else if (sent.pks.some((pk) => !members.includes(pk))) {
+    } else if (current && sent.pks.some((pk) => !members.includes(pk))) {
       epoch += 1; // someone who had the key is out: what comes next is sealed with a key they never get
       patch[`ep:${audience}`] = epoch;
-      to = members;
-    } else if (this.root && (sent.plain || []).length && (sent.plain || []).every((pk) => !members.includes(pk) || has(pk))) {
+      since = epoch; // and the membership begins anew: nobody added from now on is given a key from before
+      patch[`m:${audience}`] = since;
+    } else if (current && this.root && plain.length && plain.every((pk) => has(pk))) {
       // everyone who got this key in a plain wrap has a post-quantum key now: a key that none got that way
       epoch += 1;
       patch[`ep:${audience}`] = epoch;
-      to = members;
-    } else {
-      kept = sent.pks;
-      plain = (sent.plain || []).filter((pk) => members.includes(pk));
-      to = members.filter((pk) => !sent.pks.includes(pk));
     }
-    if (!to.length && !Object.keys(patch).length) return;
+    if (epoch !== before) plain = []; // a new key: who gets it in a plain wrap is found out as it goes out
     const first = patch[`r:${audience}`] || from; // the first epoch whose key comes from the second secret
-    const k = first && epoch >= first ? audienceKey2(this.root, audience, epoch) : audienceKey(this.sk, audience, epoch);
-    const body = { kid: keyId(k), k: bytesToHex(k) };
+    const keyOf = (e) => (first && e >= first ? audienceKey2(this.root, audience, e) : audienceKey(this.sk, audience, e));
+    // what each member lacks: a holder the epochs that began just now, anyone else every epoch of the membership
+    // (the last few: a reader keeps so many per author)
+    const lacks = (pk) => {
+      const lo = Math.max(holders.includes(pk) ? before + 1 : since, epoch - KEEP + 1, 1);
+      return Array.from({ length: Math.max(0, epoch - lo + 1) }, (_, i) => lo + i);
+    };
+    const to = members.filter((pk) => lacks(pk).length);
+    if (!to.length && !Object.keys(patch).length) return;
     const delivered = [];
-    // stored and owed to the relays in one step each (the outbox delivers them later when offline)
+    // stored and owed to the relays in one step each (the outbox delivers them later when offline); a member's keys
+    // one after the other, the oldest first
+    const give = async (pk) => {
+      let sealed = true;
+      for (const e of lacks(pk)) {
+        const k = keyOf(e);
+        const how = await this.inbox.sendRumor(pk, KINDS.AUDIENCE_KEY, { kid: keyId(k), k: bytesToHex(k) }, { self: false, wait: false });
+        if (!how?.pq) sealed = false;
+      }
+      delivered.push(pk);
+      if (!sealed) plain.push(pk); // in a plain wrap: they have no post-quantum key (yet)
+    };
     for (let i = 0; i < to.length; i += SEND_AT_ONCE) {
-      await Promise.all(
-        to.slice(i, i + SEND_AT_ONCE).map((pk) =>
-          this.inbox
-            ?.sendRumor(pk, KINDS.AUDIENCE_KEY, body, { self: false, wait: false })
-            .then((how) => {
-              delivered.push(pk);
-              if (!how?.pq) plain.push(pk); // in a plain wrap: they have no post-quantum key (yet)
-            })
-            .catch(() => {}), // not sent (their key changed and waits to be accepted, the store is full): tried again
-        ),
-      );
+      // one that is not sent (their key changed and waits to be accepted, the store is full) is tried again
+      await Promise.all(to.slice(i, i + SEND_AT_ONCE).map((pk) => (this.inbox ? give(pk).catch(() => {}) : null)));
     }
-    const pks = [...new Set([...kept, ...delivered])];
+    const pks = [...new Set([...holders.filter((pk) => !to.includes(pk)), ...delivered])];
     plain = [...new Set(plain)].filter((pk) => pks.includes(pk));
-    patch[`to:${audience}`] = { e: epoch, kid: body.kid, pks, ...(plain.length ? { plain } : {}) };
+    patch[`to:${audience}`] = { e: epoch, kid: keyId(keyOf(epoch)), pks, ...(plain.length ? { plain } : {}) };
     await this.settings.set(patch);
   }
 

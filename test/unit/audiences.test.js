@@ -254,10 +254,29 @@ test('an audience from before gets one new epoch, the first whose key comes from
   assert.deepEqual(a.key(me.pk, after.kid), after.k);
   await a.reconcileAll();
   assert.equal(w.sent.length, 4, 'and nothing more goes out');
+  // a friend added after that reads what was posted before it too: the new epoch began for no one's leaving, so
+  // the friend is given the key from before and the new one, the older first
+  const d = person();
+  w.people.list = [b.pk, c.pk, d.pk];
+  await a.reconcileAll();
+  assert.deepEqual(w.sent.slice(4).map((s) => [s.pk, s.body.kid]), [[d.pk, before.kid], [d.pk, after.kid]]);
+  assert.equal(a.epoch('friends'), 2, 'no new epoch for someone joining');
+  assert.equal(a.settings.get('m:friends'), 1, 'the membership began with the first epoch');
+  // someone leaves: the membership begins anew, and who comes after that is given nothing from before
+  w.people.list = [b.pk, d.pk];
+  const third = await a.current('friends');
+  assert.equal(third.epoch, 3);
+  assert.equal(a.settings.get('m:friends'), 3);
+  assert.deepEqual(w.sent.slice(6).map((s) => [s.pk, s.body.kid]).sort(), [[b.pk, third.kid], [d.pk, third.kid]].sort(), 'those still in get the new key alone');
+  const e = person();
+  w.people.list = [b.pk, d.pk, e.pk];
+  await a.reconcileAll();
+  assert.deepEqual(w.sent.slice(8).map((s) => [s.pk, s.body.kid]), [[e.pk, third.kid]], 'not the keys of what the one who left could read');
   // the next page, with the secret from the start, derives the same
   const again = await started({ ...me, root }, w);
-  assert.deepEqual((await again.current('friends')).k, after.k);
+  assert.deepEqual((await again.current('friends')).k, third.k);
   assert.deepEqual(again.key(me.pk, before.kid), before.k);
+  assert.deepEqual(again.key(me.pk, after.kid), after.k);
   for (const x of [a, again]) x.stop();
 });
 
@@ -290,6 +309,13 @@ test('a key that went out in a plain wrap: remembered, and one more epoch starts
   await a.reconcileAll();
   assert.equal(a.epoch('friends'), 2);
   assert.equal(w.sent.length, 4);
+  // a friend added after that is given both keys: nobody left, so what was posted under the first is theirs to read
+  const d = person();
+  keyed.add(d.pk);
+  w.people.list = [b.pk, c.pk, d.pk];
+  await a.reconcileAll();
+  assert.deepEqual(w.sent.slice(4).map((s) => [s.pk, s.body.kid]), [[d.pk, first.kid], [d.pk, second.kid]]);
+  assert.equal(a.epoch('friends'), 2);
   a.stop();
 });
 

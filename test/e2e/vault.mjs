@@ -503,6 +503,7 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
     'Laptop',
     'Office CA',
     'Old server key',
+    'Quantum Root',
     'Self test',
     'Test Root CA',
     'api.example.org',
@@ -514,6 +515,7 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
     'nas.office.lan',
     'sh3.kiwi',
     'soon.lan',
+    'svc.mesh',
   ]);
   await A.click('[data-filter=all]');
   const sealed = JSON.stringify(await env.relayEvents([{ authors: [identity.pk] }]));
