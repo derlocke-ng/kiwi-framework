@@ -2,7 +2,7 @@
 
 For the session on `derlocke-ng/kiwi-modules`. Ask the owner before pushing, tagging or releasing anything there; kiwi-server takes it by vendoring a tag, with the owner's yes. Nothing here is urgent: calls work without it wherever two browsers find a direct path.
 
-**Status (November 2026):** done on the branch `turn-server`, [PR #29](https://github.com/derlocke-ng/kiwi-modules/pull/29) (0.24.0), at the owner's ask, waiting for the owner to merge. The module runs coturn in the host's network with one generated login, and the hub module passes `HUB_ICE` by itself. Left to do once it is merged: the tag, vendoring into kiwi-server (with the owner's yes), and a call between two phones on mobile data through a master that runs it. Then this file goes.
+**Status (December 2026): done and merged.** kiwi-modules has the `turn` module since 0.84.0 (coturn 4.18 on a master's public address, 3478 UDP/TCP plus a range of relay ports, one login from the seed, never relaying into the machine's own networks), its `hub` module names a turn server on the same host to its pages by itself (`HUB_ICE`, the login in the env file) or one elsewhere with `ice`, `ice_username`, `ice_credential`, and since 0.84.1 a hub on a node calls through the master's (kiwi-server 2.187.0 names it). kiwi-server carries it (2.345.0 vendors kiwi-modules 0.167.0). This file stays as the record of the design; nothing in it is left to do.
 
 ## Why
 
