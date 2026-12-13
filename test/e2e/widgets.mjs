@@ -226,7 +226,7 @@ await run(
       for (let i = 0; i < 600; i++) db.transaction(['meta'], 'readwrite').objectStore('meta').put({ k: 'test:busy', v: i });
     });
     await W.click('#blockForm .btn');
-    // bob's own row, not "the list no longer says it is empty": from 0.15 on this waited for the list not to say
+    // bob's own row, not "the list no longer says it is empty": as long as this suite exists it waited for the list not to say
     // "No one" while the empty list says "Nobody is blocked.", so it left the page the moment it had clicked, and the
     // block was there on the next page only as long as the store was quick (0.33's busier page start: never on CI)
     await W.waitForSelector(`#blockedList [data-unblock="${getPublicKey(bob)}"]`, { timeout: 30000 });
