@@ -32,6 +32,9 @@ const keypair = () => {
  */
 export async function quantumSuite(env, { chat, boards, settings }) {
   const hub = settings.replace(/[^/]*$/, '');
+  // the two mounts under the names this hub gives them (Armory: loadout, uplink): an order keeps only ids the hub has
+  const mountId = (url) => url.replace(/\/$/, '').split('/').pop();
+  const order = [mountId(boards), mountId(chat)];
   const init = ({ relay, identity }) => {
     localStorage.setItem('wjs.relays', JSON.stringify([relay]));
     if (identity && !localStorage.getItem('wjs.identity')) localStorage.setItem('wjs.identity', JSON.stringify(identity));
@@ -158,8 +161,9 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   // what A changes now reaches B: both read and write the second form
   await A.goto(hub);
   await A.waitForSelector('#apps');
-  await A.evaluate(() => window.kiwi.setAppOrder(['boards', 'chat']));
-  await until(async () => (await B.evaluate(() => window.kiwi.suite.get('appOrder', []))).join() === 'boards,chat', 'A’s change on B', 30000);
+  await A.evaluate((o) => window.kiwi.setAppOrder(o), order);
+  assert.deepEqual(await A.evaluate(() => window.kiwi.suite.get('appOrder', [])), order, 'the order A set names mounts this hub has');
+  await until(async () => (await B.evaluate(() => window.kiwi.suite.get('appOrder', []))).join() === order.join(), 'A’s change on B', 30000);
   assert.equal((await mine(acct.pk, [KINDS.PQ_KEY])).length, 1, 'one key for the account');
 
   step('a new device signs in with username and password: the second secret comes with the account');
@@ -173,7 +177,7 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   assert.equal((await idOf(C)).root, rootA);
   await C.waitForSelector('#secondSecret[data-state=ok]');
   assert.ok(await absent(C, '#secretGate'));
-  await until(async () => (await C.evaluate(() => window.kiwi.suite.get('appOrder', []))).join() === 'boards,chat', 'and the settings', 30000);
+  await until(async () => (await C.evaluate(() => window.kiwi.suite.get('appOrder', []))).join() === order.join(), 'and the settings', 30000);
   await C.ctx.close();
 
   step('messages between people who have the secret travel in an envelope: the nostr key alone opens the wrap, not the message');
