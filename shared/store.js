@@ -16,11 +16,10 @@ const req = (r) =>
   });
 
 /**
- * A write transaction's end: resolves once it has committed. Something counts as stored only then. A request
- * that succeeded is not on disk yet, and a page that goes away between the two loses it: until 0.33 a write
- * resolved with its last request, a page showed "blocked" on that, went away, and the next page had no block
- * list (CI's slower machine, every time). Take it right after the transaction is made, await it after the last
- * request.
+ * A write transaction's end: resolves once it has committed, rejects when it was aborted. Something counts as
+ * stored only then: a request that succeeded can still be undone when the transaction commits (a full disk says
+ * so there), and until 0.33 a write answered with its last request, told its listeners and was shown. Take it
+ * right after the transaction is made, await it after the last request.
  */
 const committed = (tx) => {
   const done = new Promise((resolve, reject) => {

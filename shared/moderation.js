@@ -99,9 +99,9 @@ export class BlockList {
   }
 
   /**
-   * A change to the list: stored (and owed to the relays) first, shown after. A page that showed someone as blocked
-   * and then went away before the list was stored had blocked no one on the next page (until 0.33 the list was
-   * shown first; a busy machine lost a block that way). Changes wait for one another, so two in a row both count.
+   * A change to the list: stored (and owed to the relays) first, shown after. Until 0.33 the list was shown first:
+   * a page that showed someone as blocked and went away before the list was stored would have blocked no one on
+   * the next page. Changes wait for one another, so two in a row both count.
    * @param {(list: {pubkey: string, reason?: string}[]) => {pubkey: string, reason?: string}[] | null} make  null: nothing to change
    */
   change(make) {

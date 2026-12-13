@@ -219,10 +219,18 @@ await run(
     await W.goto(`${env.base}settings.html`);
     await W.waitForSelector('#blockForm');
     await W.fill('#blockForm [name=who]', nip19.npubEncode(getPublicKey(bob)));
+    // the store is kept busy while the block is made, as CI's is at a page's start: its write waits behind these, so
+    // a list shown before it is stored, or a step that does not wait for it, loses the block on any machine
+    await W.evaluate(() => {
+      const db = window.kiwi.whole.db.db;
+      for (let i = 0; i < 600; i++) db.transaction(['meta'], 'readwrite').objectStore('meta').put({ k: 'test:busy', v: i });
+    });
     await W.click('#blockForm .btn');
-    await until(async () => (await texts(W, '#blockedList li')).length === 1 && !(await texts(W, '#blockedList li'))[0].includes('No one'), 'bob blocked');
-    // straight on, the moment the page shows the block: what is shown as blocked is on disk (0.33: the store answers
-    // "stored" once its transaction has committed; before, CI's machine lost the block here every time)
+    // bob's own row, not "the list no longer says it is empty": from 0.15 on this waited for the list not to say
+    // "No one" while the empty list says "Nobody is blocked.", so it left the page the moment it had clicked, and the
+    // block was there on the next page only as long as the store was quick (0.33's busier page start: never on CI)
+    await W.waitForSelector(`#blockedList [data-unblock="${getPublicKey(bob)}"]`, { timeout: 30000 });
+    // straight on, the moment the page shows the block: what is shown as blocked is stored (BlockList.change)
     const pkW = await W.evaluate(() => window.kiwi.identity().pk);
     await W.goto(GALLERY);
     await W.waitForSelector(`${F} .gallery-note`, { timeout: 15000 });
