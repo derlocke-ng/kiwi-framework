@@ -22,10 +22,11 @@
 // either: it is kept in `earlier`, and the vault it opens can be brought back
 // with its passphrase, since its entries are still where they were.
 //
-//   const off = keepDisplaced(prefs);            // before prefs.start()
+//   guardVault();                                // once a page: a displaced record is kept, whichever instance sees it
 //   await vaultHeard(prefs, legacyPrefs);        // only then is "set up a vault" offered
 //   const { record, key } = await makeVault({ prefs, legacyPrefs }, passphrase, onProgress);
 
+import { watchNamespace } from './settings.js';
 import { fail } from './util.js';
 import { changePassphrase, createKeys, isKeys, isVault, openKeys } from './vault.js';
 
@@ -104,37 +105,33 @@ export async function rewrapVault({ prefs }, record, current, next, onProgress =
   return changed;
 }
 
+let guarded = null;
+
 /**
  * Keeps a record that another takes the place of: in the account's settings (`earlier`), where every device finds
- * it. Called before `prefs.start()`, so the record this device knew before the relays speak is the one compared:
- * a device that was away while the vault was replaced keeps the old record when it comes back. A record removed on
- * the person's word is not kept. Returns a function that stops it.
- * @param {any} prefs
+ * it. For every instance of the vault's settings on this page (the vault's own, the authenticator's, and the look
+ * at namespaces no page has open, which is the first to read a new version on most pages): what the instance held
+ * before, at a page's start this device's copy from before the relays spoke, is compared with what takes its place,
+ * and an older version that turns up after a newer one is looked at the same way. A record removed on the person's
+ * word is not kept. Called once by the runtime (ui/kiwi.ts); calling it again changes nothing.
  */
-export function keepDisplaced(prefs) {
-  let last = recordOf(prefs);
-  const keep = (record) => {
+export function guardVault() {
+  guarded ||= watchNamespace('vault', (prefs, was) => {
+    const record = was?.keys;
     if (!isKeys(record)) return;
-    const id = vaultId(record);
-    const now = recordOf(prefs);
-    if (now && vaultId(now) === id) return; // the account's vault
-    if (removedOf(prefs).includes(id)) return; // removed on the person's word
-    if (earlierOf(prefs).some((e) => vaultId(e.record) === id)) return;
-    prefs.set({ earlier: [{ record, at: Date.now() }, ...earlierOf(prefs)].slice(0, MAX_EARLIER) }).catch(() => {});
-  };
-  const later = (record) => Promise.resolve().then(() => keep(record)); // not in the middle of the settings telling their listeners
-  const offChange = prefs.onChange(() => {
-    const now = recordOf(prefs);
-    const was = last;
-    last = now;
-    if (was && now && vaultId(now) !== vaultId(was)) later(was);
+    // not in the middle of the settings applying a version: a moment later, against what counts then
+    Promise.resolve().then(() => {
+      const id = vaultId(record);
+      const now = recordOf(prefs);
+      if (now && vaultId(now) === id) return; // the account's vault (a new passphrase, or nothing changed)
+      if (removedOf(prefs).includes(id)) return; // removed on the person's word
+      if (earlierOf(prefs).some((e) => vaultId(e.record) === id)) return;
+      // only where a vault took its place: one removed without a successor is the person's doing, on a page from before too
+      if (!now) return;
+      prefs.set({ earlier: [{ record, at: Date.now() }, ...earlierOf(prefs)].slice(0, MAX_EARLIER) }).catch(() => {});
+    });
   });
-  // an older version of the settings that turns up after a newer one (a relay this device had not heard from)
-  const offStale = prefs.onStale((data) => later(data?.keys));
-  return () => {
-    offChange();
-    offStale();
-  };
+  return guarded;
 }
 
 /**

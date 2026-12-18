@@ -39,6 +39,7 @@ import { LocalStore } from '../shared/store.js';
 import { Sync } from '../shared/sync.js';
 import { applyTheme, setAccent, setTheme, watchDeviceSettings } from '../shared/theme.js';
 import { store, watchStorage } from '../shared/util.js';
+import { guardVault } from '../shared/vaultkeys.js';
 import { toast } from './toast';
 
 export interface Identity {
@@ -82,6 +83,10 @@ export interface KiwiOptions {
   /** catalog folders, ending in '/' */
   dirs?: string[];
 }
+
+// On every page of the hub: a vault record that another takes the place of is kept, whichever part of the page is
+// the first to read the new version of the settings (shared/vaultkeys.js).
+guardVault();
 
 export class Kiwi {
   /** this page's content network, seen from its mount: a public mount's events go to the public relays alone, a space's to the space's */

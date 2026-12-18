@@ -22,7 +22,7 @@ import { createContext, type FormEvent, type ReactNode, useCallback, useContext,
 import { fmtDate, tErr } from '../../shared/i18n.js';
 import { AccountSettings } from '../../shared/settings.js';
 import { isKeys, isVault, MIN_PASSPHRASE, openKeys, openVault } from '../../shared/vault.js';
-import { earlierOf, keepDisplaced, makeVault, removeRecord, restoreEarlier, rewrapVault, vaultHeard } from '../../shared/vaultkeys.js';
+import { earlierOf, makeVault, removeRecord, restoreEarlier, rewrapVault, vaultHeard } from '../../shared/vaultkeys.js';
 import { fromAuthenticator, VaultStore } from '../../shared/vaultstore.js';
 import { Icon } from '../components';
 import { confirmDialog } from '../dialogs';
@@ -148,7 +148,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const store = new VaultStore(identity, kiwi.hubNet);
     let live = true;
     asked.current = Date.now();
-    const offKeep = keepDisplaced(prefs); // before the relays speak: what this device knew is what a new record is compared with
     Promise.all([prefs.start(), legacyPrefs.start(), store.start()])
       .then(() => {
         if (!live) return;
@@ -158,7 +157,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       .catch((err: unknown) => toast(tErr(err), 'error'));
     return () => {
       live = false;
-      offKeep();
       setHeard(false);
       prefs.stop();
       legacyPrefs.stop();

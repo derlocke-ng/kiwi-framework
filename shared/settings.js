@@ -51,6 +51,22 @@ const onHub = (net) => {
 /** The second form's address for a namespace. */
 export const secondForm = (d) => `${d}/2`;
 
+const watchers = new Map(); // namespace -> the functions told when a version of it gives way to another
+
+/**
+ * For what must not be lost when a namespace's content is replaced (the vault's wrapped key, shared/vaultkeys.js):
+ * `fn(settings, was, now)` is called for every instance of the namespace on this page, whoever started it (an app's
+ * page, or the look at namespaces no page has open), when a version from a relay or the store takes the place of
+ * what the instance held (`was`: before, which at a page's start is this device's copy from localStorage; `now`:
+ * after), and when an older version arrives after a newer one (`was`: the older, `now`: what counts). Not for what
+ * the instance writes itself. Returns a function that stops it.
+ */
+export function watchNamespace(d, fn) {
+  if (!watchers.has(d)) watchers.set(d, new Set());
+  watchers.get(d).add(fn);
+  return () => watchers.get(d)?.delete(fn);
+}
+
 export class AccountSettings {
   /**
    * @param {{ sk: string, pk: string, root?: string | null }} identity  root: the second secret, when this device has it
@@ -76,7 +92,6 @@ export class AccountSettings {
     this.form = store.get(this.formKey, 1) === 2 ? 2 : 1; // the form `base` came from
     this.data = { ...this.base, ...this.patch };
     this.listeners = new Set();
-    this.staleListeners = new Set(); // told what an older version said, when one arrives after a newer (onStale)
     this.stopped = false;
     this.newest = { 1: null, 2: null }; // the newest event applied, per form: an older one arriving later is ignored
     this.first = null; // what the newest event in the first form says (a tombstone has `moved`)
@@ -259,30 +274,31 @@ export class AccountSettings {
       // the second form takes over from the first whatever their dates; within it the newer content wins
       if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return this.stale(data);
     }
+    const was = this.base;
     this.base = data;
     this.form = form;
     this.data = { ...this.base, ...(this.sending || {}), ...this.patch };
     this.persist();
+    this.replaced(was, data);
   }
 
   /**
    * An older version of the namespace arrived after a newer one (a relay this device had not heard from when the
-   * newer was written): nothing of it counts, and whoever must not lose what it says is told (the vault keeps a
-   * wrapped key that a newer version replaced).
+   * newer was written): nothing of it counts, and whoever must not lose what it says is told.
    */
   stale(data) {
-    for (const fn of this.staleListeners) {
-      try {
-        fn(data);
-      } catch {
-        /* a listener's trouble is its own */
-      }
-    }
+    this.replaced(data, this.base);
   }
 
-  onStale(fn) {
-    this.staleListeners.add(fn);
-    return () => this.staleListeners.delete(fn);
+  /** A version of the namespace gave way to another, here: the namespace's watchers are told (watchNamespace). */
+  replaced(was, now) {
+    for (const fn of watchers.get(this.d) || []) {
+      try {
+        fn(this, was || {}, now || {});
+      } catch {
+        /* a watcher's trouble is its own */
+      }
+    }
   }
 
   /** `moved` or `locked` changed: the runtime looks at them (ui/kiwi.ts), so the listeners are told. */

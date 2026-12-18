@@ -6,11 +6,14 @@
 // memory that can answer late.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KINDS } from '../../shared/events.js';
+import { selfKey2 } from '../../shared/account.js';
+import { KINDS, makeAddressable, seal } from '../../shared/events.js';
 import { bytesToHex, generateSecretKey, getPublicKey, matchFilters } from '../../shared/nostr.mjs';
 import { AccountSettings } from '../../shared/settings.js';
 import { createKeys, isKeys, openItem, openKeys, sealItem } from '../../shared/vault.js';
-import { earlierOf, keepDisplaced, makeVault, recordOf, removeRecord, restoreEarlier, rewrapVault, vaultHeard, vaultId } from '../../shared/vaultkeys.js';
+import { earlierOf, guardVault, makeVault, recordOf, removeRecord, restoreEarlier, rewrapVault, vaultHeard, vaultId } from '../../shared/vaultkeys.js';
+
+guardVault(); // as the runtime does on every page: a displaced record is kept, whichever settings instance sees it
 
 const PASS = 'correct horse battery';
 const OTHER = 'a second passphrase';
@@ -97,7 +100,12 @@ function world() {
     };
     return { net, published, answer };
   };
-  return { log, device: () => device(true), late: () => device(false) };
+  /** An event put on the relay by a device that is not in this test (a page from before, somewhere else). */
+  const publish = async (ev) => {
+    log.push(ev);
+    for (const n of nets) if (n.live()) await n.db.put(ev);
+  };
+  return { log, publish, device: () => device(true), late: () => device(false) };
 }
 
 const account = () => {
@@ -105,18 +113,16 @@ const account = () => {
   return { sk: bytesToHex(sk), pk: getPublicKey(sk), alias: null, root: bytesToHex(generateSecretKey()) };
 };
 
-/** The vault's two settings namespaces on a device, watched as the page watches them. */
+/** The vault's two settings namespaces on a device, as the page starts them. */
 async function vaultOn(id, dev) {
   const prefs = new AccountSettings(id, dev.net, 'vault');
   const legacyPrefs = new AccountSettings(id, dev.net, 'authenticator');
-  const off = keepDisplaced(prefs);
   await Promise.all([prefs.start(), legacyPrefs.start()]);
   return {
     ...dev,
     prefs,
     legacyPrefs,
     stop: () => {
-      off();
       prefs.stop();
       legacyPrefs.stop();
     },
@@ -282,4 +288,36 @@ test('a removal on the person’s word and a new passphrase: an earlier vault ta
   assert.deepEqual([earlierOf(A.prefs), earlierOf(B.prefs)], [[], []], 'the removed one is not kept');
   await openKeys(recordOf(A.prefs), PASS);
   for (const d of [A, B]) d.stop();
+});
+
+test('a device that was away while its vault was replaced keeps the record it knew, whichever part of the page reads the new settings first', async () => {
+  // as in a browser: the settings keep their last content in localStorage, and that is what a page starts from
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  try {
+    const w = world();
+    const id = account();
+    const first = await vaultOn(id, w.device());
+    const made = await makeVault(first, PASS);
+    await pause(50);
+    first.stop(); // the page is closed; the device keeps what it knew
+    // meanwhile, on a device with a page from before 0.34.2: a vault of its own over the account's
+    const stray = await createKeys(OTHER);
+    await pause(1100); // a second later, so it is the newer version
+    await w.publish(makeAddressable(KINDS.SETTINGS, 'vault/2', await seal(selfKey2(id.root), { keys: stray.record, u: Date.now() + 5 }), id.sk));
+    // the device is back, on some page of the hub that is not the vault's: the settings are read by the look at
+    // namespaces no page has open (an instance nobody set a watch on), from a relay that has only the new version
+    const back = w.late();
+    const any = new AccountSettings(id, back.net, 'vault');
+    await any.start();
+    assert.equal(vaultId(recordOf(any)), vaultId(made.record), 'it starts from what it knew');
+    back.answer();
+    await until(() => vaultId(recordOf(any)) === vaultId(stray.record), 'the new version arrives');
+    await until(() => earlierOf(any).length === 1, 'and the record it knew is kept, not dropped');
+    assert.equal(vaultId(earlierOf(any)[0].record), vaultId(made.record));
+    await openKeys(earlierOf(any)[0].record, PASS);
+    any.stop();
+  } finally {
+    delete globalThis.localStorage;
+  }
 });
