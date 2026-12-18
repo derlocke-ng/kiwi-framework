@@ -519,3 +519,68 @@ test('calls in a conversation and a group: the steps reach both sides as one lin
   A.stop();
   B.stop();
 });
+
+// ---- a device that has just signed in (0.34.1) ----
+
+test('a device that has just signed in: old messages are not announced and not all unread, and a group left or declined is no invitation again', async () => {
+  // as in a browser: the inbox remembers the wraps it has read, and what was read, in localStorage
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  try {
+    const r = relay();
+    const A = await device(r, { alias: 'Ada' });
+    const B = await device(r, { alias: 'Bo' });
+    const C = await device(r, { alias: 'Cy' });
+    const now = Math.floor(Date.now() / 1000);
+    /** A message as it was written `ago` seconds back, in its wrap on the relay. */
+    const wrote = async (from, to, text, ago) => {
+      const rumor = nip59.createRumor({ kind: KINDS.CHAT_MESSAGE, created_at: now - ago, tags: [['p', to.id.pk]], content: text }, hexToBytes(from.id.sk));
+      r.publish(await wrapRumor(rumor, from.id.sk, to.id.pk));
+    };
+    const told = [];
+    A.dm.onMessage((m) => told.push(m.text));
+    await wrote(C, A, 'from last week', 6 * 86_400);
+    await wrote(B, A, 'three days ago', 3 * 86_400);
+    await wrote(B, A, 'an hour ago', 3600);
+    await until(async () => (await A.dm.messages(B.id.pk)).length === 2 && (await A.dm.messages(C.id.pk)).length === 1, 'Ada’s first device has them');
+    assert.deepEqual(told, [], 'what was written long ago is no news when a relay hands it out now');
+    // groups: one Ada joined and left, one she said no to, one she has not answered
+    const crew = await B.groups.create('Crew', { myName: 'Bo' });
+    const club = await B.groups.create('Club', { myName: 'Bo' });
+    const open = await B.groups.create('Open', { myName: 'Bo' });
+    for (const pub of [crew, club, open]) await B.groups.invite(pub, [A.id.pk]);
+    await until(() => A.groups.invites().length === 3, 'three invitations');
+    const invite = (name) => A.groups.invites().find((i) => i.name === name);
+    await A.groups.acceptInvite(invite('Crew').id);
+    await until(() => A.groups.list().length === 1, 'Ada is in Crew');
+    await A.groups.leave(crew);
+    await A.groups.declineInvite(invite('Club').id);
+    await A.groups.idle();
+    assert.deepEqual([A.groups.list().length, A.groups.invites().map((i) => i.name)], [0, ['Open']]);
+
+    // Ada signs in on a new device: its own storage is empty, and the relay hands it everything again
+    for (const k of [...mem.keys()]) if (k.includes(A.id.pk.slice(0, 16))) mem.delete(k);
+    const A2 = await device(r, { sk: A.id.sk, alias: 'Ada' });
+    const told2 = [];
+    const invited = [];
+    A2.dm.onMessage((m) => told2.push(m.text));
+    A2.groups.onInvite((i) => invited.push(i.name));
+    await until(async () => (await A2.dm.messages(B.id.pk)).length === 2 && (await A2.dm.messages(C.id.pk)).length === 1, 'the conversations on the new device');
+    await A2.groups.idle();
+    await tick(80);
+    assert.deepEqual(told2, [], 'none of it is announced');
+    assert.deepEqual(invited, [], 'nor is any invitation');
+    assert.deepEqual([A2.groups.list().length, A2.groups.invites().map((i) => i.name)], [0, ['Open']], 'the group left and the one declined stay gone; the open invitation is there once');
+    assert.deepEqual(A.groups.invites().map((i) => i.name), ['Open'], 'and the first device sees no change');
+    // unread as the hub counts it: the last message is the other's and newer than what was read here
+    const unread = async (d) => (await d.dm.conversations()).filter((c) => c.from !== d.id.pk && DirectMessages.timeOf(c) > d.dm.lastRead(c.conv)).map((c) => c.conv);
+    assert.deepEqual(await unread(A2), [B.id.pk], 'what came in the last day is unread on the new device; last week’s is not');
+    // and what is written now is news, on both
+    await B.dm.send(A.id.pk, 'just now');
+    await until(() => told.includes('just now') && told2.includes('just now'), 'a new message is announced on both devices');
+    assert.deepEqual([told, told2], [['just now'], ['just now']]);
+    for (const d of [A, A2, B, C]) d.stop();
+  } finally {
+    delete globalThis.localStorage;
+  }
+});

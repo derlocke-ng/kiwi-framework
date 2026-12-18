@@ -93,7 +93,7 @@ Rumors carry `["p", <recipient>]` and JSON content:
 | **14** private message ([NIP-17](https://github.com/nostr-protocol/nips/blob/master/17.md)) | the text, plain (≤ 4000 characters) | the chat: wrapped once for the reader and once for the writer's own key, so the writer's other devices hold the conversation too; a device unwraps each wrap once and keeps the message in its store's `chat` table |
 | **15** file message ([NIP-17](https://github.com/nostr-protocol/nips/blob/master/17.md)) | the file's URL | a file in the chat, wrapped like a message: the file is encrypted on the sender's media servers (§9, *Files in messages*), the rumor carries `file-type`, `encryption-algorithm` (`aes-gcm`), `decryption-key`, `decryption-nonce`, `x`, `ox`, `size`, `dim`, and `file-name` (ours) |
 
-Friendship is mutual and symmetric: a request answered by an accept makes both sides friends; two crossing requests are an acceptance; a request from someone already a friend is answered with an accept again; a remove drops the friend on both sides. Each wrap is processed once (`seen`, the last 500 ids). The recipient's state is the `people` settings namespace (§3):
+Friendship is mutual and symmetric: a request answered by an accept makes both sides friends; two crossing requests are an acceptance; a request from someone already a friend is answered with an accept again; a remove drops the friend on both sides. Each wrap is processed once (`seen`, the last 500 ids), and only once the relays have answered about the recipient's settings: a device that has just signed in holds old wraps before it holds the lists below, and must not read the one against an empty copy of the other (0.34.1). A friend note (7801 to 7803) older than the last one applied from that person, by its own `created_at`, or that same note again, is dropped; so is a share older than that note (`since`). The recipient's state is the `people` settings namespace (§3):
 
 ```
 friends   [{ "pk", "name", "since" }]
@@ -102,6 +102,7 @@ outgoing  [{ "pk", "at" }]              requests I sent
 circles   [{ "id", "name", "members": [pk] }]   named groups of friends, private
 shares    [{ "id", "app", "from", "name", "payload", "at" }]   the last 100, until an app consumes them
 seen      [event id]
+since     { <pubkey>: "<created_at>:<first 16 hex of the rumor's id>" }   the last friend note applied from each person (0.34.1)
 ```
 
 Shares go only to friends; a share from a non-friend or a blocked key is dropped. Loadout shares `{ "type": "board", "url", ... }` (a board link with the keys of the chosen role); Payload a transfer link.
@@ -368,6 +369,7 @@ The reader unwraps as always (the seal's signature, the rumor's pubkey equal to 
 - **v1, extended** (0.31): calls (§7c: kind 7833 inside wraps and seals, the room's `call-offer` and `call-answer` signals of §8, `ice` in the hub's config). No existing format changed.
 - **v1, extended** (0.33): the second secret (§2: `root` in the account entry, the key's second token), the second form of settings (§3: `<namespace>/2`, the tombstone) and of the boards' wallet (§6), and the post-quantum key and envelope (§17: kinds 10790 and 7840). No existing format changed: a client before 0.33 reads plain wraps and the first form as before; it shows a key whose settings moved as one with no settings, and does not read envelopes, which are only sent to people who published a key.
 - **v1, extended** (0.34): audience keys from the second secret (§13: the derivation from the epoch `r` on, `r:<audience>`, `m:<audience>` and the keys a member is given, `kid` and `plain` in `to:<audience>`, `kept`); the signing key, its tags in the key event, pins and the envelope's signature (§17: `sig` and `prev` tags, the settings namespace `pq`, `s` and `sig` in an envelope); `ml-dsa-65` as a key type of the vault's CA and certificates (§16). No existing format changed: a client before 0.34 reads the key event and the envelope as before, ignores what it does not know, and is given an audience's new key like any other.
+- **v1, extended** (0.34.1): `since` in the people settings (§5); `left` (`{ <group pubkey>: <when it was left, closed or declined> }`: keys of that group handed out before then are no invitation) and `rooms` (the secrets of room invitations answered) in the chat settings (§7b). Wraps are read once the relays have answered about the reader's settings. No existing format changed.
 - **v1, extended** (0.32.1): `requests` and `answered` in the chat settings (§7b). No existing format changed.
 - **v1, extended** (0.32): diaries (§13: kind 30821; an entry's `diary`, `step` and `pinned`; `pinnedDiaries` in the feed's settings, §3). No existing format changed; a device before 0.32 shows a diary's entries as entries.
 

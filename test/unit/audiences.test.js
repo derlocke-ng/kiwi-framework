@@ -61,7 +61,15 @@ function world({ friends = [], circles = [], blocked = [] } = {}) {
       return () => this.listeners.delete(fn);
     },
   };
-  return { net, sent, inbox, people, isBlocked: (pk) => blocked.includes(pk), eose: () => subs.forEach((h) => h.oneose?.('wss://r')) };
+  return {
+    net,
+    sent,
+    inbox,
+    people,
+    isBlocked: (pk) => blocked.includes(pk),
+    relay: (ev) => subs.forEach((h) => h.onevent?.(ev)),
+    eose: () => subs.forEach((h) => h.oneose?.('wss://r')),
+  };
 }
 
 async function started(me, w) {
@@ -160,7 +168,7 @@ test('keys given to me are checked and kept per author; strangers’ and my own 
   const k = audienceKey(x.sk, 'friends', 1);
   const kid = keyId(k);
   w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: JSON.stringify({ kid, k: bytesToHex(k) }) });
-  await a.queue;
+  await a.taking;
   assert.deepEqual(a.key(x.pk, kid), k);
   assert.ok(a.hasKeysFrom(x.pk));
   const sealed = await seal(k, { text: 'hi' });
@@ -172,7 +180,7 @@ test('keys given to me are checked and kept per author; strangers’ and my own 
   w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: y.pk, content: JSON.stringify({ k: bytesToHex(audienceKey(y.sk, 'friends', 1)) }) });
   w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: me.pk, content: JSON.stringify({ k: bytesToHex(other) }) });
   w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: 'not json' });
-  await a.queue;
+  await a.taking;
   assert.equal(a.key(x.pk, keyId(other)), null, 'a mislabelled key is dropped');
   assert.equal(a.hasKeysFrom(y.pk), false, 'nothing from someone blocked');
   assert.deepEqual(Object.keys(a.settings.get(`got:${x.pk}`)), [kid]);
@@ -181,7 +189,7 @@ test('keys given to me are checked and kept per author; strangers’ and my own 
     const ke = audienceKey(x.sk, 'friends', e);
     w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: JSON.stringify({ k: bytesToHex(ke) }) });
   }
-  await a.queue;
+  await a.taking;
   assert.equal(Object.keys(a.settings.get(`got:${x.pk}`)).length, 12);
   assert.equal(a.key(x.pk, kid), null, 'the oldest went');
   assert.ok(a.key(x.pk, keyId(audienceKey(x.sk, 'friends', 15))), 'the newest stayed');
@@ -198,7 +206,7 @@ test('keys that arrive before the settings are read wait for them', async () => 
   w.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: JSON.stringify({ k: bytesToHex(k) }) }); // the inbox replays before start()
   await a.start();
   w.eose();
-  await a.queue;
+  await a.taking;
   assert.deepEqual(a.key(x.pk, keyId(k)), k);
   a.stop();
 });
@@ -346,4 +354,39 @@ test('a second secret that gave way: the keys it gave are kept for every device,
   assert.deepEqual(z.key(me.pk, now.kid), now.k);
   assert.equal(z.audienceOf(posted.kid), 'friends');
   for (const d of [y, z]) d.stop();
+});
+
+// ---- a device that has just signed in (0.34.1) ----
+
+test('a device that has just signed in: the keys an author gave me long ago are not written over by the few that arrive first', async () => {
+  mem.clear();
+  const me = person();
+  const x = person();
+  const w1 = world({ friends: [x.pk] });
+  const a1 = await started(me, w1);
+  // over the months x gave me three keys (someone left x's friends twice)
+  const old = [1, 2, 3].map((e) => audienceKey(x.sk, 'friends', e));
+  for (const k of old) w1.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: JSON.stringify({ k: bytesToHex(k) }) });
+  await a1.taking;
+  assert.equal(Object.keys(a1.settings.get(`got:${x.pk}`)).length, 3);
+  const settings = (await w1.net.db.query([{ kinds: [KINDS.SETTINGS] }])).at(-1); // the account's settings as the relays hold them
+  a1.stop();
+
+  // another device signs in: nothing in its browser, and the relay hands its inbox the wraps of the last 30 days,
+  // among them x's newest key, before it has said anything about the settings
+  mem.clear();
+  const w2 = world({ friends: [x.pk] });
+  const a2 = new Audiences(me, w2.net, { inbox: w2.inbox, people: w2.people, isBlocked: w2.isBlocked });
+  await a2.start();
+  const recent = audienceKey(x.sk, 'friends', 4);
+  w2.inbox.deliver({ kind: KINDS.AUDIENCE_KEY, pubkey: x.pk, content: JSON.stringify({ k: bytesToHex(recent) }) });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(a2.key(x.pk, keyId(recent)), null, 'not taken before the account’s keys are here');
+  assert.equal((await w2.net.db.query([{ kinds: [KINDS.SETTINGS] }])).length, 0, 'and nothing written');
+  w2.relay(settings);
+  w2.eose();
+  await a2.taking;
+  for (const k of [...old, recent]) assert.deepEqual(a2.key(x.pk, keyId(k)), k, 'every key x ever gave me opens, and the new one');
+  assert.equal(Object.keys(a2.settings.get(`got:${x.pk}`)).length, 4);
+  a2.stop();
 });

@@ -5,6 +5,16 @@
 // settings event under the user's key (kind 30791, d = 'people'), so every
 // device signed in as you agrees. Nothing here is ever public.
 //
+// A wrap is read once the relays have answered about those settings, never
+// before: a device that has just signed in holds 30 days of old wraps and, for
+// a moment, none of the lists. Until 0.34.1 it read them against empty lists:
+// requests answered long ago came back as new ones, an old "accepted" looked
+// like a request, an old "removed" wrote an empty friends list over the real
+// one, and the list of wraps already read was replaced by its own. What a
+// person's notes have led to is also kept by time (`since`, their own clock):
+// one that is not newer than the last one applied is old news, on any device,
+// however often a relay hands it out again.
+//
 //   const people = await new People(identity, net, { isBlocked }).start();
 //   people.request(pk) · accept(pk) · ignore(pk) · cancel(pk) · remove(pk)
 //   people.friends() · isFriend(pk) · nameOf(pk) · circles() · circleCreate(name) · membersOf(id)
@@ -21,6 +31,7 @@ const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back
 const MAX_SEEN = 500;
 const MAX_SKIP = 6000; // wraps known not to be People's, by the first 16 characters of their id (this device only)
 const MAX_SHARES = 100;
+const MAX_SINCE = 400; // people whose last friend note is remembered by its time
 const NAME = 40;
 
 export class People {
@@ -66,8 +77,21 @@ export class People {
     this.offStore = db.subscribe((ev, network) => forMe(ev) && this.receive(ev, network));
     for (const ev of (await db.query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])).reverse()) this.receive(ev);
     this.sub = pool.subscribe([this.filter], { onevent: (ev, url) => db.put(ev, pool.networkOf?.(url) || 'hub') });
-    await this.queue;
+    // not waited for: the wraps are read once the relays have answered about the settings (receive), and a page
+    // that starts offline must not wait for that
+    this.settings.heard.then(() => this.tidy()).catch(() => {});
     return this;
+  }
+
+  /** Everything received so far has been looked at (which waits for the relays' answer about the settings). */
+  idle() {
+    return this.queue;
+  }
+
+  /** A request from someone who is a friend by now is no request any more (left behind by a version before 0.34.1). */
+  async tidy() {
+    const stale = this.incoming().filter((r) => this.isFriend(r.pk));
+    if (stale.length) await this.settings.set({ incoming: this.incoming().filter((r) => !this.isFriend(r.pk)) });
   }
 
   stop() {
@@ -123,6 +147,7 @@ export class People {
   /** Ask someone to be friends; accepts them instead when they asked first. */
   async request(pk) {
     if (!isHex64(pk) || pk === this.pk) throw fail('people.error.key', 'That is not someone else’s public key.');
+    await this.settings.synced; // the lists as the account has them, not as this device last saw them
     if (this.isFriend(pk)) return 'friends';
     if (this.incoming().some((r) => r.pk === pk)) return this.accept(pk);
     // Marked as asked before the wrap goes out, so a request crossing ours is recognised as mutual.
@@ -133,6 +158,7 @@ export class People {
   }
 
   async accept(pk) {
+    await this.settings.synced;
     const req = this.incoming().find((r) => r.pk === pk);
     await this.send(pk, KINDS.FRIEND_ACCEPT, { name: this.alias });
     await this.settings.set({
@@ -143,16 +169,20 @@ export class People {
     return 'friends';
   }
 
-  ignore(pk) {
+  /** No to a request. It does not come back when a relay hands its wrap out again: its time is remembered (`since`). */
+  async ignore(pk) {
+    await this.settings.synced;
     return this.settings.set({ incoming: this.incoming().filter((r) => r.pk !== pk) });
   }
 
-  cancel(pk) {
+  async cancel(pk) {
+    await this.settings.synced;
     return this.settings.set({ outgoing: this.outgoing().filter((r) => r.pk !== pk) });
   }
 
   /** Friends are mutual: both sides drop each other. */
   async remove(pk) {
+    await this.settings.synced;
     await this.settings.set({ friends: this.friends().filter((f) => f.pk !== pk), circles: this.without(pk) });
     this.send(pk, KINDS.FRIEND_REMOVE, {}, { wait: false }).catch(() => {});
   }
@@ -169,16 +199,19 @@ export class People {
   // ---- circles ----
 
   async circleCreate(name) {
+    await this.settings.synced;
     const id = randomId(6);
     await this.settings.set({ circles: [...this.circles(), { id, name: String(name).trim().slice(0, NAME), members: [] }] });
     return id;
   }
 
-  circleRemove(id) {
+  async circleRemove(id) {
+    await this.settings.synced;
     return this.settings.set({ circles: this.circles().filter((c) => c.id !== id) });
   }
 
-  circleSet(id, members) {
+  async circleSet(id, members) {
+    await this.settings.synced;
     const keep = [...new Set(members)].filter((m) => this.isFriend(m));
     return this.settings.set({ circles: this.circles().map((c) => (c.id === id ? { ...c, members: keep } : c)) });
   }
@@ -205,8 +238,9 @@ export class People {
   }
 
   /** The app took this share: it stops waiting. */
-  consume(id) {
-    if (!this.shares().some((s) => s.id === id)) return Promise.resolve();
+  async consume(id) {
+    await this.settings.synced;
+    if (!this.shares().some((s) => s.id === id)) return;
     return this.settings.set({ shares: this.shares().filter((s) => s.id !== id) });
   }
 
@@ -233,7 +267,11 @@ export class People {
 
   /** `network`: where the wrap arrived, when known. */
   receive(ev, network = null) {
-    this.queue = this.queue.then(() => this.handle(ev, network)).catch(() => {});
+    // once the relays have answered about the settings: who is a friend, who asked, which wraps were read already
+    this.queue = this.queue
+      .then(() => this.settings.heard)
+      .then(() => this.handle(ev, network))
+      .catch(() => {});
     return this.queue;
   }
 
@@ -262,7 +300,21 @@ export class People {
       body = {};
     }
     const name = String(body.name || '').slice(0, NAME);
+    // Old news: a friend note of theirs older than the last one applied (asked, accepted, removed), by their own
+    // clock, or that very note again; and something shared before that last note, in a friendship that has since
+    // ended or begun anew. `since` keeps, per person, the time of that note and the start of its id.
+    const since = this.settings.get('since', {}) || {};
+    const [lastAt, lastId] = String(since[from] || '').split(':');
+    const last = Number(lastAt) || 0;
+    const tag = String(rumor.id || '').slice(0, 16);
+    const old = rumor.kind === KINDS.SHARE ? rumor.created_at < last : rumor.created_at < last || (rumor.created_at === last && tag === lastId);
+    if (old) return this.markSeen(ev.id);
     const patch = {};
+    if (rumor.kind !== KINDS.SHARE) {
+      const all = Object.entries({ ...since, [from]: `${rumor.created_at}:${tag}` });
+      const time = (v) => Number(String(v).split(':')[0]) || 0;
+      patch.since = Object.fromEntries(all.length > MAX_SINCE ? all.sort((x, y) => time(y[1]) - time(x[1])).slice(0, MAX_SINCE) : all);
+    }
     if (rumor.kind === KINDS.FRIEND_REQUEST) {
       if (this.isFriend(from)) {
         this.send(from, KINDS.FRIEND_ACCEPT, { name: this.alias }).catch(() => {}); // they asked again; we still are

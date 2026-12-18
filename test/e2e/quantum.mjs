@@ -7,6 +7,8 @@
 // Since 0.34: an audience from before gets its one new epoch, whose key comes from the second secret; envelopes are
 // signed, and one that is not says so; friends pin each other's signing key, and a key event the pinned key did not
 // sign is kept aside (nothing is sealed to it) until the person accepts it.
+// Since 0.34.1: a device that signs in to an account with a history shows none of it as new: a friend request that
+// was turned down does not come back, a message from last week is there and not announced, the friends are as they were.
 //
 // A distribution runs it against its own site:
 //   import { quantumSuite } from 'kiwi-framework/test/e2e/quantum.mjs';
@@ -17,7 +19,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { buildAccountEvent, deriveLookup, newRoot, openAccountEvent, selfKey, selfKey2 } from '../../shared/account.js';
 import { audienceKey, audienceKey2 } from '../../shared/audiences.js';
-import { KINDS, keyId, makeAddressable, open, seal } from '../../shared/events.js';
+import { KINDS, fingerprint, keyId, makeAddressable, open, seal } from '../../shared/events.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, nip59, sha256 } from '../../shared/nostr.mjs';
 import { KEY_BYTES, buildKeyEvent, kemKeys, keyFromEvent, selfSigned, sigKeys, signingTags, unwrapRumor, wrapRumor } from '../../shared/pq.js';
 import { absent, device, run, testHub, until } from './env.mjs';
@@ -291,6 +293,81 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   const answer = nip59.unwrapEvent((await env.relayEvents([{ kinds: [KINDS.GIFT_WRAP], '#p': [eve.pk] }]))[0], hexToBytes(eve.sk));
   assert.equal(answer.kind, KINDS.CHAT_MESSAGE, 'a plain rumor, as an old client expects');
   assert.equal(answer.content, 'hello back');
+
+  step('a device that signs in later is not told old news: a request turned down stays gone, last week’s message is not announced');
+  // someone asks to be friends and is turned down; someone else wrote a week ago
+  const zed = keypair();
+  const walt = keypair();
+  const at = Math.floor(Date.now() / 1000);
+  const asks = nip59.wrapEvent({ kind: KINDS.FRIEND_REQUEST, created_at: at, tags: [['p', acct.pk]], content: JSON.stringify({ name: 'Zed' }) }, hexToBytes(zed.sk), acct.pk);
+  await env.relayPublish(asks);
+  await A.goto(`${settings}#people`);
+  await A.waitForSelector(`#requestList [data-ignore="${zed.pk}"]`, { timeout: 30000 });
+  await A.click(`#requestList [data-ignore="${zed.pk}"]`);
+  await until(async () => (await A.locator(`#requestList [data-ignore="${zed.pk}"]`).count()) === 0, 'turned down', 15000);
+  const lastWeek = nip59.createRumor({ kind: KINDS.CHAT_MESSAGE, created_at: at - 6 * 86_400, tags: [['p', acct.pk]], content: 'from last week' }, hexToBytes(walt.sk));
+  await env.relayPublish(await wrapRumor(lastWeek, walt.sk, acct.pk, keysA.publicKey));
+  const friendsOf = (page) => page.evaluate(() => window.kiwi.people.friends().map((f) => f.pk));
+  const asking = (page) => page.evaluate(() => window.kiwi.people.incoming().map((r) => r.pk));
+  await until(async () => (await asking(A)).length === 0, 'nobody is asking', 15000);
+  const friendsBefore = await friendsOf(A);
+  assert.deepEqual(friendsBefore, [dee.pk]);
+  // the new device: every notice it shows is kept, from its first page on
+  const F = await dev('F');
+  // its relay is slow to answer about settings, as public relays are: the old wraps reach the page seconds before the
+  // account's lists do (with one quick relay on this machine they come together, and a version that read the wraps
+  // against empty lists passed this step)
+  await F.ctx.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    const late = new Set(); // subscriptions that were sent a settings event: their "that is all" waits as long
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      let frame = null;
+      try {
+        frame = JSON.parse(m);
+      } catch {
+        frame = null;
+      }
+      const settingsEvent = Array.isArray(frame) && frame[0] === 'EVENT' && frame[2]?.kind === KINDS.SETTINGS;
+      if (settingsEvent) late.add(frame[1]);
+      if (settingsEvent || (Array.isArray(frame) && frame[0] === 'EOSE' && late.has(frame[1]))) setTimeout(() => ws.send(m), 2500);
+      else ws.send(m);
+    });
+  });
+  await F.ctx.addInitScript(() => {
+    const seen = [];
+    window.__notices = seen;
+    const look = () => {
+      for (const el of document.querySelectorAll('.toast')) if (!seen.includes(el.textContent)) seen.push(el.textContent);
+    };
+    new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  });
+  await F.goto(settings);
+  await F.waitForSelector('#authForm');
+  await F.fill('#authForm [name=alias]', alias);
+  await F.fill('#authForm [name=pass]', pass);
+  await F.click('#authBtn');
+  await until(async () => (await F.textContent('#accountBody')).includes(alias), 'signed in', 60000);
+  await F.waitForTimeout(1200); // the wraps are here, the lists are not: nothing may be made of them yet
+  assert.deepEqual(await asking(F), [], 'no old request while the account’s lists are still on their way');
+  await until(async () => (await friendsOf(F)).length === 1, 'the account’s friends on the new device', 30000);
+  await F.goto(hub); // the start page, where requests and messages are announced
+  await F.waitForSelector('#apps');
+  await talk(F, walt.pk);
+  await until(async () => (await messages(F)).includes('from last week'), 'last week’s message is there', 30000);
+  await F.goto(hub);
+  await F.waitForSelector('#apps');
+  await F.waitForTimeout(3000);
+  assert.deepEqual(await friendsOf(F), friendsBefore, 'the friends are as they were');
+  assert.deepEqual(await asking(F), [], 'the request that was turned down has not come back');
+  const notices = await F.evaluate(() => window.__notices);
+  assert.ok(!notices.some((x) => x.includes('Zed')), `no notice about the old request: ${JSON.stringify(notices)}`);
+  assert.ok(!notices.some((x) => x.includes(fingerprint(walt.pk))), `none about last week’s message: ${JSON.stringify(notices)}`);
+  // and nothing was written over: the first device sees the same friends, and still nobody asking
+  await A.reload();
+  await A.waitForSelector('#friendList');
+  await until(async () => (await friendsOf(A)).length === 1, 'the first device’s friends', 15000);
+  assert.deepEqual([await friendsOf(A), await asking(A)], [friendsBefore, []]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
