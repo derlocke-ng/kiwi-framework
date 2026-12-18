@@ -25,7 +25,7 @@
 //   await groups.knock({ pub, host, invite, name, myName });   // from a link
 //   await groups.say(pub, 'hi');  groups.admit(pub, pk);  groups.kick(pub, pk)
 
-import { CHANGE_KINDS, callLine, changeOf, cleanTimer, myReactions, replyOf } from './chatlog.js';
+import { CHANGE_KINDS, callLine, changeOf, cleanTimer, isNews, myReactions, replyOf } from './chatlog.js';
 import { expiryOf, isHex64, KINDS, makeAddressable, now, open, seal, sign } from './events.js';
 import { cleanFile, fileFromRumor, fileTags } from './files.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, verifyEvent } from './nostr.mjs';
@@ -43,6 +43,8 @@ const INFO_D = 'info';
 const SEEN_MAX = 4000;
 const MAX_REQUESTS = 100;
 const MAX_ANSWERED = 300;
+const MAX_LEFT = 200; // groups left, closed or declined, by when: keys handed out before that are old news
+const MAX_ROOMS = 100; // room invitations answered, by their secret
 const MAX_PINNED = 50;
 
 /** The invite link: where the group lives, who hosts it, the token that opens the door, its name to show, and where its events are (hints). */
@@ -112,10 +114,25 @@ export class Groups {
     await this.resubscribe();
     await this.queue;
     this.ready = true;
-    const waiting = this.pendingRumors;
-    this.pendingRumors = [];
-    for (const [r, network] of waiting) await this.handleRumor(r, network).catch(() => {});
+    // Knocks, keys and invitations are looked at once the relays have answered about the settings, never before: a
+    // device that has just signed in knows none of its groups for a moment, and until 0.34.1 the keys of a group it
+    // was in long since (or had left, or said no to) came up as a new invitation, written over the account's list.
+    // Not waited for: a page that starts offline must not wait for a relay.
+    this.settings.heard
+      .then(() => {
+        this.heard = true;
+        const waiting = this.pendingRumors;
+        this.pendingRumors = [];
+        for (const [r, network] of waiting) this.rumor(r, network);
+      })
+      .catch(() => {});
     return this;
+  }
+
+  /** Every knock, key and invitation received so far has been looked at (which waits for the relays' answer about the settings). */
+  async idle() {
+    await this.settings.heard;
+    return this.queue;
   }
 
   stop() {
@@ -359,7 +376,8 @@ export class Groups {
       };
       if (!(await this.net.db.hasMessage(message.id))) {
         await this.net.db.putMessage(message);
-        if (this.ready && inner.pubkey !== this.pk) for (const fn of this.messageListeners) fn({ ...message, groupName: st.name });
+        // announced when it is news: not what a relay hands a device that has just joined or signed in
+        if (this.ready && inner.pubkey !== this.pk && isNews(message.at)) for (const fn of this.messageListeners) fn({ ...message, groupName: st.name });
       }
     }
     this.markSeen(ev.id);
@@ -401,7 +419,7 @@ export class Groups {
 
   /** A knock, keys or a room invitation from the inbox; `network`: where the wrap arrived, when known. */
   rumor(rumor, network = null) {
-    if (!this.ready) {
+    if (!this.ready || !this.heard) {
       this.pendingRumors.push([rumor, network]);
       return;
     }
@@ -434,6 +452,11 @@ export class Groups {
       if (!isHex64(body.w) || !isHex64(body.k) || !isHex64(body.host)) return;
       if (getPublicKey(hexToBytes(body.w)) !== body.pub) return; // the keys must be the group's
       const have = this.entry(body.pub);
+      // keys from before I left that group, said no to it, or it was closed: old news, however often a relay hands
+      // the wrap to a device of mine that has not read it
+      // (not while I am knocking at it again: then its keys are what I asked for)
+      const knocking = this.knocks().some((x) => x.pub === body.pub);
+      if (!have && !knocking && rumor.created_at <= (Number((this.settings.get('left', {}) || {})[body.pub]) || 0)) return;
       if (have) {
         if (rumor.pubkey !== have.host || body.k === have.k) return;
         await this.update(body.pub, { k: body.k, keys: [have.k, ...(have.keys || [])].slice(0, 20), ...(body.invite ? { invite: String(body.invite) } : {}) });
@@ -461,6 +484,7 @@ export class Groups {
       if (!(await this.invitedBy(rumor.pubkey)) || !/^[A-Za-z0-9_-]{8,}$/.test(String(body.secret || ''))) return;
       if (rumor.created_at < now() - ROOM_INVITE_DAYS * 86_400) return;
       if (this.invites().some((i) => i.type === 'room' && i.secret === body.secret)) return;
+      if ((this.settings.get('rooms', []) || []).includes(body.secret)) return; // answered already, on some device of mine
       const relays = readHints(new URLSearchParams((Array.isArray(body.relays) ? body.relays : []).map((r) => `r=${encodeURIComponent(r)}`).join('&')));
       await this.addInvite({ id: randomId(), type: 'room', secret: String(body.secret), name: String(body.name || '').slice(0, NAME), relays, from: rumor.pubkey, at: rumor.created_at });
     }
@@ -472,11 +496,22 @@ export class Groups {
     this.emit();
   }
 
+  /** A room invitation answered: its secret is remembered, so the wrap read again on another device brings nothing back. */
+  roomsWith(secret) {
+    return [...new Set([...(this.settings.get('rooms', []) || []), secret])].slice(-MAX_ROOMS);
+  }
+
+  /** A group left, closed or declined, by when: keys of it handed out before that are not an invitation any more. */
+  leftWith(pub) {
+    const all = Object.entries({ ...(this.settings.get('left', {}) || {}), [pub]: now() });
+    return Object.fromEntries(all.length > MAX_LEFT ? all.sort((x, y) => y[1] - x[1]).slice(0, MAX_LEFT) : all);
+  }
+
   /** Yes to an invitation: a group is joined (keys kept, me announced); a room's secret is handed back to open it. */
   async acceptInvite(id) {
     const invite = this.invites().find((i) => i.id === id);
     if (!invite) return null;
-    await this.settings.set({ invites: this.invites().filter((i) => i.id !== id) });
+    await this.settings.set({ invites: this.invites().filter((i) => i.id !== id), ...(invite.type === 'room' ? { rooms: this.roomsWith(invite.secret) } : {}) });
     if (invite.type === 'group') {
       if (!this.entry(invite.pub)) {
         const { id: _id, type: _type, from: _from, at: _at, ...entry } = invite;
@@ -492,7 +527,12 @@ export class Groups {
   }
 
   async declineInvite(id) {
-    await this.settings.set({ invites: this.invites().filter((i) => i.id !== id) });
+    const invite = this.invites().find((i) => i.id === id);
+    await this.settings.set({
+      invites: this.invites().filter((i) => i.id !== id),
+      ...(invite?.type === 'room' ? { rooms: this.roomsWith(invite.secret) } : {}),
+      ...(invite?.type === 'group' ? { left: this.leftWith(invite.pub) } : {}),
+    });
     this.emit();
   }
 
@@ -747,7 +787,7 @@ export class Groups {
   async gone(pub, why) {
     const name = this.state.get(pub)?.name || this.entry(pub)?.name || '';
     this.state.delete(pub);
-    await this.settings.set({ groups: this.list().filter((g) => g.pub !== pub) });
+    await this.settings.set({ groups: this.list().filter((g) => g.pub !== pub), left: this.leftWith(pub) });
     await this.net.db.removeConversation(pub);
     await this.net.db.removeByAuthor(pub).catch(() => {});
     whole(this.net.sync).unwatch?.(pub);

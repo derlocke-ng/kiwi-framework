@@ -29,6 +29,14 @@ export const MAX_TIMER = 2_419_200;
 /** Kinds that change a message rather than being one. */
 export const CHANGE_KINDS = [KINDS.REACTION, KINDS.DELETION, KINDS.CHAT_EDIT, KINDS.CHAT_PIN];
 
+/**
+ * A message is news, to be announced on the page (a notice, a notification), when it was written in the last few
+ * minutes. One that a relay hands out long after (a device that has just signed in is given 30 days of them, a page
+ * opened after a week what came meanwhile) is shown where it belongs and counted as unread, not announced one by one.
+ */
+export const NEWS_SECONDS = 300;
+export const isNews = (at, t = now()) => Number(at) > t - NEWS_SECONDS;
+
 /** A timer as sent and stored: whole seconds between 0 and four weeks. */
 export const cleanTimer = (s) => Math.min(MAX_TIMER, Math.max(0, Math.floor(Number(s) || 0)));
 

@@ -32,7 +32,7 @@
 //   await dm.react(pk, message, '👍');  dm.edit(pk, message, text);  dm.remove(pk, message);  dm.pin(pk, message, true)
 //   await dm.setTimer(pk, 86_400);  await dm.search('words')
 
-import { CHANGE_KINDS, callLine, changeOf, cleanTimer, fold, matches, myReactions, pinsOf, replyOf, searchable } from './chatlog.js';
+import { callLine, CHANGE_KINDS, changeOf, cleanTimer, fold, isNews, matches, myReactions, pinsOf, replyOf, searchable } from './chatlog.js';
 import { expiryOf, isHex64, KINDS, now } from './events.js';
 import { cleanFile, fileFromRumor, fileTags } from './files.js';
 import { baseStore, whole } from './peers.js';
@@ -47,6 +47,7 @@ const SEEN_MAX = 4000;
 const NAME = 40; // a writer's name inside a message, as long as an alias
 const PEOPLE_KINDS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE]; // People unwraps these itself
 const PURGE_EVERY = 30_000; // how often what has run out is forgotten (the screens hide it at once)
+const FRESH_UNREAD_MS = 86_400_000; // on a device new to a key, a conversation's last message counts as unread when it is younger than this
 
 export class DirectMessages {
   /**
@@ -85,7 +86,11 @@ export class DirectMessages {
     const forMe = (ev) => ev.kind === KINDS.GIFT_WRAP && ev.tags.some((x) => x[0] === 'p' && x[1] === this.pk);
     // listen first, then read: a wrap stored between the two would be lost to this page otherwise (`seen` keeps it to one handling)
     this.offStore = db.subscribe((ev, network) => forMe(ev) && this.receive(ev, network));
-    for (const ev of await db.query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])) this.receive(ev);
+    const held = await db.query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }]);
+    // A device this key has not been used on before: what was written more than a day ago is not unread here (the
+    // relays are about to hand it 30 days of conversations, most of them read long since on another device).
+    if (!held.length && !this.seen.size && store.get(this.readKey, null) === null) store.set(this.readKey, { '*': Date.now() - FRESH_UNREAD_MS });
+    for (const ev of held) this.receive(ev);
     this.offChat = db.subscribeChat(() => this.emit());
     this.sub = pool.subscribe([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk], since: now() - INBOX_DAYS * 86_400 }], { onevent: (ev, url) => db.put(ev, pool.networkOf?.(url) || 'hub') });
     await this.queue;
@@ -181,7 +186,8 @@ export class DirectMessages {
     };
     if (!(await this.net.db.hasMessage(message.id))) {
       await this.net.db.putMessage(message);
-      if (this.ready && from !== this.pk) for (const fn of this.messageListeners) fn(message);
+      // announced when it is news: not what a relay hands a device that has just signed in, or a page opened after a week
+      if (this.ready && from !== this.pk && isNews(message.at)) for (const fn of this.messageListeners) fn(message);
     }
     this.markSeen(ev.id);
   }
@@ -454,7 +460,8 @@ export class DirectMessages {
   // ---- read state: this device's, in milliseconds (two messages in one second are told apart) ----
 
   lastRead(pk) {
-    return store.get(this.readKey, {})[pk] || 0;
+    const all = store.get(this.readKey, {}) || {};
+    return all[pk] || all['*'] || 0; // '*': from when on a conversation never opened on this device counts as unread (start)
   }
 
   /** The time of a message: its millisecond when the writer stamped one, else its second. */

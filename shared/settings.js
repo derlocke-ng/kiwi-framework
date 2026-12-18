@@ -34,6 +34,7 @@ import { onRoot, previousRoots, selfKey, selfKey2 } from './account.js';
 import { store } from './util.js';
 
 const SYNC_WAIT = 4000; // ms a change waits for the relays' first answer before it is published regardless
+const HEARD_WAIT = 3000; // ms the other relays have to answer after the first, before the account counts as heard
 const live = new Map(); // `${pk}:${d}` -> the instances started on this page (migrateStray leaves those to themselves)
 const sameKey = (a, b) => Boolean(a && b) && a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -81,6 +82,13 @@ export class AccountSettings {
     this.answered = false; // the relays have really answered (not only the wait run out)
     this.owes = false; // the first form's content is owed to the second form (see settle)
     this.synced = Promise.resolve(); // start() replaces it: the relays' first answer
+    // The relays have really answered about this namespace, and what they sent is stored and applied: every relay this
+    // device is connected to, or a few seconds after the first. No timeout from the start: a device that is offline has
+    // not heard. Whatever acts by itself on what is in the settings (an old friend request read again, a key handed
+    // out long ago) waits for this, so a device that just signed in does not act on lists it has not been given yet.
+    this.heard = new Promise((resolve) => {
+      this.sayHeard = resolve;
+    });
     this.applying = Promise.resolve(); // events are applied one after another (receive), so "all applied" can be awaited
     this.settling = Promise.resolve(); // the move to the second form, when one is under way
   }
@@ -115,19 +123,36 @@ export class AccountSettings {
     this.synced = new Promise((resolve) => {
       const t = setTimeout(resolve, SYNC_WAIT);
       const arriving = [];
+      const from = new Set(); // the relays that have answered
+      let first = false;
+      let waiting = null;
+      const applied = () => Promise.all(arriving).then(() => this.applying); // the store handed them to receive() as it took them
+      const heard = () => {
+        if (waiting) clearTimeout(waiting);
+        waiting = null;
+        applied().then(() => this.sayHeard());
+      };
       this.sub = pool.subscribe([this.filter], {
         onevent: (ev) => {
           arriving.push(Promise.resolve(db.put(ev)).catch(() => {}));
         },
-        oneose: () => {
+        oneose: (url) => {
+          from.add(url);
+          // every relay this device is connected to has answered: the account is heard; else a little while for the rest
+          const open = [...(pool.relays?.entries?.() || [])].filter(([, e]) => e.open).map(([u]) => u);
+          if (!open.length || open.every((u) => from.has(u))) heard();
+          else if (!waiting) {
+            waiting = setTimeout(heard, HEARD_WAIT);
+            waiting.unref?.(); // in node (the tests), it does not keep the process alive
+          }
+          if (first) return;
+          first = true;
           clearTimeout(t);
-          Promise.all(arriving)
-            .then(() => this.applying) // the store handed them to receive() as it took them
-            .then(() => {
-              this.answered = true;
-              resolve();
-              this.settle();
-            });
+          applied().then(() => {
+            this.answered = true;
+            resolve();
+            this.settle();
+          });
         },
       });
     });

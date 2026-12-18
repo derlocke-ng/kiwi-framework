@@ -358,9 +358,19 @@ export class Audiences {
     return Object.keys(this.settings.get(`got:${author}`) || {}).length > 0;
   }
 
+  /**
+   * A key someone gave me. Taken once the relays have answered about the settings, never before: `got:<author>` is
+   * one list per author, and a device that has just signed in would write the few keys of the last 30 days over the
+   * list the account holds (until 0.34.1 it did, and what that author had posted under the keys handed out earlier
+   * could no longer be read on any device). In a line of its own: posting waits for `queue`, and must not wait for
+   * a relay's answer.
+   */
   receive(rumor) {
-    this.queue = this.queue.then(() => this.take(rumor)).catch(() => {});
-    return this.queue;
+    this.taking = (this.taking || Promise.resolve())
+      .then(() => this.settings.heard)
+      .then(() => this.take(rumor))
+      .catch(() => {});
+    return this.taking;
   }
 
   async take(rumor) {
