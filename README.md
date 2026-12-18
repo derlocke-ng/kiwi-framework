@@ -2,6 +2,10 @@
 
 The engine and the parts of a federated community hub on nostr. It ships nothing a user opens by itself: a **distribution** adds a name, relays and apps and gets a hub. [Armory](https://github.com/derlocke-ng/armory) is the first distribution and the template to fork. Part of the [Kiwi Network](https://kiwi-network.eu).
 
+> [!NOTE]
+> Made with the help of AI (Anthropic's Claude, GitHub Copilot) and tested before every release.
+> Mistakes can still happen: please [tell us](https://github.com/derlocke-ng/kiwi-framework/issues).
+
 ## What is in it
 
 | Folder | What |
