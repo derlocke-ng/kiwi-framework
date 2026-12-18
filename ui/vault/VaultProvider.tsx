@@ -5,6 +5,12 @@
 // is lost. 0.26's authenticator kept its codes in a vault of its own; the first
 // unlock with its passphrase moves them into this one.
 //
+// "Set up a vault" is offered only once the relays have answered about the
+// account's settings (shared/vaultkeys.js): a device that has just signed in
+// knows of no vault for a moment, and a vault made in that moment replaced the
+// account's until 0.34.2. A record that another took the place of is kept, and
+// the unlock screen offers to bring its vault back.
+//
 // The vault key lives in this page's memory only: the lock button, the page
 // being away for longer than this device's choice, and leaving the page lock
 // it again.
@@ -15,7 +21,8 @@
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { tErr } from '../../shared/i18n.js';
 import { AccountSettings } from '../../shared/settings.js';
-import { changePassphrase, createKeys, isKeys, isVault, MIN_PASSPHRASE, openKeys, openVault } from '../../shared/vault.js';
+import { isKeys, isVault, MIN_PASSPHRASE, openKeys, openVault } from '../../shared/vault.js';
+import { earlierOf, keepDisplaced, makeVault, removeRecord, restoreEarlier, rewrapVault, vaultHeard } from '../../shared/vaultkeys.js';
 import { fromAuthenticator, VaultStore } from '../../shared/vaultstore.js';
 import { Icon } from '../components';
 import { confirmDialog } from '../dialogs';
@@ -76,13 +83,19 @@ export interface Vault {
   record: any | null;
   /** 0.26's authenticator vault, while its codes have not moved */
   legacy: any | null;
+  /** the relays have answered about the account's settings: only then is "no vault" known, and one may be set up */
+  heard: boolean;
+  /** records another one took the place of, the last displaced first: their vaults can be brought back */
+  earlier: { record: any; at: number }[];
   open: boolean;
   items: VaultItem[];
   create: (passphrase: string, onProgress: (share: number) => void) => Promise<void>;
   unlock: (passphrase: string, onProgress: (share: number) => void) => Promise<void>;
   lock: () => void;
+  /** an earlier vault opened with its passphrase: the account's vault again */
+  restore: (passphrase: string, onProgress: (share: number) => void) => Promise<void>;
   changePassphrase: (current: string, next: string, onProgress: (share: number) => void) => Promise<void>;
-  /** the vault and every entry in it removed (its passphrase lost) */
+  /** the vault removed (its passphrase lost): with every entry, or, when an earlier vault is kept, in favour of that one */
   removeVault: () => Promise<void>;
 }
 
@@ -121,6 +134,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const kiwi = useKiwi();
   const identity = useIdentity();
   const [parts, setParts] = useState<{ prefs: any; legacyPrefs: any; store: VaultStore } | null>(null);
+  const [heard, setHeard] = useState(false);
   const [notice, setNotice] = useState('');
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the identity
@@ -129,11 +143,18 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const legacyPrefs = new AccountSettings(identity, kiwi.hubNet, 'authenticator');
     const store = new VaultStore(identity, kiwi.hubNet);
     let live = true;
+    const offKeep = keepDisplaced(prefs); // before the relays speak: what this device knew is what a new record is compared with
     Promise.all([prefs.start(), legacyPrefs.start(), store.start()])
-      .then(() => live && setParts({ prefs, legacyPrefs, store }))
+      .then(() => {
+        if (!live) return;
+        setParts({ prefs, legacyPrefs, store });
+        vaultHeard(prefs, legacyPrefs).then(() => live && setHeard(true));
+      })
       .catch((err: unknown) => toast(tErr(err), 'error'));
     return () => {
       live = false;
+      offKeep();
+      setHeard(false);
       prefs.stop();
       legacyPrefs.stop();
       store.stop();
@@ -148,6 +169,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const record = isKeys(raw) ? raw : null;
   const legacyRaw = parts?.legacyPrefs.get('vault');
   const legacy = !record && isVault(legacyRaw) ? legacyRaw : null;
+  const earlier = parts ? earlierOf(parts.prefs).filter((e: any) => !record || e.record.id !== record.id) : [];
 
   // the vault this page opened: removed elsewhere, or made anew there, it closes here (a new passphrase keeps it open)
   const openedId = useRef<string | null>(null);
@@ -189,13 +211,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         store,
         record,
         legacy,
+        heard,
+        earlier,
         open: store.open,
         items,
         create: async (passphrase, onProgress) => {
-          const made = await createKeys(passphrase, onProgress);
+          // written only where the account has no vault (looked at again when it is written), then opened
+          const made = await makeVault({ prefs, legacyPrefs }, passphrase, onProgress);
           openedId.current = made.record.id;
           await store.unlock(made.key);
-          await prefs.set({ keys: made.record });
           setNotice('');
         },
         unlock: async (passphrase, onProgress) => {
@@ -209,24 +233,31 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           if (!legacy) throw new Error('No vault');
           // 0.26's codes: opened with their passphrase, moved into a vault under the same passphrase (no second key derivation)
           const old = await openVault(legacy, passphrase, onProgress);
-          const made = await createKeys(passphrase, null, { kdf: legacy.kdf, passKey: old.key });
+          // (another device of the account moving them at the same moment: one vault is written, the other stops here)
+          const made = await makeVault({ prefs, legacyPrefs }, passphrase, null, { kdf: legacy.kdf, passKey: old.key });
           openedId.current = made.record.id;
           await store.unlock(made.key);
-          await prefs.set({ keys: made.record });
           await store.putAll(old.items.map(fromAuthenticator));
           await legacyPrefs.set({ vault: null, moved: true });
           toast(t('vault.moved', { n: old.items.length }), 'success');
         },
         lock: () => store.lock(),
+        restore: async (passphrase, onProgress) => {
+          const back = await restoreEarlier({ prefs }, passphrase, onProgress);
+          openedId.current = back.record.id;
+          await store.unlock(back.key);
+          setNotice('');
+        },
         changePassphrase: async (current, next, onProgress) => {
           if (!record) return;
-          await prefs.set({ keys: await changePassphrase(record, current, next, onProgress) });
+          await rewrapVault({ prefs }, record, current, next, onProgress);
         },
         removeVault: async () => {
           store.lock();
           openedId.current = null;
+          // with an earlier vault kept, that one is the account's again and its entries stay; else everything goes
+          if (await removeRecord({ prefs })) return;
           await store.clear();
-          await prefs.set({ keys: null });
           if (legacyRaw) await legacyPrefs.set({ vault: null });
         },
       }
@@ -246,8 +277,35 @@ export function VaultGate({ children }: { children: ReactNode }) {
   const vault = useVault();
   const notice = useContext(NoticeContext);
   if (vault.open) return <>{children}</>;
-  if (!vault.record && !vault.legacy) return <Setup />;
+  // no vault as far as this device knows: one is set up only once the relays have said so too
+  if (!vault.record && !vault.legacy) return vault.heard ? <Setup /> : <Checking />;
   return <Unlock notice={notice} />;
+}
+
+/** Before the relays have answered about the account: whether it has a vault is not known yet, so none is offered. */
+function Checking() {
+  const t = useT();
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <section className="vault-lock">
+      <div className="card" id="vaultChecking">
+        <h2>
+          <Icon name="shield-check" />
+          {t('vault.checkingTitle')}
+        </h2>
+        <p>{t('vault.checking')}</p>
+        {long ? (
+          <p className="hint" id="vaultCheckingWait">
+            {t('vault.checkingWait')}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
 function Progress({ share }: { share: number | null }) {
@@ -325,22 +383,34 @@ function Unlock({ notice }: { notice: string }) {
   const vault = useVault();
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState('');
+  // the vault this account had before another took its place: opened with its own passphrase, it is the account's again
+  const [wantEarlier, setWantEarlier] = useState(false);
+  const before = vault.earlier[0] || null;
+  const back = wantEarlier && Boolean(before);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const pass = String(new FormData(e.currentTarget).get('pass') || '');
     setError('');
     setBusy(0);
     try {
-      await vault.unlock(pass, setBusy);
+      if (back) {
+        await vault.restore(pass, setBusy);
+        toast(t('vault.restored'), 'success');
+      } else await vault.unlock(pass, setBusy);
     } catch (err) {
       setError(tErr(err));
       setBusy(null);
     }
   };
   const forgot = async () => {
-    if (!(await confirmDialog({ title: t('vault.removeTitle'), message: t('vault.removeText'), confirm: t('vault.removeConfirm'), danger: true }))) return;
+    const message = before ? t('vault.removeEarlierText') : t('vault.removeText');
+    if (!(await confirmDialog({ title: t('vault.removeTitle'), message, confirm: t('vault.removeConfirm'), danger: true }))) return;
     await vault.removeVault();
     toast(t('vault.removed'), 'success');
+  };
+  const turn = (on: boolean) => {
+    setError('');
+    setWantEarlier(on);
   };
   return (
     <section className="vault-lock">
@@ -351,7 +421,15 @@ function Unlock({ notice }: { notice: string }) {
         </h2>
         {notice ? <p className="hint">{notice}</p> : null}
         {vault.legacy ? <p className="hint">{t('vault.moveText')}</p> : null}
-        <form className="form" id="unlockForm" onSubmit={submit}>
+        {before ? (
+          <p className="hint" id="earlierVault">
+            {back ? t('vault.earlierText') : t('vault.earlier', { date: new Date(before.at).toLocaleDateString() })}{' '}
+            <button type="button" className="link-btn" id="earlierBtn" disabled={busy !== null} onClick={() => turn(!back)}>
+              {back ? t('vault.earlierBack') : t('vault.earlierBtn')}
+            </button>
+          </p>
+        ) : null}
+        <form className="form" id="unlockForm" data-earlier={back ? '1' : undefined} onSubmit={submit}>
           <label className="field">
             <span>{t('vault.passphrase')}</span>
             <input name="pass" type="password" autoComplete="current-password" required data-autofocus />

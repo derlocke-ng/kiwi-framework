@@ -75,6 +75,8 @@ export class AccountSettings {
     this.form = store.get(this.formKey, 1) === 2 ? 2 : 1; // the form `base` came from
     this.data = { ...this.base, ...this.patch };
     this.listeners = new Set();
+    this.staleListeners = new Set(); // told what an older version said, when one arrives after a newer (onStale)
+    this.stopped = false;
     this.newest = { 1: null, 2: null }; // the newest event applied, per form: an older one arriving later is ignored
     this.first = null; // what the newest event in the first form says (a tombstone has `moved`)
     this.moved = false; // the first form is a tombstone, or a second form exists: this key's settings are under the second secret
@@ -162,6 +164,7 @@ export class AccountSettings {
   }
 
   stop() {
+    this.stopped = true;
     this.sub?.close();
     this.offStore?.();
     this.offRoot?.();
@@ -216,7 +219,7 @@ export class AccountSettings {
         if (this.key2 && this.answered) this.settle();
         return;
       }
-      if ((data.u || 0) < (this.base.u || 0)) return;
+      if ((data.u || 0) < (this.base.u || 0)) return this.stale(data);
     } else {
       this.flag('locked', false);
       this.flag('moved', true);
@@ -226,12 +229,32 @@ export class AccountSettings {
         if (this.answered) this.settle();
       }
       // the second form takes over from the first whatever their dates; within it the newer content wins
-      if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return;
+      if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return this.stale(data);
     }
     this.base = data;
     this.form = form;
     this.data = { ...this.base, ...(this.sending || {}), ...this.patch };
     this.persist();
+  }
+
+  /**
+   * An older version of the namespace arrived after a newer one (a relay this device had not heard from when the
+   * newer was written): nothing of it counts, and whoever must not lose what it says is told (the vault keeps a
+   * wrapped key that a newer version replaced).
+   */
+  stale(data) {
+    for (const fn of this.staleListeners) {
+      try {
+        fn(data);
+      } catch {
+        /* a listener's trouble is its own */
+      }
+    }
+  }
+
+  onStale(fn) {
+    this.staleListeners.add(fn);
+    return () => this.staleListeners.delete(fn);
   }
 
   /** `moved` or `locked` changed: the runtime looks at them (ui/kiwi.ts), so the listeners are told. */
@@ -329,6 +352,25 @@ export class AccountSettings {
   }
 
   /**
+   * A value written only where there is none (a vault's wrapped key): once the relays have really answered about this
+   * namespace (`heard`, so never from a device that has not been given the account's settings yet, and never
+   * offline), and only if nothing is under `key` at the moment it is written (`taken` says what counts as something).
+   * It is never kept in localStorage for a later page to publish: either it is stored now, on top of the account's
+   * newest version, or not at all. A plain set() would publish over whatever arrives while its caller was busy (a
+   * key derivation takes seconds), and after four seconds without an answer over what has not arrived at all.
+   * @param {string} key
+   * @param {any} value
+   * @param {(v: any) => boolean} [taken]
+   * @returns {Promise<boolean>} true: stored; false: something was there, and nothing was written
+   */
+  async setNew(key, value, taken = (v) => v !== undefined && v !== null) {
+    await this.heard;
+    const run = this.flushing.then(() => this.flushNow({ key, value, taken }));
+    this.flushing = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * What no stored event carries yet, in localStorage: the changes that wait and those a flush has taken and not
    * stored. A page that goes away finds them on its next start and publishes them (start).
    */
@@ -350,14 +392,23 @@ export class AccountSettings {
     return run;
   }
 
-  async flushNow() {
+  /** `only`: a value for setNew(), written with this flush or not at all. */
+  async flushNow(only = null) {
     await this.synced;
+    if (only) {
+      // what the relays sent has been applied; from the look below to the payload nothing else runs
+      await this.applying;
+      if (this.stopped) throw new Error('These settings are no longer in use.');
+      if (this.blocked) throw new Error('The settings wait for the second secret.');
+      if (only.taken(this.data[only.key])) return false;
+    }
     if (this.blocked) return; // it waits for the second secret (adoptRoot publishes it)
-    if (!Object.keys(this.patch).length && !this.owes) return; // a change made meanwhile went out with an earlier call
+    if (!only && !Object.keys(this.patch).length && !this.owes) return; // a change made meanwhile went out with an earlier call
     const form = this.key2 ? 2 : 1;
     const key = form === 2 ? this.key2 : this.key;
     const d = form === 2 ? this.d2 : this.d;
-    const payload = { ...this.base, ...this.patch, u: Math.max(Date.now(), (this.base.u || 0) + 1) };
+    const before = only ? { base: this.base, form: this.form } : null;
+    const payload = { ...this.base, ...this.patch, ...(only ? { [only.key]: only.value } : {}), u: Math.max(Date.now(), (this.base.u || 0) + 1) };
     this.sending = this.patch;
     this.patch = {};
     this.owes = false;
@@ -373,11 +424,19 @@ export class AccountSettings {
       this.patch = { ...this.sending, ...this.patch };
       this.sending = null;
       this.keepPatch();
+      if (before && this.base === payload) {
+        // the value that was to be written with this flush or not at all: taken back, it is nowhere
+        this.base = before.base;
+        this.form = before.form;
+        this.data = { ...this.base, ...this.patch };
+        this.persist();
+      }
       throw err;
     }
     this.sending = null;
     this.keepPatch();
     if (form === 2) await this.bury();
+    return true;
   }
 
   onChange(fn) {
