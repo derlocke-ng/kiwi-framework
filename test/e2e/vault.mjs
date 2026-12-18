@@ -11,8 +11,12 @@
 // SSH key ssh-keygen reads, used as a CA whose user certificate ssh-keygen
 // accepts, an encrypted key brought in; an X.509 root CA whose server
 // certificate openssl verifies and a TLS handshake trusts, a CSR signed); the
-// generator on its own page; a deletion. Exported for a distribution's own run
-// (Armory's mount).
+// generator on its own page; a deletion; a device that has just signed in and
+// whose relay is slow with the account's settings is offered no set-up (until
+// 0.34.2 a vault made there replaced the account's); a vault that a page from
+// before put in the account's place leaves the earlier one kept, and it comes
+// back with its passphrase. Exported for a distribution's own run (Armory's
+// mount).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { X509Certificate, createHash, createPublicKey } from 'node:crypto';
@@ -21,9 +25,12 @@ import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
 import { pathToFileURL } from 'node:url';
+import { selfKey2 } from '../../shared/account.js';
+import { KINDS, makeAddressable, open as openSealed, seal } from '../../shared/events.js';
 import { exportPrivateKey, newSshKey } from '../../shared/ssh.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
 import { cleanEntry, totp } from '../../shared/totp.js';
+import { createKeys } from '../../shared/vault.js';
 import { certParts, children, readTlv } from '../../shared/x509.js';
 import { device, run, testHub, until } from './env.mjs';
 
@@ -537,6 +544,99 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   await A.waitForSelector('#entryView', { state: 'detached' });
   await until(async () => !(await names(A)).includes('Visa'), 'Visa gone on A');
   await until(async () => !(await names(B)).includes('Visa'), 'and on B', 15000);
+
+  step('a device that has just signed in, its relay slow with the settings: no set-up is offered, and the vault opens with its passphrase');
+  const before = (await names(A)).sort();
+  const C = await dev('C');
+  let lag = 7000;
+  // what the relay says about settings reaches this device seconds late, as with a slow public relay (on this
+  // machine's one quick relay it comes with everything else, and the screen that replaced a vault never showed).
+  // Later than 4.4 s: that long the nostr library waits before it says "that is all" by itself, which counted as
+  // the relay's answer until 0.34.2
+  await C.ctx.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    const late = new Set(); // subscriptions that were sent a settings event: their "that is all" waits as long
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      let frame = null;
+      try {
+        frame = JSON.parse(m);
+      } catch {
+        frame = null;
+      }
+      const settingsEvent = Array.isArray(frame) && frame[0] === 'EVENT' && frame[2]?.kind === KINDS.SETTINGS;
+      if (settingsEvent) late.add(frame[1]);
+      if (settingsEvent || (Array.isArray(frame) && frame[0] === 'EOSE' && late.has(frame[1]))) setTimeout(() => ws.send(m), lag);
+      else ws.send(m);
+    });
+  });
+  await C.goto(app);
+  await C.waitForSelector('#vaultChecking', { timeout: 10000 });
+  let offered = 0;
+  await until(
+    async () => {
+      offered += (await C.$$('#setupForm')).length;
+      return (await C.$$('#unlockForm')).length === 1;
+    },
+    'the account’s vault found on the new device',
+    30000,
+  );
+  assert.equal(offered, 0, 'no vault was offered while the account’s settings were on their way, however long they took');
+  assert.equal((await C.$$('#setupForm')).length, 0);
+  await C.fill('#unlockForm [name=pass]', PASS);
+  await C.click('#unlockBtn');
+  await until(async () => (await names(C)).length === before.length, 'the account’s entries on the new device', 20000);
+  assert.deepEqual((await names(C)).sort(), before);
+
+  step('a vault put in the account’s place by a page from before: the earlier one is kept, and comes back with its passphrase');
+  // what such a page wrote: the settings as a device that had not heard of the vault had them, with a vault of its own
+  const settingsOf = async () => {
+    const ev = (await env.relayEvents([{ kinds: [KINDS.SETTINGS], authors: [identity.pk], '#d': ['vault/2'] }])).sort((a, b) => b.created_at - a.created_at)[0];
+    return ev ? openSealed(selfKey2(identity.root), ev.content) : null;
+  };
+  const mine = (await settingsOf()).keys;
+  lag = 0; // the third device hears at once from here on
+  const stray = await createKeys('a stray passphrase');
+  await A.waitForTimeout(1100); // a second later than the account's last version, so it is the newer one for every relay
+  await env.relayPublish(makeAddressable(KINDS.SETTINGS, 'vault/2', await seal(selfKey2(identity.root), { keys: stray.record, u: Date.now() + 5 }), identity.sk));
+  await A.waitForSelector('#unlockForm', { timeout: 20000 }); // the open vault closes: its record is no longer the account's
+  await A.fill('#unlockForm [name=pass]', PASS);
+  await A.click('#unlockBtn');
+  await A.waitForSelector('#unlockError', { timeout: 20000 }); // the passphrase does not open the vault that took its place
+  await A.waitForSelector('#earlierVault', { timeout: 20000 });
+  await until(async () => (await settingsOf())?.earlier?.[0]?.record?.id === mine.id, 'the displaced record is kept in the account’s settings', 20000);
+  await A.click('#earlierBtn');
+  await A.waitForSelector('#unlockForm[data-earlier]');
+  await A.fill('#unlockForm [name=pass]', 'not the passphrase');
+  await A.click('#unlockBtn');
+  await A.waitForSelector('#unlockError', { timeout: 20000 });
+  await A.fill('#unlockForm [name=pass]', PASS);
+  await A.click('#unlockBtn');
+  await until(async () => (await names(A)).length === before.length, 'the earlier vault open again, with what was in it', 30000);
+  assert.deepEqual((await names(A)).sort(), before);
+  const now = await settingsOf();
+  assert.equal(now.keys.id, mine.id, 'it is the account’s vault again');
+  assert.deepEqual(now.earlier.map((e) => e.record.id), [stray.record.id], 'and the one that took its place is kept the same way');
+  // the other devices closed when the vault changed under them; the passphrase they know opens it again
+  // (tried until it opens: a page hears of the vault's return a moment after the relay has it)
+  for (const page of [B, C]) {
+    await page.waitForSelector('#unlockForm', { timeout: 20000 });
+    await until(
+      async () => {
+        if ((await names(page)).length === before.length) return true;
+        if ((await page.$$('#unlockForm')).length && !(await page.$$('#deriving')).length) {
+          await page.fill('#unlockForm [name=pass]', PASS);
+          await page.click('#unlockBtn');
+          await page.waitForTimeout(1500);
+        }
+        return false;
+      },
+      'the entries on the other device',
+      40000,
+    );
+    assert.deepEqual((await names(page)).sort(), before);
+    assert.equal((await page.$$('#setupForm')).length, 0);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

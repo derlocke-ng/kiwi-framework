@@ -306,7 +306,8 @@ export function RemoveCard() {
   const vault = useVault();
   if (!vault.record && !vault.legacy) return null;
   const remove = async () => {
-    if (!(await confirmDialog({ title: t('vault.removeTitle'), message: t('vault.removeText'), confirm: t('vault.removeConfirm'), danger: true }))) return;
+    const message = vault.earlier.length ? t('vault.removeEarlierText') : t('vault.removeText');
+    if (!(await confirmDialog({ title: t('vault.removeTitle'), message, confirm: t('vault.removeConfirm'), danger: true }))) return;
     await vault.removeVault();
     toast(t('vault.removed'), 'success');
     location.hash = '#/';

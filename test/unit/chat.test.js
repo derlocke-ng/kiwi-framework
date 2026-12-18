@@ -468,6 +468,123 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   for (const d of [A, B, B2, C]) d.stop();
 });
 
+test('a group’s keys on a device that has just signed in: the host makes no key for leaves long answered and answers a missed one once, two devices make the same key, a member keeps the newest', async () => {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  try {
+    const r = relay();
+    const host = { sk: bytesToHex(generateSecretKey()), alias: 'Ada', root: newRoot() };
+    const A = await device(r, host);
+    const B = await device(r, { alias: 'Bo' });
+    const C = await device(r, { alias: 'Cy' });
+    const D = await device(r, { alias: 'Di' });
+    const E = await device(r, { alias: 'Eve' });
+    const pub = await A.groups.create('Crew', { myName: 'Ada' });
+    const { invite } = A.groups.entry(pub);
+    const letIn = async (host_, d) => {
+      await d.groups.knock({ pub, host: A.id.pk, invite, name: 'Crew', myName: d.id.alias });
+      await until(() => host_.groups.allRequests().some((x) => x.pk === d.id.pk), `${d.id.alias} at the door`);
+      await host_.groups.admit(pub, d.id.pk);
+      await until(() => host_.groups.members(pub).some((m) => m.pk === d.id.pk) && d.groups.entry(pub), `${d.id.alias} is in`);
+    };
+    for (const d of [B, C, D]) await letIn(A, d);
+    const said = async (d) => texts(await d.db.messages(pub)).filter((t) => !t.startsWith('('));
+    const keyOf = (d) => d.groups.entry(pub)?.k;
+    const k0 = keyOf(A);
+    await C.groups.leave(pub);
+    await until(() => keyOf(A) !== k0 && keyOf(B) === keyOf(A) && keyOf(D) === keyOf(A), 'a new key for those who stay, when Cy leaves');
+    const k1 = keyOf(A);
+    await D.groups.leave(pub);
+    await until(() => keyOf(A) !== k1 && keyOf(B) === keyOf(A), 'and another when Di leaves');
+    const k2 = keyOf(A);
+    assert.deepEqual(A.groups.entry(pub).keys, [k1, k0], 'one key a leave, the earlier ones kept');
+    await A.groups.say(pub, 'before');
+    await until(async () => (await said(B)).includes('before'), 'Bo reads the host');
+    await tick(600);
+    const count = () => ({ wraps: r.events.filter((e) => e.kind === 1059).length, group: r.events.filter((e) => e.pubkey === pub).length });
+    const before = count();
+
+    // the host signs in on a new device: its own storage is empty, and the relay hands it the group's history again,
+    // the leaves first (until 0.34.2 it made a new key for each of them, and gave it to nobody)
+    A.stop();
+    for (const k of [...mem.keys()]) if (k.includes(A.id.pk.slice(0, 16))) mem.delete(k);
+    const A2 = await device(r, host);
+    await until(() => A2.groups.list().length === 1 && A2.groups.members(pub).length === 2, 'the group and its members on the new device');
+    await A2.groups.idle();
+    await tick(1200);
+    assert.equal(keyOf(A2), k2, 'the key is the one the members have');
+    assert.deepEqual(A2.groups.entry(pub).keys, [k1, k0], 'and no key was made');
+    assert.deepEqual(count(), before, 'nothing was published either');
+    await A2.groups.say(pub, 'from the new device');
+    await until(async () => (await said(B)).includes('from the new device'), 'Bo reads what the host writes on the new device');
+
+    // someone leaves while no device of the host's is there: the next one to start answers it, once
+    await letIn(A2, E);
+    A2.stop();
+    await E.groups.leave(pub);
+    await tick(200);
+    assert.equal(keyOf(B), k2, 'no host, no new key yet');
+    for (const k of [...mem.keys()]) if (k.includes(A.id.pk.slice(0, 16))) mem.delete(k);
+    // two devices of the host's come back at once: with the second secret both make the same key
+    const [A3, A4] = await Promise.all([device(r, host), device(r, host)]);
+    await until(() => keyOf(B) && keyOf(B) !== k2 && keyOf(A3) === keyOf(B) && keyOf(A4) === keyOf(B), 'the leave is answered: one key, the same on both devices and for Bo');
+    await tick(1200);
+    const k3 = keyOf(B);
+    assert.deepEqual([keyOf(A3), keyOf(A4)], [k3, k3], 'still the same after both had their look');
+    assert.deepEqual(A3.groups.entry(pub).keys, [k2, k1, k0], 'one new key, not one a device');
+    assert.deepEqual(B.groups.entry(pub).keys, [k2, k1, k0].slice(0, B.groups.entry(pub).keys.length), 'Bo was handed one new key');
+    assert.equal(B.groups.entry(pub).keys[0], k2);
+    await A3.groups.say(pub, 'after Eve');
+    await B.groups.say(pub, 'heard');
+    await until(async () => (await said(B)).includes('after Eve') && (await said(A4)).includes('heard'), 'host and member read each other');
+    assert.equal((await said(E)).includes('after Eve'), false, 'the one who left does not');
+
+    // a removal: the key comes after it, and the look that follows makes no second one
+    await letIn(A3, C);
+    const k4was = keyOf(A3);
+    await A3.groups.kick(pub, C.id.pk);
+    await until(() => keyOf(A3) !== k4was && keyOf(B) === keyOf(A3), 'a new key after the removal');
+    const k5 = keyOf(A3);
+    await tick(1200);
+    assert.equal(keyOf(A3), k5, 'one key for one removal');
+    assert.equal(keyOf(A4), k5);
+
+    // a member signs in on a new device: the relay hands it every key the host gave it, the newest first (until
+    // 0.34.2 each read as a new key, and the device ended up writing under the oldest, which those who left hold)
+    const kept = B.groups.entry(pub).keys.length;
+    for (const k of [...mem.keys()]) if (k.includes(B.id.pk.slice(0, 16))) mem.delete(k);
+    const B2 = await device(r, { sk: B.id.sk, alias: 'Bo' });
+    await until(() => B2.groups.list().length === 1, 'the group on Bo’s new device');
+    await B2.groups.idle();
+    await tick(300);
+    assert.equal(keyOf(B2), k5, 'the member’s key is the newest');
+    assert.equal(B2.groups.entry(pub).keys.length, kept, 'and none was added or moved');
+    assert.equal(keyOf(B), k5, 'on the first device too');
+    await B2.groups.say(pub, 'from Bo’s new device');
+    await until(async () => (await said(A3)).includes('from Bo’s new device'), 'the host reads it');
+    assert.equal((await said(C)).includes('from Bo’s new device'), false, 'and the one removed does not');
+
+    // a host on a version that does not count its keys: a key Bo does not have is the new one by its time, and an
+    // earlier one is kept for reading only
+    const now = Math.floor(Date.now() / 1000);
+    const handOut = async (k, at) => {
+      const { w } = A3.groups.entry(pub);
+      const rumor = nip59.createRumor({ kind: KINDS.GROUP_KEYS, created_at: at, tags: [['p', B.id.pk]], content: JSON.stringify({ pub, w, k, host: A.id.pk, name: 'Crew' }) }, hexToBytes(host.sk));
+      r.publish(await wrapRumor(rumor, host.sk, B.id.pk));
+    };
+    const [older, later] = [bytesToHex(generateSecretKey()), bytesToHex(generateSecretKey())];
+    await handOut(older, now - 7 * 86_400);
+    await until(() => B2.groups.entry(pub).keys.includes(older), 'an earlier key is kept');
+    assert.equal(keyOf(B2), k5, 'and is not what Bo writes under');
+    await handOut(later, now + 2);
+    await until(() => keyOf(B2) === later && keyOf(B) === later, 'a later one is the group’s key from then on');
+    assert.equal(B2.groups.entry(pub).keys[0], k5);
+    for (const d of [A3, A4, B, B2, C, D, E]) d.stop();
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
 test('calls: a ring names its caller and a secret; steps merge into one line whatever their order', () => {
   const caller = 'c'.repeat(64);
   const other = 'd'.repeat(64);

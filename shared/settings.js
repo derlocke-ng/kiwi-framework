@@ -34,6 +34,7 @@ import { onRoot, previousRoots, selfKey, selfKey2 } from './account.js';
 import { store } from './util.js';
 
 const SYNC_WAIT = 4000; // ms a change waits for the relays' first answer before it is published regardless
+const HEARD_ALL_WAIT = 15_000; // ms the other relays have before `heardAll` goes on without them
 const HEARD_WAIT = 3000; // ms the other relays have to answer after the first, before the account counts as heard
 const live = new Map(); // `${pk}:${d}` -> the instances started on this page (migrateStray leaves those to themselves)
 const sameKey = (a, b) => Boolean(a && b) && a.length === b.length && a.every((x, i) => x === b[i]);
@@ -49,6 +50,22 @@ const onHub = (net) => {
 
 /** The second form's address for a namespace. */
 export const secondForm = (d) => `${d}/2`;
+
+const watchers = new Map(); // namespace -> the functions told when a version of it gives way to another
+
+/**
+ * For what must not be lost when a namespace's content is replaced (the vault's wrapped key, shared/vaultkeys.js):
+ * `fn(settings, was, now)` is called for every instance of the namespace on this page, whoever started it (an app's
+ * page, or the look at namespaces no page has open), when a version from a relay or the store takes the place of
+ * what the instance held (`was`: before, which at a page's start is this device's copy from localStorage; `now`:
+ * after), and when an older version arrives after a newer one (`was`: the older, `now`: what counts). Not for what
+ * the instance writes itself. Returns a function that stops it.
+ */
+export function watchNamespace(d, fn) {
+  if (!watchers.has(d)) watchers.set(d, new Set());
+  watchers.get(d).add(fn);
+  return () => watchers.get(d)?.delete(fn);
+}
 
 export class AccountSettings {
   /**
@@ -75,6 +92,7 @@ export class AccountSettings {
     this.form = store.get(this.formKey, 1) === 2 ? 2 : 1; // the form `base` came from
     this.data = { ...this.base, ...this.patch };
     this.listeners = new Set();
+    this.stopped = false;
     this.newest = { 1: null, 2: null }; // the newest event applied, per form: an older one arriving later is ignored
     this.first = null; // what the newest event in the first form says (a tombstone has `moved`)
     this.moved = false; // the first form is a tombstone, or a second form exists: this key's settings are under the second secret
@@ -88,6 +106,12 @@ export class AccountSettings {
     // out long ago) waits for this, so a device that just signed in does not act on lists it has not been given yet.
     this.heard = new Promise((resolve) => {
       this.sayHeard = resolve;
+    });
+    // The same, with more patience for the other relays (every one, or a quarter of a minute after the first): for
+    // what cannot be taken back if a relay that was slow turns out to have held something (a vault set up for an
+    // account that has one, shared/vaultkeys.js).
+    this.heardAll = new Promise((resolve) => {
+      this.sayHeardAll = resolve;
     });
     this.applying = Promise.resolve(); // events are applied one after another (receive), so "all applied" can be awaited
     this.settling = Promise.resolve(); // the move to the second form, when one is under way
@@ -126,25 +150,46 @@ export class AccountSettings {
       const from = new Set(); // the relays that have answered
       let first = false;
       let waiting = null;
+      let waitingAll = null;
       const applied = () => Promise.all(arriving).then(() => this.applying); // the store handed them to receive() as it took them
       const heard = () => {
         if (waiting) clearTimeout(waiting);
         waiting = null;
         applied().then(() => this.sayHeard());
       };
+      const heardAll = () => {
+        if (waitingAll) clearTimeout(waitingAll);
+        waitingAll = null;
+        applied().then(() => this.sayHeardAll());
+      };
+      // A relay has answered: itself, not a wait that ran out. A pool that tells the two apart says so (`answers`,
+      // shared/relays.js); until 0.34.2 the library's own wait of 4.4 s counted as an answer, and a relay slower than
+      // that left a device acting on settings it had not been given.
+      const answered = (url) => {
+        from.add(url);
+        // every relay this device is connected to has answered: the account is heard; else a little while for the rest
+        const open = [...(pool.relays?.entries?.() || [])].filter(([, e]) => e.open).map(([u]) => u);
+        if (!open.length || open.every((u) => from.has(u))) {
+          heard();
+          heardAll();
+          return;
+        }
+        if (!waiting) {
+          waiting = setTimeout(heard, HEARD_WAIT);
+          waiting.unref?.(); // in node (the tests), it does not keep the process alive
+        }
+        if (!waitingAll) {
+          waitingAll = setTimeout(heardAll, HEARD_ALL_WAIT);
+          waitingAll.unref?.();
+        }
+      };
       this.sub = pool.subscribe([this.filter], {
         onevent: (ev) => {
           arriving.push(Promise.resolve(db.put(ev)).catch(() => {}));
         },
+        onanswer: answered,
         oneose: (url) => {
-          from.add(url);
-          // every relay this device is connected to has answered: the account is heard; else a little while for the rest
-          const open = [...(pool.relays?.entries?.() || [])].filter(([, e]) => e.open).map(([u]) => u);
-          if (!open.length || open.every((u) => from.has(u))) heard();
-          else if (!waiting) {
-            waiting = setTimeout(heard, HEARD_WAIT);
-            waiting.unref?.(); // in node (the tests), it does not keep the process alive
-          }
+          if (!pool.answers) answered(url); // a pool that only has the one word for both (a test's)
           if (first) return;
           first = true;
           clearTimeout(t);
@@ -162,6 +207,7 @@ export class AccountSettings {
   }
 
   stop() {
+    this.stopped = true;
     this.sub?.close();
     this.offStore?.();
     this.offRoot?.();
@@ -216,7 +262,7 @@ export class AccountSettings {
         if (this.key2 && this.answered) this.settle();
         return;
       }
-      if ((data.u || 0) < (this.base.u || 0)) return;
+      if ((data.u || 0) < (this.base.u || 0)) return this.stale(data);
     } else {
       this.flag('locked', false);
       this.flag('moved', true);
@@ -226,12 +272,33 @@ export class AccountSettings {
         if (this.answered) this.settle();
       }
       // the second form takes over from the first whatever their dates; within it the newer content wins
-      if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return;
+      if (this.form === 2 && (data.u || 0) < (this.base.u || 0)) return this.stale(data);
     }
+    const was = this.base;
     this.base = data;
     this.form = form;
     this.data = { ...this.base, ...(this.sending || {}), ...this.patch };
     this.persist();
+    this.replaced(was, data);
+  }
+
+  /**
+   * An older version of the namespace arrived after a newer one (a relay this device had not heard from when the
+   * newer was written): nothing of it counts, and whoever must not lose what it says is told.
+   */
+  stale(data) {
+    this.replaced(data, this.base);
+  }
+
+  /** A version of the namespace gave way to another, here: the namespace's watchers are told (watchNamespace). */
+  replaced(was, now) {
+    for (const fn of watchers.get(this.d) || []) {
+      try {
+        fn(this, was || {}, now || {});
+      } catch {
+        /* a watcher's trouble is its own */
+      }
+    }
   }
 
   /** `moved` or `locked` changed: the runtime looks at them (ui/kiwi.ts), so the listeners are told. */
@@ -329,6 +396,25 @@ export class AccountSettings {
   }
 
   /**
+   * A value written only where there is none (a vault's wrapped key): once the relays have really answered about this
+   * namespace (`heard`, so never from a device that has not been given the account's settings yet, and never
+   * offline), and only if nothing is under `key` at the moment it is written (`taken` says what counts as something).
+   * It is never kept in localStorage for a later page to publish: either it is stored now, on top of the account's
+   * newest version, or not at all. A plain set() would publish over whatever arrives while its caller was busy (a
+   * key derivation takes seconds), and after four seconds without an answer over what has not arrived at all.
+   * @param {string} key
+   * @param {any} value
+   * @param {(v: any) => boolean} [taken]
+   * @returns {Promise<boolean>} true: stored; false: something was there, and nothing was written
+   */
+  async setNew(key, value, taken = (v) => v !== undefined && v !== null) {
+    await this.heard;
+    const run = this.flushing.then(() => this.flushNow({ key, value, taken }));
+    this.flushing = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * What no stored event carries yet, in localStorage: the changes that wait and those a flush has taken and not
    * stored. A page that goes away finds them on its next start and publishes them (start).
    */
@@ -350,14 +436,23 @@ export class AccountSettings {
     return run;
   }
 
-  async flushNow() {
+  /** `only`: a value for setNew(), written with this flush or not at all. */
+  async flushNow(only = null) {
     await this.synced;
+    if (only) {
+      // what the relays sent has been applied; from the look below to the payload nothing else runs
+      await this.applying;
+      if (this.stopped) throw new Error('These settings are no longer in use.');
+      if (this.blocked) throw new Error('The settings wait for the second secret.');
+      if (only.taken(this.data[only.key])) return false;
+    }
     if (this.blocked) return; // it waits for the second secret (adoptRoot publishes it)
-    if (!Object.keys(this.patch).length && !this.owes) return; // a change made meanwhile went out with an earlier call
+    if (!only && !Object.keys(this.patch).length && !this.owes) return; // a change made meanwhile went out with an earlier call
     const form = this.key2 ? 2 : 1;
     const key = form === 2 ? this.key2 : this.key;
     const d = form === 2 ? this.d2 : this.d;
-    const payload = { ...this.base, ...this.patch, u: Math.max(Date.now(), (this.base.u || 0) + 1) };
+    const before = only ? { base: this.base, form: this.form } : null;
+    const payload = { ...this.base, ...this.patch, ...(only ? { [only.key]: only.value } : {}), u: Math.max(Date.now(), (this.base.u || 0) + 1) };
     this.sending = this.patch;
     this.patch = {};
     this.owes = false;
@@ -373,11 +468,19 @@ export class AccountSettings {
       this.patch = { ...this.sending, ...this.patch };
       this.sending = null;
       this.keepPatch();
+      if (before && this.base === payload) {
+        // the value that was to be written with this flush or not at all: taken back, it is nowhere
+        this.base = before.base;
+        this.form = before.form;
+        this.data = { ...this.base, ...this.patch };
+        this.persist();
+      }
       throw err;
     }
     this.sending = null;
     this.keepPatch();
     if (form === 2) await this.bury();
+    return true;
   }
 
   onChange(fn) {

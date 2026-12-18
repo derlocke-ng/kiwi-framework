@@ -330,7 +330,7 @@ export async function quantumSuite(env, { chat, boards, settings }) {
       }
       const settingsEvent = Array.isArray(frame) && frame[0] === 'EVENT' && frame[2]?.kind === KINDS.SETTINGS;
       if (settingsEvent) late.add(frame[1]);
-      if (settingsEvent || (Array.isArray(frame) && frame[0] === 'EOSE' && late.has(frame[1]))) setTimeout(() => ws.send(m), 2500);
+      if (settingsEvent || (Array.isArray(frame) && frame[0] === 'EOSE' && late.has(frame[1]))) setTimeout(() => ws.send(m), 6000);
       else ws.send(m);
     });
   });
@@ -348,7 +348,10 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   await F.fill('#authForm [name=pass]', pass);
   await F.click('#authBtn');
   await until(async () => (await F.textContent('#accountBody')).includes(alias), 'signed in', 60000);
-  await F.waitForTimeout(1200); // the wraps are here, the lists are not: nothing may be made of them yet
+  // the wraps are here, the lists are not: nothing may be made of them yet. Past 4.4 s too, when the nostr library
+  // says "that is all" by itself: until 0.34.2 that counted as the relay's answer, and a relay slower than that
+  // brought the old requests back all the same
+  await F.waitForTimeout(5200);
   assert.deepEqual(await asking(F), [], 'no old request while the account’s lists are still on their way');
   await until(async () => (await friendsOf(F)).length === 1, 'the account’s friends on the new device', 30000);
   await F.goto(hub); // the start page, where requests and messages are announced

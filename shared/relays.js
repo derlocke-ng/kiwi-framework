@@ -29,6 +29,12 @@ const RETRY_EVERY = 15_000;
 const CONNECT_TIMEOUT = 8000;
 const SEEN_MAX = 4000;
 const STALE_AFTER = 15_000; // hidden this long, a phone may have cut the sockets without telling us: renew them on return
+// A subscription goes on after this long without a relay's "that is all" (`oneose`). nostr-tools does that by itself
+// after 4.4 s and calls the same callback, so nobody could tell a relay's word from a wait that ran out: a device
+// that had just signed in took a slow relay's silence for "this account has no settings" (0.34.2). The pool keeps the
+// time and runs it itself, and says the relay's own word apart (`onanswer`).
+const EOSE_WAIT = 4400;
+const NO_EOSE_TIMEOUT = 2_000_000_000; // nostr-tools' own wait, put out of the way (the longest a timer takes)
 const GUEST_IDLE = 60_000; // a guest relay nothing uses any more is closed after this
 const GUEST_RETRY = [5_000, 15_000, 45_000]; // a guest that did not connect or answer is tried again, then given up
 
@@ -117,6 +123,11 @@ export class RelayPool {
 
   get urls() {
     return [...this.relays.keys()];
+  }
+
+  /** This pool tells a relay's own "that is all" from a wait that ran out (`onanswer`, see subscribe). */
+  get answers() {
+    return true;
   }
 
   /** The relays of one network (every relay when none is named). */
@@ -364,10 +375,12 @@ export class RelayPool {
 
   /**
    * Subscribe on every relay of `network` (every relay when none is named); each event is delivered
-   * once, as `onevent(event, url)`. `oneose(url)` fires per relay as it finishes its stored events.
+   * once, as `onevent(event, url)`. `oneose(url)` fires per relay as it finishes its stored events, or after a few
+   * seconds without that word (a page does not wait for a slow relay). `onanswer(url)` fires only when the relay
+   * itself has said so, however late: what must not take silence for an answer listens to this one.
    */
-  subscribe(filters, { onevent, oneose, network = null } = {}) {
-    const sub = { filters, onevent, oneose, network, seen: new Set(), handles: new Map(), closed: false };
+  subscribe(filters, { onevent, oneose, onanswer, network = null } = {}) {
+    const sub = { filters, onevent, oneose, onanswer, network, seen: new Set(), handles: new Map(), closed: false };
     this.subs.add(sub);
     for (const entry of this.relays.values()) this.attach(sub, entry);
     return {
@@ -384,16 +397,30 @@ export class RelayPool {
     if (sub.closed || sub.handles.has(entry.relay.url) || !entry.relay.connected) return;
     if (sub.network && !entry.networks.has(sub.network)) return;
     let handle;
+    // "that is all": the relay's own word (`real`), or the wait for it run out; `oneose` hears the first of the two
+    let moved = false;
+    const said = (real) => {
+      if (sub.closed) return;
+      if (real) sub.onanswer?.(entry.url);
+      if (moved) return;
+      moved = true;
+      clearTimeout(waited);
+      sub.oneose?.(entry.url);
+    };
+    const waited = setTimeout(() => said(false), EOSE_WAIT);
+    waited.unref?.(); // in node, it does not keep the process alive
     try {
       handle = entry.relay.subscribe(sub.filters, {
+        eoseTimeout: NO_EOSE_TIMEOUT,
         onevent: (event) => {
           if (sub.seen.has(event.id)) return;
           sub.seen.add(event.id);
           if (sub.seen.size > SEEN_MAX) sub.seen.delete(sub.seen.values().next().value);
           sub.onevent?.(event, entry.url);
         },
-        oneose: () => sub.oneose?.(entry.url),
+        oneose: () => said(true),
         onclose: (reason) => {
+          clearTimeout(waited);
           sub.handles.delete(entry.relay.url);
           // a relay that reads to members only: say who we are, then ask again
           if (/^auth-required/.test(String(reason || '')))
@@ -403,6 +430,7 @@ export class RelayPool {
         },
       });
     } catch {
+      clearTimeout(waited);
       return; // the connection dropped between the check and the send; tick() tries again when it is back
     }
     sub.handles.set(entry.relay.url, handle);
@@ -722,6 +750,9 @@ export class ScopedPool {
   }
   get relays() {
     return new Map([...this.all.relays].filter(([, e]) => e.networks.has(this.network)));
+  }
+  get answers() {
+    return this.all.answers;
   }
   get online() {
     return this.all.onlineOf(this.network);
