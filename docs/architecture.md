@@ -382,3 +382,15 @@ The library is `@noble/post-quantum` (vendored as `shared/pq-lib.mjs`, loaded wh
 **Cost of the seal alone.** A wrap grows by about 2.7 KB (the 1120-byte ciphertext through three layers of base64); a message is two wraps. Sealing takes a few milliseconds. Step 4 has the cost of the signature.
 
 **Later.** Unsigned envelopes from someone who signs refused (a policy of the hub first, then the rule); ML-DSA signatures on public events, kind by kind, entries and diaries first; a group re-keyed once when all its members have a key; the approvals of step 4's pins shown as a list (who is pinned, since when).
+
+### Account recovery on a company's hub (an idea of December 2026; not designed, not decided)
+
+A hub is first of all a community's place in a network of hubs: an account belongs to the person who made it, and nobody else can take it away or give it back. Someone who loses their password and has no device that is still signed in has lost the account, and with it whatever only its keys open. For a community that is the price of nobody being able to read along.
+
+A company that runs a hub for its work needs something else when a person leaves or loses their password: the work must not go with them. The owner's view when this came up: "I think we could need it, but the main idea was that we have like a federated social network." So it is noted here as something one hub may turn on for itself, never as how the suite works. What was talked about:
+
+- **Approved keys and leaving.** A hub's relay can already let only its members write (kiwi-modules' `members`). An account taken off the list stops writing there. What the person put into the company's spaces stays readable to the company; what was sealed to the person alone does not.
+- **Getting an account back.** The account's second secret (which opens its settings and the boards' keys) is sealed for the company when the account is made, split so that two of three named administrators have to act together, and opened only after a delay in which the person is told and can refuse.
+- **Getting only the name back.** The administrators give a person a new key under their old name, with nothing of what the old key held.
+
+Open before any of this is designed: what a person is told when they make an account on such a hub; that the vault has a passphrase of its own on purpose, so the second secret in the company's hands opens no vault (`docs/protocol.md` §16); how friends' pins treat a key that administrators replaced (§17 of the protocol); and where the three administrators' shares are kept. None of it is built.
