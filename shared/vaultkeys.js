@@ -60,7 +60,9 @@ const removedOf = (prefs) => {
  * @param {any} [legacyPrefs]
  */
 export function vaultHeard(prefs, legacyPrefs = null) {
-  return Promise.all([prefs.heard, legacyPrefs?.heard]).then(() => Promise.all([prefs.applying, legacyPrefs?.applying]));
+  // `heardAll`: every relay this device is connected to, or a quarter of a minute after the first. A relay that
+  // answers late may be the one that has the vault
+  return Promise.all([prefs.heardAll || prefs.heard, legacyPrefs?.heardAll || legacyPrefs?.heard]).then(() => Promise.all([prefs.applying, legacyPrefs?.applying]));
 }
 
 const exists = () => fail('vault.error.exists', 'This account already has a vault.');

@@ -19,7 +19,7 @@
 //     <VaultGate><Codes /></VaultGate>       // the gate shows setup or unlock until the vault is open
 //   </VaultProvider>
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { tErr } from '../../shared/i18n.js';
+import { fmtDate, tErr } from '../../shared/i18n.js';
 import { AccountSettings } from '../../shared/settings.js';
 import { isKeys, isVault, MIN_PASSPHRASE, openKeys, openVault } from '../../shared/vault.js';
 import { earlierOf, keepDisplaced, makeVault, removeRecord, restoreEarlier, rewrapVault, vaultHeard } from '../../shared/vaultkeys.js';
@@ -85,6 +85,8 @@ export interface Vault {
   legacy: any | null;
   /** the relays have answered about the account's settings: only then is "no vault" known, and one may be set up */
   heard: boolean;
+  /** when this page began to ask (ms): the screen that waits for the answer says more after a while */
+  asked: number;
   /** records another one took the place of, the last displaced first: their vaults can be brought back */
   earlier: { record: any; at: number }[];
   open: boolean;
@@ -108,6 +110,7 @@ export function useVault(): Vault {
 }
 
 const LOCK_KEY = 'vault.lockAfter';
+const CHECKING_LONG = 5000; // ms without an answer from the relays before the waiting screen says why it waits
 export const LOCK_CHOICES = [1, 5, 15, 60];
 
 /** Minutes away after which the vault locks again on this device (5 unless the person chose otherwise). */
@@ -135,6 +138,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const identity = useIdentity();
   const [parts, setParts] = useState<{ prefs: any; legacyPrefs: any; store: VaultStore } | null>(null);
   const [heard, setHeard] = useState(false);
+  const asked = useRef(Date.now());
   const [notice, setNotice] = useState('');
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the identity
@@ -143,6 +147,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const legacyPrefs = new AccountSettings(identity, kiwi.hubNet, 'authenticator');
     const store = new VaultStore(identity, kiwi.hubNet);
     let live = true;
+    asked.current = Date.now();
     const offKeep = keepDisplaced(prefs); // before the relays speak: what this device knew is what a new record is compared with
     Promise.all([prefs.start(), legacyPrefs.start(), store.start()])
       .then(() => {
@@ -212,6 +217,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         record,
         legacy,
         heard,
+        asked: asked.current,
         earlier,
         open: store.open,
         items,
@@ -285,11 +291,15 @@ export function VaultGate({ children }: { children: ReactNode }) {
 /** Before the relays have answered about the account: whether it has a vault is not known yet, so none is offered. */
 function Checking() {
   const t = useT();
-  const [long, setLong] = useState(false);
+  const vault = useVault();
+  // counted from when the page began to ask, not from when this card was drawn (the shell draws it anew now and then)
+  const left = Math.max(0, CHECKING_LONG - (Date.now() - vault.asked));
+  const [long, setLong] = useState(left === 0);
   useEffect(() => {
-    const timer = setTimeout(() => setLong(true), 5000);
+    if (!left) return setLong(true);
+    const timer = setTimeout(() => setLong(true), left);
     return () => clearTimeout(timer);
-  }, []);
+  }, [left]);
   return (
     <section className="vault-lock">
       <div className="card" id="vaultChecking">
@@ -419,11 +429,11 @@ function Unlock({ notice }: { notice: string }) {
           <Icon name="lock" />
           {t('vault.lockedTitle')}
         </h2>
-        {notice ? <p className="hint">{notice}</p> : null}
+        {notice && !back ? <p className="hint">{notice}</p> : null}
         {vault.legacy ? <p className="hint">{t('vault.moveText')}</p> : null}
         {before ? (
           <p className="hint" id="earlierVault">
-            {back ? t('vault.earlierText') : t('vault.earlier', { date: new Date(before.at).toLocaleDateString() })}{' '}
+            {back ? t('vault.earlierText') : t('vault.earlier', { date: fmtDate(before.at) })}{' '}
             <button type="button" className="link-btn" id="earlierBtn" disabled={busy !== null} onClick={() => turn(!back)}>
               {back ? t('vault.earlierBack') : t('vault.earlierBtn')}
             </button>

@@ -133,6 +133,8 @@ export function tErr(err) {
 
 export const fmtNumber = (n) => new Intl.NumberFormat(lang).format(n);
 export const fmtDateTime = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(ts);
+/** A day, in the chosen language's form. */
+export const fmtDate = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(ts);
 
 const UNITS = [
   ['year', 31536e6],

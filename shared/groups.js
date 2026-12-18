@@ -308,7 +308,8 @@ export class Groups {
         const put = Promise.resolve(db.put(ev, network)).catch(() => {});
         arriving?.push(put);
       };
-      return pool.subscribe([{ kinds: GROUP_KINDS, authors: pubs }], { network, onevent, oneose });
+      // the relay's own word where the pool tells it from a wait that ran out (shared/relays.js, `answers`)
+      return pool.subscribe([{ kinds: GROUP_KINDS, authors: pubs }], pool.answers ? { network, onevent, onanswer: oneose } : { network, onevent, oneose });
     });
     // a group from another hub is also read where it lives
     for (const g of groups) {

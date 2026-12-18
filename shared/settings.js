@@ -34,6 +34,7 @@ import { onRoot, previousRoots, selfKey, selfKey2 } from './account.js';
 import { store } from './util.js';
 
 const SYNC_WAIT = 4000; // ms a change waits for the relays' first answer before it is published regardless
+const HEARD_ALL_WAIT = 15_000; // ms the other relays have before `heardAll` goes on without them
 const HEARD_WAIT = 3000; // ms the other relays have to answer after the first, before the account counts as heard
 const live = new Map(); // `${pk}:${d}` -> the instances started on this page (migrateStray leaves those to themselves)
 const sameKey = (a, b) => Boolean(a && b) && a.length === b.length && a.every((x, i) => x === b[i]);
@@ -91,6 +92,12 @@ export class AccountSettings {
     this.heard = new Promise((resolve) => {
       this.sayHeard = resolve;
     });
+    // The same, with more patience for the other relays (every one, or a quarter of a minute after the first): for
+    // what cannot be taken back if a relay that was slow turns out to have held something (a vault set up for an
+    // account that has one, shared/vaultkeys.js).
+    this.heardAll = new Promise((resolve) => {
+      this.sayHeardAll = resolve;
+    });
     this.applying = Promise.resolve(); // events are applied one after another (receive), so "all applied" can be awaited
     this.settling = Promise.resolve(); // the move to the second form, when one is under way
   }
@@ -128,25 +135,46 @@ export class AccountSettings {
       const from = new Set(); // the relays that have answered
       let first = false;
       let waiting = null;
+      let waitingAll = null;
       const applied = () => Promise.all(arriving).then(() => this.applying); // the store handed them to receive() as it took them
       const heard = () => {
         if (waiting) clearTimeout(waiting);
         waiting = null;
         applied().then(() => this.sayHeard());
       };
+      const heardAll = () => {
+        if (waitingAll) clearTimeout(waitingAll);
+        waitingAll = null;
+        applied().then(() => this.sayHeardAll());
+      };
+      // A relay has answered: itself, not a wait that ran out. A pool that tells the two apart says so (`answers`,
+      // shared/relays.js); until 0.34.2 the library's own wait of 4.4 s counted as an answer, and a relay slower than
+      // that left a device acting on settings it had not been given.
+      const answered = (url) => {
+        from.add(url);
+        // every relay this device is connected to has answered: the account is heard; else a little while for the rest
+        const open = [...(pool.relays?.entries?.() || [])].filter(([, e]) => e.open).map(([u]) => u);
+        if (!open.length || open.every((u) => from.has(u))) {
+          heard();
+          heardAll();
+          return;
+        }
+        if (!waiting) {
+          waiting = setTimeout(heard, HEARD_WAIT);
+          waiting.unref?.(); // in node (the tests), it does not keep the process alive
+        }
+        if (!waitingAll) {
+          waitingAll = setTimeout(heardAll, HEARD_ALL_WAIT);
+          waitingAll.unref?.();
+        }
+      };
       this.sub = pool.subscribe([this.filter], {
         onevent: (ev) => {
           arriving.push(Promise.resolve(db.put(ev)).catch(() => {}));
         },
+        onanswer: answered,
         oneose: (url) => {
-          from.add(url);
-          // every relay this device is connected to has answered: the account is heard; else a little while for the rest
-          const open = [...(pool.relays?.entries?.() || [])].filter(([, e]) => e.open).map(([u]) => u);
-          if (!open.length || open.every((u) => from.has(u))) heard();
-          else if (!waiting) {
-            waiting = setTimeout(heard, HEARD_WAIT);
-            waiting.unref?.(); // in node (the tests), it does not keep the process alive
-          }
+          if (!pool.answers) answered(url); // a pool that only has the one word for both (a test's)
           if (first) return;
           first = true;
           clearTimeout(t);

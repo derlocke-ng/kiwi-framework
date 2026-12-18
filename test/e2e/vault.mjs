@@ -548,9 +548,11 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   step('a device that has just signed in, its relay slow with the settings: no set-up is offered, and the vault opens with its passphrase');
   const before = (await names(A)).sort();
   const C = await dev('C');
-  let lag = 6000;
+  let lag = 7000;
   // what the relay says about settings reaches this device seconds late, as with a slow public relay (on this
-  // machine's one quick relay it comes with everything else, and the screen that replaced a vault never showed)
+  // machine's one quick relay it comes with everything else, and the screen that replaced a vault never showed).
+  // Later than 4.4 s: that long the nostr library waits before it says "that is all" by itself, which counted as
+  // the relay's answer until 0.34.2
   await C.ctx.routeWebSocket(/.*/, (ws) => {
     const server = ws.connectToServer();
     const late = new Set(); // subscriptions that were sent a settings event: their "that is all" waits as long
@@ -570,9 +572,16 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   });
   await C.goto(app);
   await C.waitForSelector('#vaultChecking', { timeout: 10000 });
-  await C.waitForTimeout(2500);
-  assert.equal((await C.$$('#setupForm')).length, 0, 'no vault is offered while the account’s settings are on their way');
-  await C.waitForSelector('#unlockForm', { timeout: 30000 });
+  let offered = 0;
+  await until(
+    async () => {
+      offered += (await C.$$('#setupForm')).length;
+      return (await C.$$('#unlockForm')).length === 1;
+    },
+    'the account’s vault found on the new device',
+    30000,
+  );
+  assert.equal(offered, 0, 'no vault was offered while the account’s settings were on their way, however long they took');
   assert.equal((await C.$$('#setupForm')).length, 0);
   await C.fill('#unlockForm [name=pass]', PASS);
   await C.click('#unlockBtn');
