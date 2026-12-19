@@ -18,10 +18,8 @@ The engine and the parts of a federated community hub on nostr. It ships nothing
 | `container/` | a hub as a container: the Dockerfile a distribution copies, nginx's config, the entrypoint that writes `hub.local.json` from `HUB_*` (the relays and policy a deployment decides; the page reads it before it connects). kiwi-modules' `hub` and `nostr-relay` modules run it on a kiwi-node |
 | `scripts/` | `build-site.mjs` assembles a distribution's site; `new-app.mjs` scaffolds a React app in a distribution; `app-icons.mjs` draws favicons from the sprite; `vendor.mjs` rebuilds the third-party files; `nostr-relay.mjs` and `relay.cjs` are the local relays for development and tests (the first also as a members' relay that asks for NIP-42), `blossom-server.mjs` the local media server, `caldav-server.mjs` a local CalDAV server laid out like Nextcloud; `blossom-probe.mjs` checks public media servers from a terminal |
 | `test/` | unit tests for the library, the browser test harness (`test/e2e/env.mjs`) distributions use for their suites, and the smoke test that builds a distribution from nothing |
-| `docs/protocol.md` | the wire protocol: every event kind, tag, content format, key derivation and file format, versioned; a new client could be written from it |
-| `docs/architecture.md` | the decisions: nostr, accounts, spaces and mounts, federation, people, moderation, the app kit, the long-run rules and the port to Vite, TypeScript and React |
 
-## Using it in a distribution
+## Use it in a distribution
 
 ```sh
 npm install git+https://github.com/derlocke-ng/kiwi-framework.git#<tag or commit>
@@ -62,6 +60,17 @@ The stack is Vite, TypeScript and React 19 for everything visible: the hub pages
 To work on the framework and a distribution together, link it: `npm install ../kiwi-framework` in the distribution, then `npm run dev` there.
 
 Releases are git tags (`v0.1.0`); distributions pin one.
+
+## Documentation
+
+| Page | What it covers |
+|---|---|
+| [Architecture](docs/architecture.md) | the decisions: nostr, accounts, spaces and mounts, federation, people, moderation, the app kit, the long-run rules and the port to Vite, TypeScript and React; and the roadmap |
+| [Protocol](docs/protocol.md) | the wire protocol: every event kind, tag, content format, key derivation and file format, versioned; a new client could be written from it |
+
+If you use a hub or want to run one, kiwi-network.eu explains
+[the framework's apps](https://kiwi-network.eu/docs/people/apps/) and
+[running your own hub](https://kiwi-network.eu/docs/people/hubs/).
 
 ## License
 

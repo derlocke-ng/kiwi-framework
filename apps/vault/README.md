@@ -29,7 +29,9 @@ authenticator opens the same vault and shows every entry with a 2FA secret.
   intermediate certificates, for a key made here or for a CSR whose key stays where it was made
   (`shared/x509.js`); each certificate becomes an entry of its own with its key and chain. Since 0.34 a CA and the
   certificates it issues can have ML-DSA-65 keys (signatures that hold against a quantum computer; the key is kept as
-  its 32-byte seed, RFC 9881): OpenSSL 3.5 and what is built on it take them, browsers do not yet, and the form says so.
+  its 32-byte seed, RFC 9881): OpenSSL 3.5 and what is built on it take them (checked with nginx 1.28 and curl 8.16 on
+  OpenSSL 3.5.4), browsers do not yet, and the form says so. A server that browsers reach gets a certificate with one
+  of the usual keys, and not an ML-DSA certificate beside it: a client that offers ML-DSA is handed that one.
 - **TLS certificates** (0.29, `pages/Tls.tsx`), like kiwi-server's ksslgen and more: from a CA in the vault, self-signed,
   or a key and request for another CA whose certificate is pasted back; host and `*.host` in one step; saved as
   `privkey.pem`, `cert.pem` and `fullchain.pem` with the nginx lines; renewed in one tap and listed in Health
