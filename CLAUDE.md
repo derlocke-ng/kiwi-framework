@@ -24,7 +24,10 @@ npm run test:smoke                       # a distribution from scratch builds (t
 node test/e2e/<suite>.mjs                # one browser suite: widgets, boards, notices, payload, pong, chat, hubs, reach, members, spaces, feed, market, calendar, authenticator, vault, quantum, scaffold (payload needs a chat mount: files to people)
 npm run test:e2e                         # all of them, in that order
 WJS_DEBUG=1 node test/e2e/<suite>.mjs    # the sync layer logs every publish and answer; printed when a step fails
+python3 .claude/skills/kiwi-docs/scripts/check-docs.py .   # README.md and docs/ as kiwi-network.eu pulls them
 ```
+
+`docs/` reaches kiwi-network.eu at each release tag, under the site's page *The framework's apps*. It follows the kiwi-docs guide (`.claude/skills/kiwi-docs/`, a copy of `plugins/kiwi-docs/skills/kiwi-docs/` in derlocke-ng/kiwi-network; refresh it as its SKILL.md says when the checker warns that it is older): `docs/README.md` is the index, `docs/kiwi-docs.yml` lists every page in menu order, and a new page is listed in both and in the README's *Documentation*. `architecture.md` and `protocol.md` are for developers; the site leaves out `architecture.md` and links to it on GitHub, and the site's own pages link to both on GitHub, so neither is renamed or moved.
 
 Everything the suites need runs locally (relays, media servers, several hubs); never point a test at a public relay or server. When something can only be checked on a real deployment (the image with `HUB_*` behind a kiwi-node's proxy, a phone against a public hub), ask the owner: they can set up a public or VPN'd test hub.
 
