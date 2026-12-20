@@ -9,6 +9,31 @@ export const CHUNK = 64 * 1024;
 
 export const chunkCount = (size) => Math.max(1, Math.ceil(size / CHUNK));
 
+/** The most a direct transfer takes: files in one, and bytes per file (the receiver holds every piece in memory). */
+export const MANIFEST_FILES = 500;
+export const MANIFEST_FILE_MAX = 4 * 1024 * 1024 * 1024;
+
+/**
+ * A manifest as a sender sent it, checked, or null: what the receiver allocates and draws comes from it, and anyone
+ * with the link can claim to be the sender (0.35: until then a name that was no text blanked Payload, and a count of
+ * four billion pieces froze the tab). Every file: a name (text, at most 255 characters), a size (a whole number, at
+ * most 4 GB), the piece count its size gives, a root of 43 base64url characters; one to MANIFEST_FILES files.
+ */
+export function cleanManifest(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.files) || m.files.length < 1 || m.files.length > MANIFEST_FILES) return null;
+  const files = [];
+  for (const f of m.files) {
+    if (!f || typeof f !== 'object' || typeof f.name !== 'string' || typeof f.root !== 'string') return null;
+    const size = f.size;
+    if (!Number.isSafeInteger(size) || size < 0 || size > MANIFEST_FILE_MAX) return null;
+    if (f.chunks !== chunkCount(size) || !/^[A-Za-z0-9_-]{43}$/.test(f.root)) return null;
+    const name = f.name.replace(/[\u0000-\u001f\u007f/\\]/g, '').trim().slice(0, 255) || 'file';
+    const type = typeof f.type === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type.slice(0, 100) : 'application/octet-stream';
+    files.push({ name, size, type, chunks: f.chunks, root: f.root });
+  }
+  return { ...m, name: typeof m.name === 'string' ? m.name.slice(0, 60) : '', files };
+}
+
 /** Byte length of chunk i of a file of `size` bytes. */
 export function chunkLength(size, i) {
   const n = chunkCount(size);

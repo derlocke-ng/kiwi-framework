@@ -46,13 +46,15 @@ export class Social {
   /**
    * @param {{ db: any, pool: any }} net  the feed's content network
    * @param {{ pk: string }} identity
-   * @param {{ space?: any, kind?: number }} [options]  space: its moderators' reports count as enough on their own;
-   *   kind: the posts' kind, which a like names in its `k` tag (the feed's entries by default)
+   * @param {{ space?: any, kind?: number }} [options]  space: its moderators' reports count as enough on their own (the
+   *   space, or a function that gives it as it is now: an owned space's newest definition names its moderators, and one
+   *   it no longer names moderates nothing from then on, 0.35); kind: the posts' kind, which a like names in its `k`
+   *   tag (the feed's entries by default)
    */
   constructor(net, identity, { space = null, kind = KINDS.FEED_ENTRY } = {}) {
     this.net = net;
     this.pk = identity.pk;
-    this.space = space;
+    this.liveSpace = typeof space === 'function' ? space : () => space;
     this.kind = kind;
     this.addresses = new Set();
     this.likes = new Map(); // entry address -> Map(pk -> { on, at, id })
@@ -65,6 +67,11 @@ export class Social {
     this.listeners = new Set();
     this.timer = null;
     this.version = 0;
+  }
+
+  /** The space as it is now (its moderators read at every decision, never kept). */
+  get space() {
+    return this.liveSpace();
   }
 
   start() {

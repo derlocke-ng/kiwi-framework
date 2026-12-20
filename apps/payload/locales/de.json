@@ -28,6 +28,7 @@
   "pl.linkLabel": "Link",
   "pl.receive": "Öffnen",
   "pl.error.badLink": "Dieser Link öffnet sich nicht: er wurde unvollständig kopiert, oder er ist kein Payload-Link.",
+  "pl.error.badManifest": "Die Gegenseite hat eine Liste von Dateien geschickt, die diese Seite nicht annehmen kann. Es wurde nichts heruntergeladen.",
   "pl.error.gone": "Diese Dateien sind nicht mehr da: der Absender hat sie gelöscht, oder der Server hat sie nicht behalten.",
   "pl.error.noFiles": "Wähle zuerst Dateien.",
   "pl.error.noServers": "Kein Medienserver für die Dateien: wähle einen in den Einstellungen.",

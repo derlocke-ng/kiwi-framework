@@ -151,7 +151,14 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   const C = await dev('C', id(null));
   await open(C);
   await until(async () => (await entryTexts(C)).includes('Week 1: seedlings up #grow #auto'), 'the entry on C', 20000);
-  await until(async () => C.$eval('.photo-grid-item img', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'the photo opens on C', 20000);
+  // the photo is on Ada's own server, which C does not use, and C is no friend of hers: that server would learn who
+  // looked, so the photo waits until C asks for it; a tap on it opens it, and its thumbnail loads too
+  await C.waitForSelector('.photo-grid-item [data-act=load-media]', { timeout: 20000 });
+  assert.equal(await C.$$eval('.photo-grid-item img', (els) => els.length), 0, 'nothing fetched before the tap');
+  await C.click('.photo-grid-item');
+  await until(async () => C.$eval('#photoView img.photo-large', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'the photo opens on C, after a tap', 20000);
+  await C.click('#photoView [data-close]');
+  await until(async () => C.$eval('.photo-grid-item img', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'and its thumbnail', 20000);
   assert.match(await C.textContent('.entry-author'), /ada/, 'the writer’s name travels with the entry');
   await C.click('.entry [data-tag=auto]');
   assert.equal(await C.inputValue('#search'), '#auto');

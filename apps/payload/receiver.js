@@ -4,7 +4,7 @@
 // connection is found again and the download carries on.
 import { t } from '../../shared/i18n.js';
 import { Room, b64url, sha256 } from '../../shared/p2p.js';
-import { chunkLength, rootOf, Meter } from './transfer.js';
+import { chunkLength, cleanManifest, rootOf, Meter } from './transfer.js';
 import { setFingerprint } from './sender.js';
 
 export class Receiving {
@@ -84,7 +84,13 @@ export class Receiving {
         if (msg.t === 'manifest') {
           off();
           clearInterval(again);
-          resolve(msg);
+          // checked before anything is drawn or allocated from it: whoever has the link may claim to be the sender
+          const clean = cleanManifest(msg);
+          if (clean) resolve(clean);
+          else {
+            ch.close('not a manifest', true);
+            reject(Object.assign(new Error(t('pl.error.badManifest')), { final: true }));
+          }
         }
       });
       const hello = () => ch.send({ t: 'hello', name: room.name });
@@ -128,6 +134,7 @@ export class Receiving {
         this.resume?.();
         return;
       } catch (err) {
+        if (err?.final) return this.fail(err.message); // a refused list of files: asking again gets the same
         console.info('payload: reconnecting', err.message);
         await new Promise((r) => setTimeout(r, 2000));
       }

@@ -69,6 +69,7 @@
   "cal.error.reach": "Le serveur n’a pas répondu à cette page. L’adresse est-elle juste, et le serveur autorise-t-il ce hub (CORS) ?",
   "cal.error.notFound": "Aucun agenda à cette adresse. Pour Nextcloud, c’est l’adresse du serveur, par ex. https://cloud.example.org.",
   "cal.error.changed": "L’événement a été modifié ailleurs entre-temps. Il a été rechargé : réessaie.",
+  "cal.error.tooBig": "Le serveur d’agenda a répondu avec plus qu’un agenda n’en contient ; la réponse n’a donc pas été lue.",
   "cal.error.readOnly": "Cet agenda ne peut pas être modifié d’ici.",
   "cal.error.server": "Le serveur l’a refusé ({status}).",
   "cal.error.notSeries": "Cet événement ne se répète pas.",

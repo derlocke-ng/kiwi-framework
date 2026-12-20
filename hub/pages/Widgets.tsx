@@ -186,10 +186,33 @@ function ModalDemo() {
   );
 }
 
+const UPLOADS = 'wjs.gallery.media';
+
+/** The gallery's uploads of this tab: they stay while the media servers change in the settings and back. */
+function keptUploads(): Media[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(UPLOADS) || '[]');
+    return Array.isArray(list) ? list.slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
 function MediaDemo() {
-  // Uploads go to the media servers in the settings (#media); the objects below are what an app would keep.
+  // Uploads go to the media servers in the settings (#media); the objects below are what an app would keep. A photo
+  // on a server the settings no longer name waits for a tap, as one in a post would.
   const [encrypt, setEncrypt] = useState(true);
-  const [uploads, setUploads] = useState<Media[]>([]);
+  const [uploads, setUploads] = useState<Media[]>(keptUploads);
+  const added = (media: Media) =>
+    setUploads((list) => {
+      const next = [media, ...list.filter((m) => m.sha256 !== media.sha256)].slice(0, 10);
+      try {
+        sessionStorage.setItem(UPLOADS, JSON.stringify(next));
+      } catch {
+        // a private window: the list lives as long as the page
+      }
+      return next;
+    });
   return (
     <Section id="media" title="Media">
       <div className="gallery-controls">
@@ -199,7 +222,7 @@ function MediaDemo() {
         </label>
         <a href="settings.html#media">Media servers</a>
       </div>
-      <ImageUpload encrypt={encrypt} onUpload={(media) => setUploads((list) => [media, ...list])} />
+      <ImageUpload encrypt={encrypt} onUpload={added} />
       <ul className="gallery-media" id="mediaUploads">
         {uploads.map((media) => (
           <li key={media.sha256} data-sha256={media.sha256} data-encrypted={media.key ? 'yes' : 'no'}>

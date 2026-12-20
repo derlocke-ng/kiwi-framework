@@ -25,6 +25,13 @@ const GONE_AFTER = 16_000;
 const MAIL_MAX_AGE = 90_000;
 const PART = 24 * 1024; // a relayed frame's largest part: relays take events of 64 KB, sealed and in base64 a part is ~33 KB
 const INFLIGHT = 24; // relayed parts on their way at once
+// What one room asks of this page at most, whatever its other members do (0.35: until then anyone with the room's
+// secret could open hundreds of connections in another member's tab, or leave half-sent frames for a minute each)
+const MAX_PEERS = 32; // others seen in the room
+const MAX_INCOMING = 16; // connections being answered or open that others started
+const MAX_PER_PEER = 2; // of those, from one peer
+const MAX_PARTS = 8; // relayed frames not yet put together, per channel
+const WELCOME_EVERY = 1000; // ms between answers to someone new (presence), however many come
 const te = new TextEncoder();
 const td = new TextDecoder();
 
@@ -231,11 +238,16 @@ export class Room extends Emitter {
     if (!info || Date.now() - info.t > GONE_AFTER) return;
     if (info.bye) return this.drop(peerId);
     const known = this.peers.get(peerId);
+    if (!known && this.peers.size >= MAX_PEERS) return;
     const peer = { id: peerId, role: info.role, name: info.name, meta: info.meta || {}, seen: Date.now() };
     this.peers.set(peerId, peer);
     if (!known) {
       this.emit('peer', peer);
-      this.beat().catch(() => {}); // someone new: they see us now, not at our next beat
+      // someone new: they see us now, not at our next beat (once a second at most, however many arrive)
+      if (Date.now() - (this.welcomed || 0) >= WELCOME_EVERY) {
+        this.welcomed = Date.now();
+        this.beat().catch(() => {});
+      }
     } else if (known.name !== peer.name || JSON.stringify(known.meta) !== JSON.stringify(peer.meta)) this.emit('peer-update', peer);
   }
 
@@ -305,10 +317,44 @@ export class Room extends Emitter {
     return this.adopt(new DirectChannel(this, peerId, cid, pc, dc), true);
   }
 
+  /** Connections others started that this page holds: being answered, or open. */
+  incomingFrom(peerId = null) {
+    let n = 0;
+    for (const [cid, pc] of this.incoming) if (!peerId || pc.wjsPeer === peerId) n += this.channels.has(cid) || pc.connectionState !== 'closed' ? 1 : 0;
+    for (const ch of this.channels.values()) if (!ch.initiator && ch.kind === 'relay' && (!peerId || ch.peer === peerId)) n++;
+    return n;
+  }
+
   async answer(m) {
-    if (this.left) return;
+    if (this.left || this.incoming.has(m.cid) || this.channels.has(m.cid)) return;
+    if (this.incomingFrom() >= MAX_INCOMING || this.incomingFrom(m.from) >= MAX_PER_PEER) return;
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    pc.wjsPeer = m.from;
     this.incoming.set(m.cid, pc);
+    // one that never becomes a channel, or fails on the way, is closed and forgotten (it held ICE and memory for good)
+    const giveUp = () => {
+      if (this.channels.has(m.cid)) return;
+      pc.close();
+      if (this.incoming.get(m.cid) === pc) this.incoming.delete(m.cid);
+    };
+    const late = setTimeout(giveUp, this.connectTimeout * 2);
+    pc.addEventListener('connectionstatechange', () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        clearTimeout(late);
+        giveUp();
+        if (this.incoming.get(m.cid) === pc) this.incoming.delete(m.cid);
+      }
+    });
+    try {
+      await this.answerWith(pc, m);
+    } catch (err) {
+      clearTimeout(late);
+      giveUp();
+      throw err;
+    }
+  }
+
+  async answerWith(pc, m) {
     pc.addEventListener('datachannel', (e) => {
       const dc = e.channel;
       dc.binaryType = 'arraybuffer';
@@ -327,6 +373,7 @@ export class Room extends Emitter {
   acceptRelay(m) {
     const existing = this.channels.get(m.cid);
     if (existing?.kind === 'relay') return;
+    if (!existing && (this.incomingFrom() >= MAX_INCOMING || this.incomingFrom(m.from) >= MAX_PER_PEER)) return;
     existing?.close('switching to relay', false);
     this.incoming.get(m.cid)?.close();
     this.incoming.delete(m.cid);
@@ -334,6 +381,7 @@ export class Room extends Emitter {
   }
 
   adopt(ch, initiator) {
+    ch.initiator = initiator;
     this.channels.set(ch.cid, ch);
     ch.on('close', () => {
       if (this.channels.get(ch.cid) === ch) this.channels.delete(ch.cid);
@@ -485,11 +533,17 @@ class RelayChannel extends Channel {
     const { s, i, n } = part.msg || {};
     if (!Number.isInteger(s) || !Number.isInteger(i) || !Number.isInteger(n) || n < 1 || n > 64 || i < 0 || i >= n || this.done.has(s)) return;
     let entry = this.parts.get(s);
-    if (!entry) this.parts.set(s, (entry = { n, got: new Map(), at: Date.now() }));
+    if (!entry) {
+      this.forget();
+      if (this.parts.size >= MAX_PARTS) this.parts.delete(this.parts.keys().next().value); // the oldest unfinished goes
+      this.parts.set(s, (entry = { n, got: new Map(), at: Date.now() }));
+    }
+    if (n !== entry.n) return; // a part that says another count than its frame's first: not of this frame
     entry.got.set(i, part.bytes || new Uint8Array(0));
     if (entry.got.size < entry.n) return this.forget();
     this.parts.delete(s);
     this.done.add(s);
+    if (this.done.size > 1024) this.done.delete(this.done.values().next().value);
     const size = [...entry.got.values()].reduce((a, b) => a + b.length, 0);
     const frame = new Uint8Array(size);
     let at = 0;

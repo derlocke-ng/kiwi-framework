@@ -9,7 +9,7 @@ import { relTime, tErr } from '../../../shared/i18n.js';
 import { REPORT_TYPES } from '../../../shared/moderation.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, usePeople, useT } from '../../../ui/hooks';
+import { useBlocks, useIdentity, useKiwi, usePeople, useT, useTrusts } from '../../../ui/hooks';
 import { chatMount } from '../../../ui/notify';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
@@ -25,6 +25,7 @@ const fail = (err: unknown) => toast(tErr(err), 'error');
 /** A listing in the grid: its first photo, title, price, where it is; reserved or sold on it. */
 export function ListingCard({ listing }: { listing: any }) {
   const t = useT();
+  const trusts = useTrusts();
   const placeName = usePlaceName();
   const social = useSocial();
   const blocks = useBlocks();
@@ -39,7 +40,11 @@ export function ListingCard({ listing }: { listing: any }) {
       data-address={listing.address}
     >
       <span className="listing-thumb">
-        {listing.media[0] && !folded ? <MediaImage media={listing.media[0]} small alt={listing.title} /> : <Icon name={folded ? 'eye' : 'package'} />}
+        {listing.media[0] && !folded ? (
+          <MediaImage media={listing.media[0]} small alt={listing.title} trusted={trusts(listing.pubkey)} nested />
+        ) : (
+          <Icon name={folded ? 'eye' : 'package'} />
+        )}
         {listing.status !== 'open' ? <span className={`listing-status ${listing.status}`}>{t(`mk.status.${listing.status}`)}</span> : null}
       </span>
       <span className="listing-info">
@@ -116,6 +121,7 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
   const kiwi = useKiwi();
   const id = useIdentity();
   const people = usePeople();
+  const trusts = useTrusts();
   const blocks = useBlocks();
   const social = useSocial();
   const prefs = usePrefs();
@@ -191,7 +197,7 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
   }
   return (
     <article className={`listing status-${listing.status}`} data-address={listing.address}>
-      <PhotoGrid media={listing.media} alt={listing.title} lead />
+      <PhotoGrid media={listing.media} alt={listing.title} lead trusted={trusts(listing.pubkey)} />
       <header className="listing-head">
         <div>
           <h2 className="listing-title">{listing.title}</h2>

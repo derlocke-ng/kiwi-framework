@@ -28,6 +28,7 @@
   "pl.linkLabel": "Link",
   "pl.receive": "Open",
   "pl.error.badLink": "This link does not open: it was copied incompletely, or it is not a Payload link.",
+  "pl.error.badManifest": "The other side sent a list of files this page cannot take. Nothing was downloaded.",
   "pl.error.gone": "These files are not there any more: the sender deleted them, or the server let them go.",
   "pl.error.noFiles": "Choose files first.",
   "pl.error.noServers": "No media server to put the files on: choose one in the settings.",

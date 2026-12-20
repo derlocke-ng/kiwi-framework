@@ -30,6 +30,7 @@
   "pl.linkLabel": "Link",
   "pl.receive": "Otwórz",
   "pl.error.badLink": "Ten link się nie otwiera: skopiowano go niekompletnie albo to nie jest link Payload.",
+  "pl.error.badManifest": "Druga strona wysłała listę plików, której ta strona nie może przyjąć. Nic nie zostało pobrane.",
   "pl.error.gone": "Tych plików już nie ma: nadawca je usunął albo serwer ich nie zachował.",
   "pl.error.noFiles": "Najpierw wybierz pliki.",
   "pl.error.noServers": "Brak serwera multimediów na pliki: wybierz go w ustawieniach.",

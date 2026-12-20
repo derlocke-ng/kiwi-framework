@@ -123,3 +123,22 @@ test('an entry in today’s form must be published by the key it holds', async (
   r.sync.publish(makeAddressable(30790, lookup.lookupPk, await seal(lookup.wrapKey, { v: 2, sk, alias: user }), other, [['v', '2']]));
   await assert.rejects(login(r.pool, user, 'planted password!'), /Wrong username or password/);
 });
+
+test('an account password is held to what offline guessing would take: common ones, the username in it, and weak ones are refused', async () => {
+  const { passwordIssue } = await import('../../shared/account.js');
+  const r = relay();
+  for (const [pass, code] of [
+    ['short', 'account.error.password'],
+    ['password123', 'account.error.passwordWeak'],
+    ['aaaaaaaaaaaa', 'account.error.passwordWeak'],
+    ['qwertyuiop1', 'account.error.passwordWeak'],
+    ['ada_lovelace2026', 'account.error.passwordName'],
+  ]) {
+    assert.equal(await passwordIssue(pass, 'ada_lovelace'), code, pass);
+    await assert.rejects(createAccount(r, 'ada_lovelace', pass, sk), (err) => err.code === code, pass);
+  }
+  assert.equal(await passwordIssue('river-candle-orbit-velvet', 'ada_lovelace'), null, 'four random words');
+  assert.equal(await passwordIssue('Tq8#vL2!mZ9p', 'ada_lovelace'), null, 'twelve random characters');
+  const made = await createAccount(r, 'ada_lovelace', 'river-candle-orbit-velvet', sk);
+  await assert.rejects(changePassword(r, { skHex: sk, username: 'ada_lovelace', newPassword: 'password1234', old: { lookupPk: made.lookupPk, version: 2 } }), (err) => err.code === 'account.error.passwordWeak');
+});

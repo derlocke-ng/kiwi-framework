@@ -15,7 +15,7 @@ import { now } from '../../../shared/events.js';
 import { relTime } from '../../../shared/i18n.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog } from '../../../ui/dialogs';
-import { useIdentity, useT } from '../../../ui/hooks';
+import { useIdentity, usePeople, useT } from '../../../ui/hooks';
 import { copyText, toastError } from '../../../ui/toast';
 import { FileCard } from '../../../ui/widgets/FileCard';
 import { Modal } from '../../../ui/widgets/Modal';
@@ -405,6 +405,7 @@ export function Thread({
   const dm = useDm();
   const version = useDmVersion(dm);
   const identity = useIdentity();
+  const people = usePeople(); // a friend's photo shows by itself (FileCard)
   const me = identity.pk;
   const [msgs, setMsgs] = useState<any[]>([]);
   const [pins, setPins] = useState<any[]>([]);
@@ -551,7 +552,13 @@ export function Thread({
                   <span>{m.replyTo ? preview(t, m.replyTo) : t('chat.replyMissing')}</span>
                 </button>
               ) : null}
-              {m.deleted ? <p className="gone">{t('chat.deleted')}</p> : m.file ? <FileCard file={m.file} /> : <Text text={m.text} />}
+              {m.deleted ? (
+                <p className="gone">{t('chat.deleted')}</p>
+              ) : m.file ? (
+                <FileCard file={m.file} trusted={m.from === me || Boolean(people?.isFriend(m.from))} />
+              ) : (
+                <Text text={m.text} />
+              )}
               <button
                 type="button"
                 className="meta"

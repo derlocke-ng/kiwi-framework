@@ -50,15 +50,23 @@ export class Sellers {
     this.market = nets.market;
     this.feed = nets.feed || null;
     this.pk = identity.pk;
-    this.space = space;
+    this.liveSpace = typeof space === 'function' ? space : () => space;
     this.rule = rule;
     this.isBlocked = isBlocked;
-    this.decisions = new Map(); // seller pk -> { decision, at, id } the newest by a moderator
+    // seller pk -> Map(author -> { decision, at, id }): every author's newest; which of them moderate is asked when it
+    // is read, so one an owner's newer definition no longer names stops counting at once (0.35: until then the
+    // moderators of the configuration decided, whatever the owner said since)
+    this.decisions = new Map();
     this.counts = new Map(); // seller pk -> { posts: number, at: ms } posts that count, when it was looked at
     this.checking = new Map(); // seller pk -> promise
     this.listeners = new Set();
     this.subs = [];
     this.version = 0;
+  }
+
+  /** The space as it is now: who moderates it is read at every decision (an owned space's newest definition names them). */
+  get space() {
+    return this.liveSpace();
   }
 
   /** Listen, then read, then ask the relays (the data layer's order): moderators' decisions on sellers in this space. */
@@ -80,14 +88,16 @@ export class Sellers {
   }
 
   receive(ev, notify = true) {
-    if (ev.kind !== KINDS.LABEL || !isModerator(this.space, ev.pubkey)) return;
+    if (ev.kind !== KINDS.LABEL) return;
     if (!ev.tags.some((t) => t[0] === 'a' && t[1] === this.space.address)) return;
     const decision = ev.tags.find((t) => t[0] === 'l' && t[2] === SELLER_NAMESPACE)?.[1];
     const pk = ev.tags.find((t) => t[0] === 'p')?.[1];
     if (!['approved', 'revoked'].includes(decision) || !pk) return;
-    const cur = this.decisions.get(pk);
+    if (!this.decisions.has(pk)) this.decisions.set(pk, new Map());
+    const byAuthor = this.decisions.get(pk);
+    const cur = byAuthor.get(ev.pubkey);
     if (cur && (cur.at > ev.created_at || (cur.at === ev.created_at && cur.id <= ev.id))) return;
-    this.decisions.set(pk, { decision, at: ev.created_at, id: ev.id });
+    byAuthor.set(ev.pubkey, { decision, at: ev.created_at, id: ev.id });
     if (notify) this.changed();
   }
 
@@ -106,9 +116,25 @@ export class Sellers {
     return Boolean(this.rule);
   }
 
-  /** A moderator's newest decision on someone: 'approved', 'revoked' or null. */
+  /**
+   * When the newest decision on someone seen here was dated (by anyone): a moderator's next one is dated after it, so
+   * a revoke and an approval within one second do not tie (0.35 keeps decisions per author, and the seller's page read
+   * the old single entry's `at`, which was then undefined: the market suite lost the approval one run in two).
+   */
+  lastAt(pk) {
+    let at = 0;
+    for (const d of (this.decisions.get(pk) || new Map()).values()) at = Math.max(at, d.at);
+    return at;
+  }
+
+  /** A moderator's newest decision on someone: 'approved', 'revoked' or null; only those who moderate the space now count. */
   decision(pk) {
-    return this.decisions.get(pk)?.decision || null;
+    let best = null;
+    for (const [author, d] of this.decisions.get(pk) || []) {
+      if (!isModerator(this.space, author)) continue;
+      if (!best || d.at > best.at || (d.at === best.at && d.id < best.id)) best = d;
+    }
+    return best?.decision || null;
   }
 
   /**

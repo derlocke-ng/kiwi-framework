@@ -80,7 +80,8 @@ export function parseShare(fragment) {
 export async function openShare(ref) {
   let manifest;
   try {
-    const bytes = await openFile({ url: `${ref.server}/${ref.x}`, x: ref.x, key: ref.key, nonce: ref.nonce });
+    // a list of files: a few kilobytes (a link's maker chooses what it says, so no more is read)
+    const bytes = await openFile({ url: `${ref.server}/${ref.x}`, x: ref.x, key: ref.key, nonce: ref.nonce }, { max: 1024 * 1024 });
     manifest = JSON.parse(td.decode(bytes));
   } catch (err) {
     if (err?.code === 'media.error.notFound') throw fail('pl.error.gone', 'These files are not there any more: the sender deleted them, or the server let them go.');

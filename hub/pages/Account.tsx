@@ -16,6 +16,7 @@ import {
   newRoot,
   npub,
   nsec,
+  passwordIssue,
   pubkeyOf,
   upgradeAccount,
 } from '../../shared/account.js';
@@ -295,7 +296,7 @@ export function Account({ full = false }: { full?: boolean }) {
       deviceId({ fresh: true }); // and is a new device, not one that was signed out
       let next: Record<string, unknown>;
       if (mode === 'create') {
-        checkPassword(pass);
+        await checkPassword(pass, String(f.get('alias') || ''));
         if (pass !== String(f.get('pass2') || '')) throw new Error(t('account.passwordsMismatch'));
         setProgress(t('account.progress.create'));
         const pow = DISTRIBUTION.policy?.registerPow || 0; // the proof of work the hub's relay asks of a sign-up
@@ -337,8 +338,11 @@ export function Account({ full = false }: { full?: boolean }) {
         const { sk, root } = importFullKey(String(f.get('key') || ''), pass);
         next = { sk, pk: pubkeyOf(sk), alias: null, accountPk: null, imported: true, created: Date.now(), since, ...(root ? { root } : {}) };
       }
+      // an account whose password is guessed offline in reasonable time: it opens as before, and is told so
+      const weak = mode === 'signin' ? await passwordIssue(pass, String(next.alias || '')) : null;
       adoptIdentity(next);
       await kiwi.restart();
+      if (weak) toast(t('account.weakPassword'), 'error');
       if (next.alias) await kiwi.rememberAccount({ alias: String(next.alias), accountPk: (next.accountPk as string | null) || null }); // the key's own settings carry them to every device
       setBusy(false);
       setProgress('');

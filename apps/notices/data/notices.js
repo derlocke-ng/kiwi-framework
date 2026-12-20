@@ -79,7 +79,7 @@ export class Notices {
   constructor(net, identity, { space = null } = {}) {
     this.net = net;
     this.identity = identity;
-    this.space = space;
+    this.liveSpace = typeof space === 'function' ? space : () => space;
     /** address -> { address, event, pubkey, id, data, created_at, expires, deleted? } */
     this.posts = new Map();
     /** address -> Map(voter -> { v, at }) */
@@ -90,6 +90,11 @@ export class Notices {
     this.listeners = new Set();
     this.timer = null;
     this.version = 0;
+  }
+
+  /** The space as it is now: its moderators are read at every count (an owned space's newest definition names them). */
+  get space() {
+    return this.liveSpace();
   }
 
   async start() {
