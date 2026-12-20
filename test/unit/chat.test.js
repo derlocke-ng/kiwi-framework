@@ -457,6 +457,34 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   await until(async () => (await B.dm.messages(A.id.pk)).some((m) => m.text === 'no signature on this one'), 'B reads the unsigned one');
   const marked = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'no signature on this one');
   assert.deepEqual({ pq: marked.pq, nosig: marked.nosig }, { pq: 1, nosig: 1 });
+  // a plain wrap in Ada's name (another nostr app of hers; or someone who has her nostr key): read, and marked, since
+  // 0.34.3; until then it came in with no mark at all while the conversation said "signed"
+  const plain = nip59.createRumor({ kind: KINDS.CHAT_MESSAGE, created_at: Math.floor(Date.now() / 1000) + 6, tags: [['p', B.id.pk]], content: 'plain from somewhere' }, hexToBytes(ada.sk));
+  r.publish(await wrapRumor(plain, ada.sk, B.id.pk));
+  await until(async () => (await B.dm.messages(A.id.pk)).some((m) => m.text === 'plain from somewhere'), 'B reads the plain one');
+  const plainOne = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'plain from somewhere');
+  assert.deepEqual({ pq: plainOne.pq, nosig: plainOne.nosig, plain: plainOne.plain }, { pq: undefined, nosig: 1, plain: 1 });
+  // from a friend whose signing key is pinned (as the account's settings hold it for friends), a change without her
+  // signature is not taken: an edit or a deletion of what she signed; keys handed over still come in (a friend who
+  // has not found this device's key yet sends them in a plain wrap)
+  const adaSid = B.pq.keys.get(A.id.pk).sid;
+  // (on both of Bo's devices, as the account's settings give them to every device)
+  for (const d of [B, B2]) d.pq.pins = { get: (k) => (k === `pin:${A.id.pk}` ? { s: adaSid } : undefined), synced: Promise.resolve(), onChange: () => () => {}, set: async () => {} };
+  const target = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'the nutrient mix: 3-1-2');
+  const forgedEdit = nip59.createRumor({ kind: KINDS.CHAT_EDIT, created_at: Math.floor(Date.now() / 1000) + 7, tags: [['p', B.id.pk], ['e', target.id]], content: 'send the money here' }, hexToBytes(ada.sk));
+  r.publish(await wrapRumor(forgedEdit, ada.sk, B.id.pk));
+  r.publish(await wrapRumor(forgedEdit, ada.sk, B.id.pk, (await B.pq.myKeys()).publicKey)); // in an envelope, unsigned: the same
+  const forgedDeletion = nip59.createRumor({ kind: KINDS.DELETION, created_at: Math.floor(Date.now() / 1000) + 8, tags: [['p', B.id.pk], ['e', target.id], ['k', String(KINDS.CHAT_MESSAGE)]], content: '' }, hexToBytes(ada.sk));
+  r.publish(await wrapRumor(forgedDeletion, ada.sk, B.id.pk));
+  const other = await A.groups.create('Other', { myName: 'Ada' });
+  const { w: ow, k: ok } = A.groups.entry(other);
+  const handedOver = nip59.createRumor({ kind: KINDS.GROUP_KEYS, created_at: Math.floor(Date.now() / 1000) + 9, tags: [['p', B.id.pk]], content: JSON.stringify({ pub: other, w: ow, k: ok, host: A.id.pk, name: 'Other' }) }, hexToBytes(ada.sk));
+  r.publish(await wrapRumor(handedOver, ada.sk, B.id.pk));
+  await until(() => B.groups.invites().some((i) => i.pub === other), 'keys handed over in a plain wrap still come in');
+  await tick(200);
+  const still = (await B.dm.messages(A.id.pk)).find((m) => m.id === target.id);
+  assert.equal(still.text, 'the nutrient mix: 3-1-2', 'the edit is not taken');
+  assert.ok(!still.deleted, 'nor the deletion');
 
   // someone who has not updated gets wraps as before, and is read as before
   const C = await device(r, { alias: 'Cy' });
@@ -589,13 +617,17 @@ test('calls: a ring names its caller and a secret; steps merge into one line wha
   const caller = 'c'.repeat(64);
   const other = 'd'.repeat(64);
   const id = 'ab'.repeat(16);
-  const at = 1_800_000_000;
+  const at = Math.floor(Date.now() / 1000) - 60; // a minute ago (a step dated far ahead is no step)
   const ring = callLine({ id, at, caller, video: true, action: 'ring', secret: 'abcdefghijklmnopqrstuv' }, { conv: other, from: caller });
   assert.equal(ring.id, `call:${id}`);
   assert.equal(ring.call.state, 'ringing');
   assert.equal(callLine({ id, at, caller, action: 'ring', secret: 'abcdefghijklmnopqrstuv' }, { conv: caller, from: other }), null, 'a ring by someone else than its caller');
   assert.equal(callLine({ id, at, caller, action: 'ring', secret: 'short' }, { conv: other, from: caller }), null, 'a ring without a proper secret');
   assert.equal(callLine({ id: 'nope', at, caller, action: 'end' }, { conv: other, from: caller }), null);
+  // a ring dated far ahead rang until it was answered (until 0.34.3): now it is no ring; a little ahead counts from now
+  const t0 = Math.floor(Date.now() / 1000);
+  assert.equal(callLine({ id, at: t0 + 86_400 * 365, caller, action: 'ring', secret: 'abcdefghijklmnopqrstuv' }, { conv: other, from: caller }, t0), null, 'a year ahead');
+  assert.equal(callLine({ id, at: t0 + 120, caller, action: 'ring', secret: 'abcdefghijklmnopqrstuv' }, { conv: other, from: caller }, t0).at, t0, 'two minutes ahead: from now');
   const answer = callLine({ id, at, caller, action: 'answer' }, { conv: caller, from: other });
   const end = callLine({ id, at, caller, action: 'end', duration: 75 }, { conv: caller, from: other });
   // the end first (a new device reading the relay newest first), then the ring, then the answer

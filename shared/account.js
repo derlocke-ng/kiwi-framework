@@ -232,7 +232,7 @@ export const accountFilters = (lookupPk) => [
 export async function openAccountEvent(event, wrapKey) {
   if (!event?.content) return null;
   try {
-    const data = await open(wrapKey, event.content);
+    const data = await open(wrapKey, event.content, { max: 64 * 1024 }); // a key, a name and a secret: a few hundred bytes
     if (!data?.sk || !isHex64(data.sk)) return null;
     const version = accountVersion(event);
     if (version === 2 && event.pubkey !== getPublicKey(hexToBytes(data.sk))) return null;
@@ -242,11 +242,25 @@ export async function openAccountEvent(event, wrapKey) {
   }
 }
 
-/** The account a lookup key opens, from the relays: the newest entry that opens, in either form. */
+/**
+ * The account a lookup key opens, from the relays: the newest entry that opens, in either form. Anyone can put an
+ * entry at this address under a key of their own, newer and quicker than the real one: the lookup stops early only
+ * on an entry that opens (with the key it holds as its author), never on one that merely has content. Until 0.34.3
+ * such a decoy made the right password look wrong.
+ */
 async function findAccount(pool, lookup, { ms = 8000 } = {}) {
-  const events = await pool.fetch(accountFilters(lookup.lookupPk), { ms, until: (found) => found.some((e) => e.content) });
+  const opened = new Map(); // event id -> what it opens to (a promise), each tried once
+  const tryOpen = (ev) => {
+    if (!opened.has(ev.id)) opened.set(ev.id, openAccountEvent(ev, lookup.wrapKey));
+    return opened.get(ev.id);
+  };
+  const opens = async (found) => {
+    for (const e of found) if (e.content && (await tryOpen(e))) return true;
+    return false;
+  };
+  const events = await pool.fetch(accountFilters(lookup.lookupPk), { ms, until: opens });
   for (const ev of events.sort((a, b) => b.created_at - a.created_at)) {
-    const data = await openAccountEvent(ev, lookup.wrapKey);
+    const data = await tryOpen(ev);
     if (data) return { ...data, pk: getPublicKey(hexToBytes(data.sk)), event: ev };
   }
   return null;

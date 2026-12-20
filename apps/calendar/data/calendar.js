@@ -3,7 +3,7 @@
 // the reminders, which go off while a page of the calendar is open on this
 // device: each one once, a late one (the page was closed) up to a quarter of
 // an hour after its time, then no more.
-import { store } from '../../../shared/util.js';
+import { safeDecode, store } from '../../../shared/util.js';
 
 /** The app's settings in the account (shared/settings.js): the server, the login, hidden calendars, the view. */
 export const NAMESPACE = 'calendar';
@@ -19,7 +19,8 @@ export function parseRoute(hash) {
   const h = String(hash || '').replace(/^#\/?/, '');
   if (h.startsWith('settings')) return { page: 'settings' };
   const m = /^e\/(\d{4}-\d{2}-\d{2})\/(.+)$/.exec(h);
-  if (m) return { page: 'event', day: m[1], id: decodeURIComponent(m[2]) };
+  const id = m ? safeDecode(m[2]) : null;
+  if (m && id !== null) return { page: 'event', day: m[1], id };
   return { page: 'view' };
 }
 

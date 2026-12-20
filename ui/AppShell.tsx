@@ -3,12 +3,14 @@
 // pill and the account button; the language question for browsers in
 // another language; the footer back to the hub; and the settings page every
 // app has (identity, the app's own cards, "How it works"); notices about
-// friend requests and shares come with the shell.
+// friend requests and shares come with the shell. A page that cannot be drawn
+// (a link someone sent that it cannot read, say) shows a way back instead of
+// leaving the app blank.
 //
 //   <AppShell footer={t('app.footer')}>…the page…</AppShell>
 //   <AppSettings title=… backLabel=… how={['myapp.how.1', 'relays']}>…cards…</AppSettings>
-import type { ReactNode } from 'react';
-import { useState } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
+import { Component, useState } from 'react';
 import { npub } from '../shared/account.js';
 import { appById, mountById } from '../shared/apps.js';
 import { DISTRIBUTION } from '../shared/distribution.js';
@@ -69,6 +71,42 @@ export interface AppShellProps {
   right?: ReactNode;
 }
 
+/** What a page could not draw: a short note and the way back to the app's start, instead of a blank app. A new address tries again. */
+class PageBoundary extends Component<{ children: ReactNode; home: string }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error('A page could not be drawn', error, info.componentStack);
+  }
+  componentDidMount() {
+    addEventListener('hashchange', this.reset);
+  }
+  componentWillUnmount() {
+    removeEventListener('hashchange', this.reset);
+  }
+  reset = () => {
+    if (this.state.failed) this.setState({ failed: false });
+  };
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <PageFailed home={this.props.home} />;
+  }
+}
+
+function PageFailed({ home }: { home: string }) {
+  const t = useT();
+  return (
+    <section className="card" id="pageError">
+      <p>{t('app.pageError')}</p>
+      <a className="btn btn-primary" id="pageErrorBack" href={home}>
+        {t('app.pageErrorBack')}
+      </a>
+    </section>
+  );
+}
+
 export function AppShell({ children, footer = '', home = '#/', homeLabel, settings = '#/settings', right }: AppShellProps) {
   const kiwi = useKiwi();
   const mount = useMount();
@@ -94,7 +132,7 @@ export function AppShell({ children, footer = '', home = '#/', homeLabel, settin
       />
       <LanguageBanner />
       <main id="view" className="view" tabIndex={-1}>
-        {children}
+        <PageBoundary home={home}>{children}</PageBoundary>
       </main>
       <footer className="foot">
         <a href={kiwi.base}>{DISTRIBUTION.name}</a>

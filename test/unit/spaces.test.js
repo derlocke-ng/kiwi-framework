@@ -42,6 +42,23 @@ test('a space nobody owns has a key made from the hub’s id and its own; an own
   assert.equal(gems.owner, ownerPk);
   assert.equal(gems.network, null, 'no relays: on its mount’s network');
   assert.ok(isModerator(gems, ownerPk) && isModerator(gems, 'b'.repeat(64)) && !isModerator(gems, 'c'.repeat(64)) && !isModerator(null, ownerPk));
+  // the key of a space nobody owns is computed from public ids: anyone has it, so it moderates nothing (until 0.34.3 it did)
+  assert.equal(isModerator(jobs, jobs.owner), false, 'the derived key is no moderator');
+  assert.equal(isModerator(jobs, getPublicKey(hexToBytes(spaceKey('acme', 'jobs')))), false, 'whoever computes it');
+});
+
+test('another hub’s space nobody owns is named by that hub’s id: the same address, still nobody’s, its derived key no moderator', () => {
+  const [mine] = resolveSpaces(config);
+  const [theirs] = resolveSpaces({ id: 'fork', moderators: ['e'.repeat(64)], spaces: [{ id: 'jobs', hub: 'acme' }] });
+  assert.equal(theirs.address, mine.address, 'the same space');
+  assert.equal(theirs.owned, false);
+  assert.equal(theirs.hub, 'acme');
+  assert.equal(isModerator(theirs, theirs.owner), false);
+  assert.ok(isModerator(theirs, 'e'.repeat(64)), 'the fork’s own moderators moderate it there');
+  // copying the derived key as an owner, as forks were once told to, makes it an owned space whose definition
+  // anyone can sign: the distribution check refuses an owner together with a hub, and the docs say to use hub
+  const [copied] = resolveSpaces({ id: 'fork', spaces: [{ id: 'jobs', owner: mine.owner }] });
+  assert.equal(copied.owned, true);
 });
 
 test('the definition event carries the NIP-72 tags and ours, and reads back the same', () => {

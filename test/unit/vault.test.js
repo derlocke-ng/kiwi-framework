@@ -165,6 +165,14 @@ test('backups: the vault as it is, opened with its passphrase; 0.26 authenticato
     back.items.map((i) => i.name),
     ['Shop'],
   );
+  // a backup someone else made, asking for a gigabyte of memory and minutes of work: refused before any of it
+  for (const kdf of [{ N: 2 ** 20 }, { r: 7, p: 16 }, { N: 2 ** 16 + 1 }]) {
+    const started = Date.now();
+    const heavy = { ...file, keys: { ...file.keys, kdf: { ...file.keys.kdf, ...kdf } } };
+    assert.equal(isKeys(heavy.keys), false);
+    await assert.rejects(readBackup(heavy, PASS), (err) => err.code === 'vault.error.notBackup');
+    assert.ok(Date.now() - started < 500, `refused at once: ${JSON.stringify(kdf)}`);
+  }
   const v1 = await createVault(PASS, [{ id: 'x', issuer: 'Old', account: 'ada', secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 }]);
   const old = await readBackup({ type: 'kiwi-authenticator-backup', v: 1, vault: v1.record }, PASS);
   assert.equal(old.kind, 'authenticator');

@@ -33,7 +33,7 @@
 
 import { onRoot, rootKey } from './account.js';
 import { CHANGE_KINDS, callLine, changeOf, cleanTimer, isNews, myReactions, replyOf } from './chatlog.js';
-import { expiryOf, isHex64, KINDS, keyId, makeAddressable, now, open, seal, sign } from './events.js';
+import { expiryOf, isHex64, KINDS, keyId, makeAddressable, now, OPEN_SMALL, open, seal, sign } from './events.js';
 import { cleanFile, fileFromRumor, fileTags } from './files.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, verifyEvent } from './nostr.mjs';
 import { baseStore, whole } from './peers.js';
@@ -366,7 +366,7 @@ export class Groups {
   async unseal(g, content) {
     for (const k of [g.k, ...(g.keys || [])]) {
       try {
-        return await open(hexToBytes(k), content);
+        return await open(hexToBytes(k), content, { max: OPEN_SMALL });
       } catch {}
     }
     return null;

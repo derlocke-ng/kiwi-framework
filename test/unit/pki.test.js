@@ -342,3 +342,20 @@ test('X.509 with ML-DSA-65, by OpenSSL 3.5: it derives the same public key, take
   const outside = await issue(limited, { kind: 'server', cn: 'localhost', dns: ['localhost'], days: 30, keyType: 'ml-dsa-65' });
   await assert.rejects(handshake13(outside, limited.certPem), /permitted subtree|PERMITTED/i);
 });
+
+test('an OpenSSH key file asking for billions of bcrypt rounds is refused before the work starts', async () => {
+  const k = await newSshKey('ed25519', 'ada@rounds');
+  const encrypted = await exportPrivateKey(k.privateKey, 'file passphrase');
+  const body = Buffer.from(encrypted.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
+  // after the kdf name "bcrypt": the options' length, the salt's length, the salt, then the rounds
+  const at = body.indexOf(Buffer.from('bcrypt')) + 'bcrypt'.length;
+  const saltLen = body.readUInt32BE(at + 4);
+  const roundsAt = at + 8 + saltLen;
+  assert.equal(body.readUInt32BE(roundsAt), 16, 'found the rounds this code writes');
+  body.writeUInt32BE(0xffffffff, roundsAt);
+  const patched = `-----BEGIN OPENSSH PRIVATE KEY-----\n${body.toString('base64').match(/.{1,70}/g).join('\n')}\n-----END OPENSSH PRIVATE KEY-----\n`;
+  const started = Date.now();
+  await assert.rejects(readPrivateKey(patched, 'file passphrase'), (err) => err.code === 'ssh.error.cipher');
+  assert.ok(Date.now() - started < 500, 'refused at once (until 0.34.3 it froze the page)');
+  assert.ok((await readPrivateKey(encrypted, 'file passphrase')).publicKey, 'a key as ssh-keygen makes it still reads');
+});

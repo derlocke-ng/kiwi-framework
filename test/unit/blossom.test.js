@@ -113,3 +113,35 @@ test('a server whose refusals the page cannot read is still found to take photos
     await quiet.close();
   }
 });
+
+test('the development media server: a blob belongs to everyone who uploaded it, and it answers this machine alone', async () => {
+  const server = await startBlossom();
+  try {
+    assert.equal(server.blobs.constructor, Map);
+    const other = bytesToHex(generateSecretKey());
+    const otherPk = getPublicKey(hexToBytes(other));
+    const data = bytes('the same bytes, uploaded twice');
+    const a = await upload([server.url], data, { sk });
+    await upload([server.url], data, { sk: other });
+    const list = async (who) => (await (await fetch(`${server.url}/list/${who}`)).json()).length;
+    assert.deepEqual([await list(pk), await list(otherPk)], [1, 1], 'listed for both');
+    await removeBlob(server.url, a.sha256, sk);
+    assert.equal((await fetch(`${server.url}/${a.sha256}`)).status, 200, 'the first uploader’s delete leaves it for the second (until 0.34.3 it was gone)');
+    assert.deepEqual([await list(pk), await list(otherPk)], [0, 1]);
+    await removeBlob(server.url, a.sha256, other);
+    assert.equal((await fetch(`${server.url}/${a.sha256}`)).status, 404, 'gone once nobody keeps it');
+    const { createConnection } = await import('node:net');
+    const port = Number(new URL(server.url).port);
+    const reach = (host) =>
+      new Promise((resolve) => {
+        const s = createConnection({ host, port }, () => (s.end(), resolve(true)));
+        s.on('error', () => resolve(false));
+      });
+    assert.equal(await reach('127.0.0.1'), true);
+    const { networkInterfaces } = await import('node:os');
+    const outside = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    if (outside) assert.equal(await reach(outside.address), false, `not on ${outside.address}`);
+  } finally {
+    await server.close();
+  }
+});

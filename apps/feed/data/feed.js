@@ -20,10 +20,10 @@
 // comments; likes and reports are plain (relays see who liked what, not what
 // it says). An entry its writer did not mark 18+ or as an ad can be marked by
 // reports and by the space's moderators (shared/social.js, Marks).
-import { addressOf, isHex64, KINDS, makeAddressable, now, open, seal, sign, stamp } from '../../../shared/events.js';
+import { addressOf, isHex64, KINDS, makeAddressable, now, OPEN_SMALL, open, seal, sign, stamp } from '../../../shared/events.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { MARKS, markTags } from '../../../shared/social.js';
-import { fail, randomId } from '../../../shared/util.js';
+import { fail, randomId, safeDecode } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -201,7 +201,7 @@ export class FeedData {
     if (!k) return null;
     let v;
     try {
-      v = await open(k, ev.content);
+      v = await open(k, ev.content, { max: OPEN_SMALL });
     } catch {
       return null;
     }
@@ -357,7 +357,8 @@ export class FeedData {
 export function parseRoute(hash) {
   const h = String(hash || '');
   const e = /^#\/(e|d)\/([0-9a-f]{64})\/([^/?]+)(?:\?(.*))?$/.exec(h);
-  if (e) return { page: e[1] === 'd' ? 'diary' : 'entry', pk: e[2], d: decodeURIComponent(e[3]), params: new URLSearchParams(e[4] || '') };
+  const d = e ? safeDecode(e[3]) : null;
+  if (e && d !== null) return { page: e[1] === 'd' ? 'diary' : 'entry', pk: e[2], d, params: new URLSearchParams(e[4] || '') };
   const p = /^#\/p\/([0-9a-f]{64})/.exec(h);
   if (p && isHex64(p[1])) return { page: 'person', pk: p[1] };
   if (h.startsWith('#/settings')) return { page: 'settings' };

@@ -1,7 +1,7 @@
 # kiwi.manifest: this app's entry for the Kiwi Network web catalog
 NAME=feed
 DESCRIPTION=A feed of entries with photos and diaries of them for a community, friends, a circle or only you; sealed before they leave the browser
-VERSION=0.3.0
+VERSION=0.3.1
 CATEGORY=App
 COMPONENTS=web
 FRAMEWORK=kiwi-framework

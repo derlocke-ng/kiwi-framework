@@ -35,7 +35,9 @@ const td = new TextDecoder();
 /** A new set of scrypt parameters with a fresh salt. */
 const newKdf = () => ({ name: 'scrypt', N: PARAMS.N, r: PARAMS.r, p: PARAMS.p, salt: b64url(crypto.getRandomValues(new Uint8Array(16))) });
 
-const isKdf = (k) => Boolean(k && k.name === 'scrypt' && typeof k.salt === 'string' && k.N >= 2 ** 14 && k.N <= 2 ** 20 && k.r >= 1 && k.r <= 32 && k.p >= 1 && k.p <= 16);
+// The settings this code writes (N 2^16, r 8, p 1), and a little room around N. A file someone else made (a backup to
+// import) chose its own: until 0.34.3 one could ask for up to 1 GB of memory and minutes of work, and hang the tab.
+const isKdf = (k) => Boolean(k && k.name === 'scrypt' && typeof k.salt === 'string' && Number.isInteger(k.N) && k.N >= 2 ** 14 && k.N <= 2 ** 17 && (k.N & (k.N - 1)) === 0 && k.r === 8 && k.p === 1);
 
 /**
  * The AES-GCM key a passphrase and salt give.

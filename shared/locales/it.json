@@ -192,6 +192,8 @@
   "app.settings.deviceKey": "Tutto qui è firmato con la chiave di questo dispositivo. Con un account ti segue su ogni dispositivo.",
   "app.settings.siteHint": "Account, relay, lingua, aspetto, backup e persone bloccate sono nelle impostazioni del sito e valgono per ogni strumento.",
   "app.settings.openSite": "Apri le impostazioni del sito",
+  "app.pageError": "Non è stato possibile mostrare questa pagina. Forse il link è danneggiato.",
+  "app.pageErrorBack": "Torna all’inizio",
   "people.requestNotice": "{name} vuole diventare tuo amico.",
   "people.shareNotice": "{name} ha condiviso qualcosa con te in {app}.",
   "people.open": "Apri",
@@ -469,6 +471,7 @@
   "pq.keyAcceptText": "Da ora in poi, ciò che invii a {name} è sigillato per la nuova chiave, su tutti i tuoi dispositivi. Accettala solo se te l’ha detto di persona che ha ricominciato da capo.",
   "pq.keyPinned": "La sua chiave di firma è fissata nel tuo account",
   "pq.nosig": "Sigillato, ma non firmato con la sua chiave post-quantistica. Così invia i messaggi un suo dispositivo non ancora aggiornato.",
+  "pq.plain": "Non sigillato con la sua chiave post-quantistica, anche se ne ha una. Così invia i messaggi un’altra sua app nostr; potrebbe farlo anche chi le avesse rubato la chiave nostr.",
   "pq.changed": "La sua chiave è cambiata e non hai accettato quella nuova, quindi non è stato inviato nulla. Apri la conversazione con questa persona per decidere.",
   "pq.noKey": "In questo momento la sua chiave non si trova sui relay, e niente le arriva senza sigillo. Riprova tra un attimo.",
   "audience.needsSecret": "Questo dispositivo ha bisogno del tuo secondo segreto prima di poter pubblicare per questi lettori."

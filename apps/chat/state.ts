@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext } from 'react';
 import { parseGroupLink } from '../../shared/groups.js';
 import { hintQuery, readHints } from '../../shared/relaylists.js';
-import { store } from '../../shared/util.js';
+import { safeDecode, store } from '../../shared/util.js';
 import { useTick } from '../../ui/hooks';
 
 export const DmContext = createContext<any>(null);
@@ -50,8 +50,8 @@ export function parseRoute(hash: string): Route {
   const m = hash.match(/^#\/(dm|room)\/([^/?]+)/);
   if (m?.[1] === 'dm' && /^[0-9a-f]{64}$/i.test(m[2]))
     return { page: 'dm', pk: m[2].toLowerCase(), draft: String(query.get('text') || '').slice(0, 2000), focus: focusOf(query) };
-  if (m?.[1] === 'room' && m[2].length >= 8)
-    return { page: 'room', secret: decodeURIComponent(m[2]), relays: readHints(new URLSearchParams(hash.split('?')[1] || '')) };
+  const secret = m?.[1] === 'room' && m[2].length >= 8 ? safeDecode(m[2]) : null;
+  if (secret) return { page: 'room', secret, relays: readHints(new URLSearchParams(hash.split('?')[1] || '')) };
   if (hash.startsWith('#/settings')) return { page: 'settings' };
   if (hash.startsWith('#/search')) return { page: 'search', q: String(query.get('q') || '').slice(0, 200) };
   // the call this page is in, or a ringing one by its id (a toast on another page led here)
@@ -67,7 +67,7 @@ export function parseJoinInput(text: string): string | null {
   const g = parseGroupLink(s);
   if (g) return `#/group/${g.pub}/${g.host}/${g.invite}/${encodeURIComponent(g.name)}${g.relays.length ? `?${hintQuery(g.relays)}` : ''}`;
   const m = s.match(/#\/room\/([^/?\s]+)/);
-  const secret = m ? decodeURIComponent(m[1]) : s;
+  const secret = m ? (safeDecode(m[1]) ?? '') : s;
   const relays = m ? readHints(new URLSearchParams(s.split('?')[1] || '')) : [];
   return /^[A-Za-z0-9_-]{8,}$/.test(secret) ? `#/room/${encodeURIComponent(secret)}${relays.length ? `?${hintQuery(relays)}` : ''}` : null;
 }

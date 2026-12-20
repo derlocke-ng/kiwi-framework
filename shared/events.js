@@ -173,13 +173,59 @@ export async function seal(keyBytes, value) {
   return bytesToB64url(out);
 }
 
-/** Decrypt a sealed payload. Throws on a wrong key or damaged data. */
-export async function open(keyBytes, payload) {
+/**
+ * The most a sealed payload may unzip to (bytes). A payload is zipped by whoever sealed it, and anyone who holds the
+ * key can seal: a space's key is computed from public ids, so anyone on a relay could post 100 KB that unzips to
+ * 100 MB in every reader's tab (until 0.34.3). What people write is far smaller: a reader of posts, envelopes and
+ * groups passes 1 MB (OPEN_SMALL); settings and boards keep the default.
+ */
+export const OPEN_MAX = 8 * 1024 * 1024;
+export const OPEN_SMALL = 1024 * 1024;
+
+const tooLarge = () => Object.assign(new Error('Sealed payload too large'), { code: 'seal.tooLarge' });
+
+/** Unzip with a ceiling: read piece by piece and stop past `max` bytes, before the whole is ever held. */
+async function inflate(bytesIn, max) {
+  const stream = new DecompressionStream('gzip');
+  const writer = stream.writable.getWriter();
+  writer.write(bytesIn).catch(() => {}); // settles when the reader below takes it, or fails when the reader gives up
+  writer.close().catch(() => {});
+  const reader = stream.readable.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/**
+ * Decrypt a sealed payload. Throws on a wrong key, damaged data, or a payload that unzips past `max` bytes
+ * (`seal.tooLarge`).
+ * @param {Uint8Array} keyBytes
+ * @param {string} payload
+ * @param {{ max?: number }} [options]
+ */
+export async function open(keyBytes, payload, { max = OPEN_MAX } = {}) {
   const u8 = b64urlToBytes(payload);
   const version = u8[0];
   if (version !== 1 && version !== 2) throw new Error('Unknown payload version');
   let plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(1, 13), additionalData: new Uint8Array([version]) }, await aesKey(keyBytes, 'decrypt'), u8.subarray(13)));
-  if (version === 2) plain = await pipe(plain, new DecompressionStream('gzip'));
+  if (version === 2) plain = await inflate(plain, max);
+  else if (plain.length > max) throw tooLarge();
   return JSON.parse(td.decode(plain));
 }
 

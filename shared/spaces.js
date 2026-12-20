@@ -12,7 +12,13 @@
 // moderators and texts. A space without an owner belongs to its hub's config:
 // its key is derived from the hub's id and its own, so the space has an
 // address and other nostr clients find a definition, and the hub itself
-// publishes that definition when the relays lack it.
+// publishes that definition when the relays lack it. That key is public
+// knowledge (anyone can compute it), so it is no moderator and no owner's
+// word (0.34.3: until then it counted as a moderator, and anyone could fold
+// posts, mark them and approve sellers in such a space). Another hub serves a
+// space nobody owns by naming the hub it comes from (`hub`), never by copying
+// the derived key as an owner: an owned space's definition names its
+// moderators, and anyone can sign one under that key.
 import { DISTRIBUTION } from './distribution.js';
 import { addressOf, deriveKey, KINDS, keyId, makeAddressable, supersedes } from './events.js';
 import { bytesToHex, getPublicKey, hexToBytes, nip19, sha256, verifyEvent } from './nostr.mjs';
@@ -63,15 +69,19 @@ export function resolveSpaces(config) {
 
 function resolveSpace(s, hubId, hubMods = []) {
   const id = String(s.id);
-  const owned = HEX64.test(String(s.owner || ''));
-  const sk = owned ? null : spaceKey(hubId, id);
+  // `hub`: a space nobody owns that another hub defines (its key is derived from that hub's id); it stays unowned here too
+  const from = s.hub != null && String(s.hub) ? String(s.hub) : hubId;
+  const owned = from === hubId && HEX64.test(String(s.owner || ''));
+  const sk = owned ? null : spaceKey(from, id);
   const owner = owned ? String(s.owner) : getPublicKey(hexToBytes(sk));
   const relays = relayList(s.relays);
   return {
     id,
     owner,
     owned,
-    /** the derived secret key of a space nobody owns; null for an owned one */
+    /** the hub whose id the key of a space nobody owns is derived from; null for an owned one */
+    hub: owned ? null : from,
+    /** the derived secret key of a space nobody owns (public knowledge: anyone can compute it); null for an owned one */
     sk,
     address: spaceAddress(owner, id),
     name: String(s.name || id).slice(0, LIMITS.name),
@@ -113,8 +123,11 @@ export function spaceReadKey(space) {
   return { k, kid: keyId(k) };
 }
 
-/** Does `pk` moderate this space: its owner, or one of the moderators named? */
-export const isModerator = (space, pk) => Boolean(space && pk && (space.owner === pk || space.moderators.includes(pk)));
+/**
+ * Does `pk` moderate this space: the owner of an owned space, or one of the moderators named? The key of a space
+ * nobody owns is derived from public ids, so it never counts.
+ */
+export const isModerator = (space, pk) => Boolean(space && pk && ((space.owned && space.owner === pk) || (space.moderators || []).includes(pk)));
 
 /**
  * The definition event of a space, from what the hub knows of it: the NIP-72 tags other clients read

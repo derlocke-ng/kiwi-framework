@@ -8,6 +8,7 @@
 //   policy.requireHub   true: the hub's pages wait while no relay of the hub's network is reachable
 //   mounts[].network    'hub' (default) or 'public'
 //   spaces[]            id (a slug), owner (a hex pubkey, or none: the hub's own, with a derived key),
+//                       or hub (the id of the hub a space nobody owns comes from, to serve another hub's space),
 //                       name, relays (the space's own network, or none: the mount's)
 //   mounts[].space      the id of one of the spaces
 //   mounts[].requireAccount, policy.requireAccount   true or false: only people with an account use it
@@ -56,6 +57,8 @@ export function checkDistribution(config) {
     if (ids.has(id)) problems.push(`space "${id}" is listed twice`);
     ids.add(id);
     if (s?.owner != null && !HEX64.test(String(s.owner))) problems.push(`space "${id}": owner is a 64-character hex pubkey, or left out`);
+    if (s?.hub != null && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(String(s.hub))) problems.push(`space "${id}": hub is the id of the hub the space comes from`);
+    if (s?.hub != null && s?.owner != null) problems.push(`space "${id}": a space from another hub (hub) has no owner`);
     if (s?.relays !== undefined && (!Array.isArray(s.relays) || s.relays.some((r) => !RELAY.test(String(r))))) problems.push(`space "${id}": relays is a list of wss:// (or ws://) URLs`);
     if (s?.moderators !== undefined && (!Array.isArray(s.moderators) || s.moderators.some((p) => !KEY.test(String(p))))) problems.push(`space "${id}": moderators is a list of npubs or hex pubkeys`);
   }

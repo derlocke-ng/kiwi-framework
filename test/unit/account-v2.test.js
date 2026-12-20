@@ -54,6 +54,31 @@ test('create, sign in, change the password without the old one, the old password
   await assert.rejects(changePassword(r, { skHex: sk, username: user, newPassword: 'second password!', old: { lookupPk: changed.lookupPk, version: 2 } }), /password you have/);
 });
 
+test('a decoy at the account’s address, under someone else’s key, newer and first: sign-in still finds the account', async () => {
+  const r = relay();
+  const made = await createAccount(r, 'decoy_user', 'a sound password!', sk);
+  const lookupPk = made.lookupPk;
+  // anyone who has read the address (the entry is found by its author's npub) puts a newer entry of their own there
+  const { makeAddressable } = await import('../../shared/events.js');
+  const { KINDS } = await import('../../shared/events.js');
+  const decoy = makeAddressable(KINDS.ACCOUNT, lookupPk, 'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', bytesToHex(generateSecretKey()));
+  decoy.created_at = made.event.created_at + 60;
+  // a relay as relays answer: the newest first, one at a time, and done when the caller has had enough
+  const pool = {
+    online: true,
+    fetch: async (filters, { until = null } = {}) => {
+      const found = [];
+      for (const e of [decoy, made.event].filter((x) => matchFilters(filters, x))) {
+        found.push(e);
+        if (until && (await until([...found]))) break;
+      }
+      return found;
+    },
+  };
+  const back = await login(pool, 'decoy_user', 'a sound password!');
+  assert.equal(back.sk, sk, 'the decoy did not end the lookup: the entry that opens did');
+});
+
 test('a hub that asks for proof of work gets it on a new entry and on a password change; the entry still opens', async () => {
   const { getPow } = await import('nostr-tools/nip13');
   const r = relay();

@@ -107,7 +107,12 @@ export class EventStore {
   }
 }
 
-export function startRelay({ port = 0, dir = null, name = 'dev relay', country = 'DE', auth = null } = {}) {
+/**
+ * The relay for development and tests. It answers this machine alone unless told otherwise (`host`, HOST=0.0.0.0): it
+ * keeps everything it is given and answers every question in full, as the suites need, so it is no relay for anyone
+ * else (0.34.3: until then it listened on every interface).
+ */
+export function startRelay({ port = 0, host = '127.0.0.1', dir = null, name = 'dev relay', country = 'DE', auth = null } = {}) {
   if (dir) fs.mkdirSync(dir, { recursive: true });
   const store = new EventStore(dir ? path.join(dir, 'events.jsonl') : null);
   const info = {
@@ -207,7 +212,7 @@ export function startRelay({ port = 0, dir = null, name = 'dev relay', country =
   });
 
   return new Promise((resolve) => {
-    server.listen(port, () => {
+    server.listen(port, host, () => {
       const { port: p } = server.address();
       resolve({
         port: p,
@@ -228,7 +233,7 @@ export function startRelay({ port = 0, dir = null, name = 'dev relay', country =
 if (process.argv[1] && import.meta.url === new URL(`file://${fs.realpathSync(path.resolve(process.argv[1]))}`).href) {
   const port = Number(process.argv[2] || process.env.PORT || 7777);
   const dir = process.argv[3] || process.env.RELAY_DIR || null;
-  startRelay({ port, dir, name: process.env.RELAY_NAME || 'dev relay', country: process.env.RELAY_COUNTRY || 'DE' }).then((r) => {
+  startRelay({ port, host: process.env.HOST || '127.0.0.1', dir, name: process.env.RELAY_NAME || 'dev relay', country: process.env.RELAY_COUNTRY || 'DE' }).then((r) => {
     console.log(`nostr relay on ${r.url}${dir ? ` (data in ${dir})` : ' (in memory)'}`);
   });
 }

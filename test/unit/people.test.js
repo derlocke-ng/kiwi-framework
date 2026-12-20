@@ -100,6 +100,36 @@ test('a request and an accept make two people mutual friends; shares reach frien
   for (const p of [A, B, C]) p.stop();
 });
 
+test('a friend note without the signature of someone who signs is not taken: whoever has their nostr key cannot take a friend away', async () => {
+  const { unwrapRumor, wrapRumor } = await import('../../shared/pq.js');
+  const w = world();
+  const a = identity('alice');
+  const b = identity('bob');
+  // Bob's device holds a signing key of Alice's (shared/pq.js, once her key event is known): what comes from her
+  // without that signature, as a plain wrap does, is `signed: false`
+  let aliceSigns = false;
+  const pq = {
+    wrap: (rumor, toPk) => wrapRumor(rumor, b.sk, toPk),
+    unwrap: async (ev) => {
+      const out = await unwrapRumor(ev, b.sk, b.pk);
+      const fromAlice = aliceSigns && out.rumor.pubkey === a.pk;
+      return { ...out, signed: fromAlice ? false : null, pinned: fromAlice };
+    },
+  };
+  const A = await new People(a, w.make()).start();
+  const B = await new People(b, w.make(), { pq }).start();
+  await A.request(b.pk);
+  await until(() => B.incoming().length === 1, 'B gets the request');
+  await B.accept(a.pk);
+  await until(() => A.isFriend(b.pk), 'friends');
+  aliceSigns = true;
+  // a "removed" in Alice's name, in a plain wrap, as anyone with her nostr key could send it
+  await A.remove(b.pk);
+  await B.idle();
+  await pause(100);
+  assert.ok(B.isFriend(a.pk), 'Bob keeps Alice: the note was not signed with her post-quantum key');
+});
+
 test('two people who ask each other become friends, and a blocked person cannot ask', async () => {
   const w = world();
   const a = identity('alice');

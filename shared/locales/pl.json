@@ -195,6 +195,8 @@
   "app.settings.deviceKey": "Wszystko tutaj jest podpisywane kluczem tego urządzenia. Z kontem podąża za tobą na każde urządzenie.",
   "app.settings.siteHint": "Konto, przekaźniki, język, wygląd, kopia zapasowa i zablokowane osoby są w ustawieniach strony i obowiązują we wszystkich narzędziach.",
   "app.settings.openSite": "Otwórz ustawienia strony",
+  "app.pageError": "Nie udało się wyświetlić tej strony. Być może link jest uszkodzony.",
+  "app.pageErrorBack": "Wróć na początek",
   "people.requestNotice": "{name} chce zostać twoim znajomym.",
   "people.shareNotice": "{name} udostępnił(a) ci coś w {app}.",
   "people.open": "Otwórz",
@@ -481,6 +483,7 @@
   "pq.keyAcceptText": "Od teraz to, co wysyłasz do {name}, jest pieczętowane dla nowego klucza, na wszystkich Twoich urządzeniach. Zaakceptuj go tylko wtedy, gdy ta osoba sama powiedziała Ci, że zaczęła od nowa.",
   "pq.keyPinned": "Klucz podpisu tej osoby jest przypięty na Twoim koncie",
   "pq.nosig": "Zapieczętowane, ale niepodpisane kluczem postkwantowym tej osoby. Tak wysyła wiadomości jej urządzenie, które nie zostało jeszcze zaktualizowane.",
+  "pq.plain": "Niezapieczętowane kluczem postkwantowym tej osoby, choć go ma. Tak wysyła wiadomości inna aplikacja nostr tej osoby; tak mógłby też wysłać ktoś, kto ukradł jej klucz nostr.",
   "pq.changed": "Klucz tej osoby się zmienił, a nowego jeszcze nie zaakceptowano, więc nic nie zostało wysłane. Otwórz rozmowę z tą osobą, aby zdecydować.",
   "pq.noKey": "Klucza tej osoby nie można teraz znaleźć na przekaźnikach, a nic nie trafia do niej bez pieczęci. Spróbuj ponownie za chwilę.",
   "audience.needsSecret": "To urządzenie potrzebuje Twojego drugiego sekretu, zanim będzie mogło publikować dla tych czytelników."

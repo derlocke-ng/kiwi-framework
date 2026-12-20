@@ -49,7 +49,7 @@
 //   const wrap = await pq.wrap(rumor, toPk, { expires });   const { rumor, pq: sealed, signed } = await pq.unwrap(wrap);
 
 import { previousRoots, rootKey } from './account.js';
-import { KINDS, isHex64, keyId, now, open, seal, sign, supersedes } from './events.js';
+import { KINDS, isHex64, keyId, now, OPEN_SMALL, open, seal, sign, supersedes } from './events.js';
 import { bytesToHex, finalizeEvent, generateSecretKey, getEventHash, getPublicKey, hexToBytes, hkdf, nip44, nip59, sha256 } from './nostr.mjs';
 import { baseStore, whole } from './peers.js';
 import { directoryRelays, hintsAllowed } from './relaylists.js';
@@ -278,7 +278,7 @@ async function readEnvelope(envelope, myPk, keys) {
   if (ct.length !== KEM_BYTES) throw new Error('pq: not a ciphertext');
   const { xwing } = await load();
   const k = hkdf(sha256, xwing.decapsulate(ct, keys.secretKey), undefined, info(envelope.pubkey, myPk, keys.kid), 32);
-  const rumor = await open(k, body.box); // throws when the key is not the one it was sealed with
+  const rumor = await open(k, body.box, { max: OPEN_SMALL }); // throws when the key is not the one it was sealed with
   const sound =
     rumor &&
     typeof rumor === 'object' &&
@@ -811,22 +811,35 @@ export class PostQuantum {
 
   /**
    * What a wrap for me holds: { rumor, pq, signed }. `signed`: true, the envelope's signature is the sender's;
-   * false, it has none (or one by a key this device does not hold for them) though this device holds a signing key
-   * of the sender; null, nothing to check it against (a plain wrap, a sender without a signing key). Throws
-   * `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does not hold.
+   * false, there is none (an envelope without one, or one by a key this device does not hold for them, or a plain
+   * wrap) though this device holds a signing key of the sender; null, nothing to check it against (a sender without
+   * a signing key). A plain wrap from someone who signs is `false` since 0.34.3: until then it was `null`, and
+   * whoever held their nostr key could write as them with no mark at all. `pinned`: the sender is a friend whose
+   * signing key is pinned in the account: such a friend never writes to me without an envelope (wrapped() refuses
+   * to), so what comes unsigned from them may be from whoever holds their nostr key. Someone merely known may write
+   * in a plain wrap when they could not find my key in time (a first note), which is why only `pinned` refuses.
+   * Throws `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does
+   * not hold.
    */
   unwrap(ev) {
     let p = this.opened.get(ev.id);
     if (!p) {
       p = Promise.all([this.myKeys(), this.oldKeys()]).then(async ([keys, old]) => {
         const { rumor, pq, sig } = await unwrapRumor(ev, this.sk, this.pk, keys, old);
-        return { rumor, pq, signed: pq ? await this.check(rumor.pubkey, sig) : null };
+        const signed = pq ? await this.check(rumor.pubkey, sig) : this.signs(rumor.pubkey) ? false : null;
+        return { rumor, pq, signed, pinned: rumor.pubkey !== this.pk && Boolean(this.pinOf(rumor.pubkey)) };
       });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);
       p.catch((err) => err?.code === 'pq.needsSecret' && this.opened.delete(ev.id)); // tried again when the secret is here
     }
     return p;
+  }
+
+  /** Whether this device holds a signing key of a person (theirs pinned, or a key event of theirs with one), or of mine. */
+  signs(pk) {
+    if (pk === this.pk) return Boolean(this.root);
+    return Boolean(this.keys.get(pk)?.sid || this.pinOf(pk));
   }
 
   /** An envelope's signature against the signing key this device holds for its sender (see unwrap). */

@@ -26,7 +26,7 @@ import {
   ICAL,
   updateCalendarObject,
 } from './caldav-lib.mjs';
-import { fail } from './util.js';
+import { fail, safeDecode } from './util.js';
 
 const PRODID = '-//kiwi-framework//calendar//EN';
 /** How an event repeats, as the composer offers it ('' never); a rule beyond these is kept as it is. */
@@ -93,7 +93,10 @@ const colorOf = (v) => {
   const m = /^#([0-9a-f]{6})/i.exec(text(v));
   return m ? `#${m[1].toLowerCase()}` : '';
 };
-const lastSegment = (url) => decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || '');
+const lastSegment = (url) => {
+  const raw = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+  return safeDecode(raw) ?? raw; // a server's odd address must not hide every calendar
+};
 const slash = (url) => (url.endsWith('/') ? url : `${url}/`);
 const newUid = () => (globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`).toLowerCase();
 

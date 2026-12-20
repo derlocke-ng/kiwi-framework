@@ -189,6 +189,8 @@
   "app.settings.deviceKey": "Alles hier wordt ondertekend met de sleutel van dit apparaat. Met een account volgt het je naar elk apparaat.",
   "app.settings.siteHint": "Account, relays, taal, uiterlijk, back-up en geblokkeerde mensen staan in de instellingen van de site en gelden voor elke tool.",
   "app.settings.openSite": "Instellingen van de site openen",
+  "app.pageError": "Deze pagina kon niet worden getoond. Misschien is de link kapot.",
+  "app.pageErrorBack": "Terug naar het begin",
   "people.requestNotice": "{name} wil vrienden worden.",
   "people.shareNotice": "{name} heeft iets met je gedeeld in {app}.",
   "people.open": "Openen",
@@ -457,6 +459,7 @@
   "pq.keyAcceptText": "Vanaf nu wordt wat je {name} stuurt verzegeld voor de nieuwe sleutel, op al je apparaten. Aanvaard hem alleen als deze persoon je zelf heeft verteld dat die opnieuw is begonnen.",
   "pq.keyPinned": "De ondertekeningssleutel van deze persoon is vastgelegd in je account",
   "pq.nosig": "Verzegeld, maar niet ondertekend met de post-kwantumsleutel van deze persoon. Zo verstuurt een apparaat van deze persoon dat nog niet is bijgewerkt.",
+  "pq.plain": "Niet verzegeld met de post-kwantumsleutel van deze persoon, hoewel die er een heeft. Zo verstuurt een andere nostr-app van deze persoon berichten; zo zou ook iemand kunnen versturen die de nostr-sleutel heeft gestolen.",
   "pq.changed": "De sleutel van deze persoon is veranderd en je hebt de nieuwe niet aanvaard, dus er is niets verstuurd. Open het gesprek met deze persoon om te beslissen.",
   "pq.noKey": "De sleutel van deze persoon is nu niet te vinden op de relays, en onverzegeld gaat er niets naartoe. Probeer het zo opnieuw.",
   "audience.needsSecret": "Dit apparaat heeft je tweede geheim nodig voordat het voor deze lezers kan plaatsen."

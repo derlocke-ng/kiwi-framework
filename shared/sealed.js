@@ -15,7 +15,7 @@
 //   const { k, kid } = await seal.sealFor('space');   // or 'friends', 'c:<id>', 'me'
 //   makeAddressable(kind, d, await seal(k, value), sk, [...seal.tags(kid), ...seal.labels(['cat:seeds'])])
 //   const opened = await seal.open(ev);                // { value, k, kid, audience } or null
-import { deriveKey, open } from './events.js';
+import { deriveKey, OPEN_SMALL, open } from './events.js';
 import { bytesToHex } from './nostr.mjs';
 import { spaceOf, spaceReadKey, spaceTag } from './spaces.js';
 import { fail } from './util.js';
@@ -97,7 +97,7 @@ export class SpaceSeal {
     const k = this.key(ev.pubkey, kid);
     if (!k) return null;
     try {
-      return { value: await open(k, ev.content), k, kid, audience: this.audienceOf(ev) };
+      return { value: await open(k, ev.content, { max: OPEN_SMALL }), k, kid, audience: this.audienceOf(ev) };
     } catch {
       return null;
     }

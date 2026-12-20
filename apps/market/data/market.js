@@ -18,7 +18,7 @@ import { addressOf, isHex64, KINDS, makeAddressable, now, seal, sign } from '../
 import { destinationsFor, isCountry, isDestination } from '../../../shared/countries.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { sellerTags } from '../../../shared/sellers.js';
-import { fail, randomId } from '../../../shared/util.js';
+import { fail, randomId, safeDecode } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -227,7 +227,8 @@ export class MarketData {
 export function parseRoute(hash) {
   const h = String(hash || '');
   const l = /^#\/l\/([0-9a-f]{64})\/([^/?]+)(?:\?(.*))?$/.exec(h);
-  if (l) return { page: 'listing', pk: l[1], d: decodeURIComponent(l[2]), params: new URLSearchParams(l[3] || '') };
+  const d = l ? safeDecode(l[2]) : null;
+  if (l && d !== null) return { page: 'listing', pk: l[1], d, params: new URLSearchParams(l[3] || '') };
   const s = /^#\/s\/([0-9a-f]{64})/.exec(h);
   if (s && isHex64(s[1])) return { page: 'seller', pk: s[1] };
   if (h.startsWith('#/settings')) return { page: 'settings' };
