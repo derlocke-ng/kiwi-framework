@@ -116,6 +116,17 @@ export class Sellers {
     return Boolean(this.rule);
   }
 
+  /**
+   * When the newest decision on someone seen here was dated (by anyone): a moderator's next one is dated after it, so
+   * a revoke and an approval within one second do not tie (0.35 keeps decisions per author, and the seller's page read
+   * the old single entry's `at`, which was then undefined: the market suite lost the approval one run in two).
+   */
+  lastAt(pk) {
+    let at = 0;
+    for (const d of (this.decisions.get(pk) || new Map()).values()) at = Math.max(at, d.at);
+    return at;
+  }
+
   /** A moderator's newest decision on someone: 'approved', 'revoked' or null; only those who moderate the space now count. */
   decision(pk) {
     let best = null;

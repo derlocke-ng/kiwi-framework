@@ -95,6 +95,9 @@ test('an owned space’s moderators are its newest definition’s: one taken off
   await n.db.put(decide(added, seller.pk, 'approved', 101));
   await settle();
   assert.equal(sellers.status(seller.pk).ok, true, 'the new moderator’s counts (until 0.35 it was dropped when it came)');
+  // a moderator's next decision is dated after the newest seen, so a revoke and an approval in one second do not tie
+  assert.equal(sellers.lastAt(seller.pk), 101);
+  assert.equal(sellers.lastAt(person().pk), 0, 'nobody decided on someone else');
   sellers.stop();
 });
 

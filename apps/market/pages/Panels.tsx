@@ -72,7 +72,7 @@ export function SellerPanel({ pk }: { pk: string }) {
   const st = sellers.status(pk);
   const decide = (decision: string) =>
     data
-      .decideSeller(pk, decision, sellers.decisions.get(pk)?.at || 0)
+      .decideSeller(pk, decision, sellers.lastAt(pk))
       .then(() => toast(t(decision === 'approved' ? 'mk.seller.approved' : 'mk.seller.withdrawn'), 'success'))
       .catch((err: unknown) => toast(tErr(err), 'error'));
   return (
