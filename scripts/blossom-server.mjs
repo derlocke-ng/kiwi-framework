@@ -8,6 +8,10 @@
 //   const blossom = await startBlossom({ port: 0 });            // blossom.url, blossom.blobs, blossom.close()
 //   const strict = await startBlossom({ accept: (t) => t.startsWith('image/') || 'only images' });
 //   node scripts/blossom-server.mjs [port]
+//
+// It answers this machine alone unless told otherwise (`host`, HOST=0.0.0.0), and a blob belongs to everyone who
+// uploaded it, as on real servers: one uploader's delete leaves it for the others (0.34.3: until then the first
+// uploader alone could list and delete it, and deleted it for everyone).
 import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -22,8 +26,8 @@ const CORS = {
 };
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
 
-export function startBlossom({ port = 0, accept = () => true, maxSize = 20 * 1024 * 1024, tamper = false, silentRefusal = false } = {}) {
-  /** sha256 → { data, type, owner, uploaded } */
+export function startBlossom({ port = 0, host = '127.0.0.1', accept = () => true, maxSize = 20 * 1024 * 1024, tamper = false, silentRefusal = false } = {}) {
+  /** sha256 → { data, type, owner (the first uploader), owners (everyone who uploaded it), uploaded } */
   const blobs = new Map();
   let base = '';
   const send = (res, status, body = '', headers = {}) => {
@@ -85,7 +89,8 @@ export function startBlossom({ port = 0, accept = () => true, maxSize = 20 * 102
         const no = policy(type, size);
         if (no && silentRefusal) return req.socket.destroy();
         if (no) return refuse(res, ...no);
-        const blob = blobs.get(sha) || { data, type, owner: auth.pubkey, uploaded: Math.floor(Date.now() / 1000) };
+        const blob = blobs.get(sha) || { data, type, owner: auth.pubkey, owners: new Set(), uploaded: Math.floor(Date.now() / 1000) };
+        blob.owners.add(auth.pubkey);
         blobs.set(sha, blob);
         send(res, 200, JSON.stringify(descriptor(sha, blob)), { 'Content-Type': 'application/json' });
       });
@@ -103,19 +108,20 @@ export function startBlossom({ port = 0, accept = () => true, maxSize = 20 * 102
       if (typeof auth === 'string') return refuse(res, 401, auth);
       const blob = blobs.get(m[1]);
       if (!blob) return refuse(res, 404, 'not found');
-      if (blob.owner !== auth.pubkey) return refuse(res, 403, 'not yours');
-      blobs.delete(m[1]);
+      if (!blob.owners.has(auth.pubkey)) return refuse(res, 403, 'not yours');
+      blob.owners.delete(auth.pubkey);
+      if (!blob.owners.size) blobs.delete(m[1]);
       return send(res, 200);
     }
     const list = path.match(/^\/list\/([0-9a-f]{64})$/);
     if (list && req.method === 'GET') {
-      const mine = [...blobs].filter(([, b]) => b.owner === list[1]).map(([sha, b]) => descriptor(sha, b));
+      const mine = [...blobs].filter(([, b]) => b.owners.has(list[1])).map(([sha, b]) => descriptor(sha, b));
       return send(res, 200, JSON.stringify(mine), { 'Content-Type': 'application/json' });
     }
     refuse(res, 404, 'not found');
   });
   return new Promise((resolve) => {
-    server.listen(port, () => {
+    server.listen(port, host, () => {
       base = `http://localhost:${server.address().port}`;
       const close = () =>
         new Promise((r) => {
@@ -128,6 +134,6 @@ export function startBlossom({ port = 0, accept = () => true, maxSize = 20 * 102
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-  const { url } = await startBlossom({ port: Number(process.argv[2] || 3300) });
+  const { url } = await startBlossom({ port: Number(process.argv[2] || 3300), host: process.env.HOST || '127.0.0.1' });
   console.log(`Blossom server for development on ${url} (blobs in memory)`);
 }

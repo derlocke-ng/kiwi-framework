@@ -192,6 +192,8 @@
   "app.settings.deviceKey": "Tout ici est signé avec la clé de cet appareil. Avec un compte, cela vous suit sur chaque appareil.",
   "app.settings.siteHint": "Compte, relais, langue, apparence, sauvegarde et personnes bloquées se trouvent dans les réglages du site et valent pour tous les outils.",
   "app.settings.openSite": "Ouvrir les réglages du site",
+  "app.pageError": "Cette page n’a pas pu être affichée. Le lien est peut-être cassé.",
+  "app.pageErrorBack": "Retour au début",
   "people.requestNotice": "{name} veut devenir votre ami.",
   "people.shareNotice": "{name} a partagé quelque chose avec vous dans {app}.",
   "people.open": "Ouvrir",
@@ -469,6 +471,7 @@
   "pq.keyAcceptText": "Désormais, ce que vous envoyez à {name} est scellé pour la nouvelle clé, sur tous vos appareils. Ne l’acceptez que si cette personne vous a dit elle-même qu’elle est repartie de zéro.",
   "pq.keyPinned": "Sa clé de signature est épinglée dans votre compte",
   "pq.nosig": "Scellé, mais pas signé avec sa clé post-quantique. C’est ainsi qu’envoie un de ses appareils qui n’a pas encore été mis à jour.",
+  "pq.plain": "Pas scellé avec sa clé post-quantique, alors qu’elle en a une. C’est ainsi qu’envoie une autre app nostr de cette personne ; quelqu’un qui lui aurait volé sa clé nostr le pourrait aussi.",
   "pq.changed": "Sa clé a changé et vous n’avez pas accepté la nouvelle : rien n’a été envoyé. Ouvrez la conversation avec cette personne pour décider.",
   "pq.noKey": "Sa clé est introuvable sur les relais pour le moment, et rien ne lui est envoyé sans être scellé. Réessayez dans un instant.",
   "audience.needsSecret": "Cet appareil a besoin de votre second secret avant de pouvoir publier pour ces lecteurs."

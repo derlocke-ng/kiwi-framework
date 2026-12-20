@@ -59,7 +59,7 @@ test('a host sets a space’s relays; the space’s network follows; malformed l
 test('hub.json describes the hub as built, its spaces with their addresses', () => {
   const owner = getPublicKey(hexToBytes(spaceKey('x', 'jobs')));
   const h = describeHub({ id: 'x', name: 'X', relays: ['wss://a'], spaces: [{ id: 'jobs', name: 'Jobs', relays: ['wss://s'] }], mounts: [{ id: 'jobs', app: 'notices', space: 'jobs' }] }, { version: '1.0.0' });
-  assert.deepEqual(h.spaces, [{ id: 'jobs', address: spaceAddress(owner, 'jobs'), owner, owned: false, name: 'Jobs', description: '', relays: ['wss://s'], moderators: [], adult: false }]);
+  assert.deepEqual(h.spaces, [{ id: 'jobs', address: spaceAddress(owner, 'jobs'), owner, owned: false, hub: 'x', name: 'Jobs', description: '', relays: ['wss://s'], moderators: [], adult: false }]);
   assert.equal(h.mounts[0].space, 'jobs');
   const d = describeHub({ id: 'x', name: 'X', relays: ['wss://a'], mounts: [{ id: 'chat', app: 'chat', network: 'public' }, { id: 'boards', app: 'boards' }] }, { version: '1.0.0', framework: '0.15.0' });
   assert.equal(d.version, '1.0.0');

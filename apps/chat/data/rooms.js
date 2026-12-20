@@ -13,7 +13,7 @@
 // and the visit's key, so a reload puts the person straight back in as the
 // same person, not as a newcomer beside a ghost of themselves.
 
-import { KINDS, deriveKey, hex, now, open, seal } from '../../../shared/events.js';
+import { KINDS, deriveKey, hex, now, OPEN_SMALL, open, seal } from '../../../shared/events.js';
 import { bytesToHex, finalizeEvent, generateSecretKey, getPublicKey, hexToBytes, sha256 } from '../../../shared/nostr.mjs';
 import { randomSecret } from '../../../shared/p2p.js';
 
@@ -153,7 +153,7 @@ export class Room {
     if (this.seen.has(ev.id) || !ev.tags.some((x) => x[0] === 'h' && x[1] === this.id)) return;
     let body;
     try {
-      body = await open(this.key, ev.content);
+      body = await open(this.key, ev.content, { max: OPEN_SMALL });
     } catch {
       return; // not sealed with this room's key
     }

@@ -436,23 +436,29 @@ export class RelayPool {
     sub.handles.set(entry.relay.url, handle);
   }
 
-  /** Fetch matching events once from every relay of `network` (until EOSE or timeout). */
+  /**
+   * Fetch matching events once from every relay of `network` (until EOSE or timeout). `until(events)`: enough has
+   * come, stop without waiting for slower relays; it may answer with a promise (the account lookup opens what came).
+   */
   async fetch(filters, { ms = 6000, until = null, network = null } = {}) {
     const events = new Map();
     const open = this.urlsOf(network).filter((u) => this.relays.get(u).open);
     if (!open.length) return [];
     await new Promise((resolve) => {
       let waiting = open.length;
+      let done = false;
       const sub = this.subscribe(filters, {
         network,
         onevent: (e) => {
           events.set(e.id, e);
-          if (until && until([...events.values()])) finish(); // enough: don't wait for slower relays
+          if (until && !done) Promise.resolve(until([...events.values()])).then((enough) => enough && finish(), () => {});
         },
         oneose: () => --waiting <= 0 && finish(),
       });
       const t = setTimeout(finish, ms);
       function finish() {
+        if (done) return;
+        done = true;
         clearTimeout(t);
         sub.close();
         resolve();

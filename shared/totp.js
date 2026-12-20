@@ -6,6 +6,7 @@
 //
 //   const entry = parseOtpauth('otpauth://totp/Shop:ada@example.org?secret=JBSWY3DPEHPK3PXP&issuer=Shop');
 //   const { code, left } = await totp(entry, Date.now());
+import { safeDecode } from './util.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export const ALGORITHMS = ['SHA1', 'SHA256', 'SHA512'];
@@ -90,7 +91,8 @@ export function parseOtpauth(uri) {
     return null;
   }
   if (url.protocol !== 'otpauth:' || url.host.toLowerCase() !== 'totp') return null;
-  const label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  const label = safeDecode(url.pathname.replace(/^\//, ''));
+  if (label === null) return null; // one broken line is left out, not the whole import
   const [labelIssuer, ...rest] = label.includes(':') ? label.split(':') : ['', label];
   const p = url.searchParams;
   return cleanEntry({

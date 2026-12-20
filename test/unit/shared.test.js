@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyEvent, getPublicKey, hexToBytes, bytesToHex, generateSecretKey } from '../../shared/nostr.mjs';
-import { KINDS, addressOf, supersedes, stamp, observe, makeAddressable, seal, open, deriveKey, fingerprint, isHex64 } from '../../shared/events.js';
+import { KINDS, addressOf, supersedes, stamp, observe, makeAddressable, seal, open, deriveKey, fingerprint, isHex64, OPEN_MAX, OPEN_SMALL } from '../../shared/events.js';
+import { gzipSync } from 'node:zlib';
 import {
   deriveLookup,
   buildAccountEvent,
@@ -75,6 +76,29 @@ test('seal and open: small, large (compressed), wrong key', async () => {
   await assert.rejects(open(key, tampered));
 });
 
+test('a sealed payload that unzips past its ceiling is refused before it is held whole (a zip bomb in one post)', async () => {
+  const key = deriveKey(sk, 'bomb');
+  // what anyone who holds a space's public key could seal: 200 MB of one letter, zipped to about 200 KB
+  const plain = Buffer.alloc(200 * 1024 * 1024, 0x61);
+  const zipped = gzipSync(Buffer.concat([Buffer.from('{"t":"'), plain, Buffer.from('"}')]), { level: 9 });
+  assert.ok(zipped.length < 300 * 1024, `small on the wire (${zipped.length} bytes)`);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ck = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new Uint8Array([2]) }, ck, zipped));
+  const payload = Buffer.concat([Buffer.from([2]), Buffer.from(iv), Buffer.from(ct)]).toString('base64url');
+  const before = process.memoryUsage().arrayBuffers;
+  const started = Date.now();
+  await assert.rejects(open(key, payload, { max: OPEN_SMALL }), (err) => err.code === 'seal.tooLarge');
+  await assert.rejects(open(key, payload), (err) => err.code === 'seal.tooLarge', 'the default ceiling holds too');
+  assert.ok(Date.now() - started < 3000, 'refused quickly');
+  assert.ok(process.memoryUsage().arrayBuffers - before < 64 * 1024 * 1024, 'without holding it whole');
+  // what people write stays under it: a 3 MB note opens with the default, not with the small ceiling
+  const note = await seal(key, { md: 'x'.repeat(3 * 1024 * 1024) });
+  assert.equal((await open(key, note)).md.length, 3 * 1024 * 1024);
+  await assert.rejects(open(key, note, { max: OPEN_SMALL }), (err) => err.code === 'seal.tooLarge');
+  assert.ok(OPEN_MAX > OPEN_SMALL);
+});
+
 test('username + password derive a stable lookup key', async () => {
   const a = await deriveLookup('Ann', 'correct horse battery');
   const b = await deriveLookup('ann ', 'correct horse battery');
@@ -137,4 +161,25 @@ test('the second secret: random, the root of keys of its own, and carried with a
   assert.throws(() => importFullKey(`${nsec(sk)} hello`), /second secret/);
   assert.throws(() => importFullKey(`${nsec(sk)} ${nsec(sk)}`), /second secret/, 'a nostr key is not a second secret');
   assert.equal(exportFullEncrypted(sk, null, 'pw for export').split('\n').length, 1);
+});
+
+test('a link with broken percent-encoding opens the app’s start, not a blank page', async () => {
+  const { safeDecode } = await import('../../shared/util.js');
+  assert.equal(safeDecode('a%20b'), 'a b');
+  assert.equal(safeDecode('%'), null);
+  assert.equal(safeDecode('%E0%A4%A'), null);
+  const feed = await import('../../apps/feed/data/feed.js');
+  const market = await import('../../apps/market/data/market.js');
+  const notices = await import('../../apps/notices/data/notices.js');
+  const calendar = await import('../../apps/calendar/data/calendar.js');
+  const { parseOtpauth } = await import('../../shared/totp.js');
+  const pk = 'a'.repeat(64);
+  for (const bad of ['%', '%E0%A4%A', '%zz']) {
+    assert.equal(feed.parseRoute(`#/e/${pk}/${bad}`).page, 'feed', `feed ${bad}`);
+    assert.equal(market.parseRoute(`#/l/${pk}/${bad}`).page === 'listing', false, `market ${bad}`);
+    assert.equal(notices.parseNoteHash(`#/n/${pk}/${bad}`), null, `notices ${bad}`);
+    assert.equal(calendar.parseRoute(`#/e/2026-12-20/${bad}`).page, 'view', `calendar ${bad}`);
+    assert.equal(parseOtpauth(`otpauth://totp/${bad}?secret=JBSWY3DPEHPK3PXP`), null, `otpauth ${bad}`);
+  }
+  assert.equal(feed.parseRoute(`#/e/${pk}/abc%20d`).d, 'abc d', 'a good one still reads');
 });

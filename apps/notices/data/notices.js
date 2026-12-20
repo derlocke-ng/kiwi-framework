@@ -12,7 +12,7 @@
 import { KINDS, now, sign, stamp, addressOf } from '../../../shared/events.js';
 import { minePow, hasPow } from '../../../shared/pow.js';
 import { isModerator, spaceOf, spaceTag } from '../../../shared/spaces.js';
-import { store, randomId } from '../../../shared/util.js';
+import { randomId, safeDecode, store } from '../../../shared/util.js';
 import { t } from '../../../shared/i18n.js';
 
 export const LIMITS = { title: 80, text: 300, tags: 10, tag: 24, rate: 60, contact: 200, perKey: 3, maxDays: 31 };
@@ -32,9 +32,12 @@ export const noteHash = (post, query = '') => `#/n/${post.pubkey}/${post.address
 /** A note's route read back: its address, or null when the hash is not one. */
 export function parseNoteHash(hash) {
   const m = /^#\/n\/([0-9a-f]{64})\/([^/?]+)(?:\?(.*))?$/.exec(String(hash || ''));
-  if (!m) return null;
-  return { address: `${KINDS.DEVBOARD_POST}:${m[1]}:${decodeURIComponent(m[2])}`, params: new URLSearchParams(m[3] || '') };
+  const d = m ? safeDecode(m[2]) : null;
+  if (d === null) return null;
+  return { address: `${KINDS.DEVBOARD_POST}:${m[1]}:${d}`, params: new URLSearchParams(m[3] || '') };
 }
+
+const NOTE_AHEAD = 900; // seconds a note may be dated ahead of this device's clock and still be shown
 
 /** A note's event, checked against every rule; null when it breaks one. */
 export function parsePost(ev) {
@@ -184,7 +187,10 @@ export class Notices {
    * @param {(pk: string) => boolean} isBlocked
    */
   visible(isBlocked) {
-    const live = [...this.posts.values()].filter((p) => !p.deleted && p.expires > now() && !isBlocked(p.pubkey));
+    // a note dated ahead is not shown until its time: its writer chose the date, and the lifetime counts from it (until
+    // 0.34.3 a note dated five years ahead stayed up for five years); a quarter of an hour covers clocks that differ
+    const t = now();
+    const live = [...this.posts.values()].filter((p) => !p.deleted && p.expires > t && p.created_at <= t + NOTE_AHEAD && !isBlocked(p.pubkey));
     // Three live notes per person: the newest ones count.
     const byKey = new Map();
     for (const p of [...live].sort((a, b) => b.created_at - a.created_at)) {

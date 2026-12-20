@@ -192,6 +192,8 @@
   "app.settings.deviceKey": "Tudo aqui é assinado com a chave deste dispositivo. Com uma conta, segue-o para todos os dispositivos.",
   "app.settings.siteHint": "Conta, relays, idioma, aparência, cópia de segurança e pessoas bloqueadas estão nas definições do site e aplicam-se a todas as ferramentas.",
   "app.settings.openSite": "Abrir as definições do site",
+  "app.pageError": "Não foi possível mostrar esta página. Talvez a ligação esteja danificada.",
+  "app.pageErrorBack": "Voltar ao início",
   "people.requestNotice": "{name} quer ser seu amigo.",
   "people.shareNotice": "{name} partilhou algo consigo em {app}.",
   "people.open": "Abrir",
@@ -469,6 +471,7 @@
   "pq.keyAcceptText": "A partir de agora, o que envias a {name} é selado para a nova chave, em todos os teus dispositivos. Aceita-a apenas se essa pessoa te disse ela própria que recomeçou do zero.",
   "pq.keyPinned": "A chave de assinatura dessa pessoa está fixada na tua conta",
   "pq.nosig": "Selado, mas não assinado com a chave pós-quântica dessa pessoa. É assim que envia mensagens um dispositivo dela que ainda não foi atualizado.",
+  "pq.plain": "Não selado com a chave pós-quântica dessa pessoa, embora ela tenha uma. É assim que envia mensagens outra app nostr dela; também poderia enviá-las assim alguém que lhe tenha roubado a chave nostr.",
   "pq.changed": "A chave dessa pessoa mudou e ainda não aceitaste a nova, por isso nada foi enviado. Abre a conversa com ela para decidir.",
   "pq.noKey": "De momento não é possível encontrar a chave dessa pessoa nos relays, e nada lhe chega sem selo. Tenta de novo daqui a pouco.",
   "audience.needsSecret": "Este dispositivo precisa do teu segundo segredo antes de poder publicar para estes leitores."

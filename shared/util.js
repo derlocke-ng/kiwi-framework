@@ -61,6 +61,18 @@ export const store = {
 export const fail = (code, message, params) => Object.assign(new Error(message), { code, params });
 
 /**
+ * A part of a link or address decoded, or null when it is not valid percent-encoding. Links come from other people:
+ * decodeURIComponent throws on a stray `%`, and until 0.34.3 one such link blanked an app until its address was edited.
+ */
+export function safeDecode(text) {
+  try {
+    return decodeURIComponent(String(text));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Follow `storage` events (what another page of the site changed in localStorage), also across the back/forward
  * cache: a page the browser keeps there to show it again on "back" gets no events while it is put away, so
  * `onHide` notes what it needs as it goes and `onReturn` looks at what changed meanwhile when it is shown again.

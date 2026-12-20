@@ -15,4 +15,8 @@ test('rejects wrong passphrases and foreign files', async () => {
   await assert.rejects(decryptBackup(file, 'wrong'), /Wrong passphrase/);
   await assert.rejects(decryptBackup({ kind: 'other' }, 'x'), /not a backup file/);
   await assert.rejects(decryptBackup({ ...file, kdf: { ...file.kdf, iterations: 1 } }, 'right'), /Unsupported/);
+  // a file someone else made may not ask for far more work than this code does (until 0.34.3: ten million rounds)
+  const started = Date.now();
+  await assert.rejects(decryptBackup({ ...file, kdf: { ...file.kdf, iterations: 10_000_000 } }, 'right'), /Unsupported/);
+  assert.ok(Date.now() - started < 500, 'refused before any work');
 });

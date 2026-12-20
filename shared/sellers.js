@@ -13,7 +13,7 @@
 // someone other than the writer whom the reader has not blocked. Everything
 // is checked on the reader's device: a listing by someone who does not
 // qualify is not shown to buyers, their moderators see it marked.
-import { KINDS, open } from './events.js';
+import { KINDS, OPEN_SMALL, open } from './events.js';
 import { keyTag } from './sealed.js';
 import { isModerator, spaceReadKey } from './spaces.js';
 
@@ -164,7 +164,7 @@ export class Sellers {
     const addresses = [];
     for (const [d, ev] of newest) {
       try {
-        const value = await open(k, ev.content);
+        const value = await open(k, ev.content, { max: OPEN_SMALL });
         if (value && !value.del) addresses.push(`${KINDS.FEED_ENTRY}:${pk}:${d}`);
       } catch {
         /* not sealed to the space after all */

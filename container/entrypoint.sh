@@ -22,6 +22,9 @@
 #   HUB_CALDAV          a Nextcloud for the calendar app, e.g. https://cloud.sh3.home: nginx forwards
 #                       /remote.php/dav/ there (and /.well-known/caldav to it), and the calendar offers this hub's
 #                       own address, so the page needs no CORS from the Nextcloud
+#   HUB_CALDAV_ALLOW    who may use that forwarding: addresses or ranges (10.0.0.0/8 fd00::/8), or all. Unset: everyone
+#                       who reaches this container, with a warning (behind kiwi-modules' proxy, which lets the mesh
+#                       alone through, that is the proxy); a hub on a public address without a proxy names its own
 #   HUB_ICE             STUN and TURN servers for calls in the chat, e.g. stun:turn.sh3.home:3478 turn:turn.sh3.home:3478
 #                       (only these are used then, none of the public defaults); a TURN server's login in
 #   HUB_ICE_USERNAME, HUB_ICE_CREDENTIAL  (they are in the page: give the TURN server a login for this hub alone)
@@ -40,6 +43,16 @@ case "${HUB_CALDAV:-}" in
         {
             printf '# HUB_CALDAV (container/entrypoint.sh): the calendar asks this hub, nginx asks the Nextcloud\n'
             printf 'location ^~ /remote.php/dav/ {\n'
+            allow=$(printf '%s' "${HUB_CALDAV_ALLOW:-}" | tr ',' ' ')
+            if [ -n "$allow" ] && [ "$allow" != all ]; then
+                for range in $allow; do
+                    case "$range" in
+                        *[!0-9a-fA-F:./]*) echo "HUB_CALDAV_ALLOW: $range is not an address or range; left out" >&2 ;;
+                        *) printf '    allow %s;\n' "$range" ;;
+                    esac
+                done
+                printf '    deny all;\n'
+            fi
             printf '    proxy_pass %s/remote.php/dav/;\n' "$upstream"
             printf '    proxy_set_header Host $proxy_host;\n'
             printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n'
@@ -59,6 +72,9 @@ case "${HUB_CALDAV:-}" in
             printf '}\n'
         } > "$dav"
         echo "calendar: /remote.php/dav/ goes to $upstream"
+        if [ -z "${HUB_CALDAV_ALLOW:-}" ]; then
+            echo "HUB_CALDAV_ALLOW is not set: everyone who reaches this container can use the Nextcloud's login through it. Set it to the addresses that may (behind kiwi-modules' proxy: the proxy), or to all." >&2
+        fi
         ;;
     *) echo "HUB_CALDAV must be an http(s) address, e.g. https://cloud.sh3.home; ignored" >&2; rm -f "$dav" ;;
 esac
@@ -129,4 +145,5 @@ bool() { # true/yes/1/on -> true, anything else -> false
     if [ -n "$policy" ]; then printf "$sep"'  "policy": { %s }' "$policy"; sep=',\n'; fi
     printf '\n}\n'
 } > "$out"
-echo "hub.local.json: $(tr -d '\n' < "$out")"
+# what the file says, for the log; a TURN login's password stays out of it (logs travel further than the page)
+echo "hub.local.json: $(tr -d '\n' < "$out" | sed 's/"credential": "[^"]*"/"credential": "(hidden)"/')"

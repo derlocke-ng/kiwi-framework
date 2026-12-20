@@ -192,6 +192,8 @@
   "app.settings.deviceKey": "Todo lo de aquí se firma con la clave de este dispositivo. Con una cuenta te sigue a todos tus dispositivos.",
   "app.settings.siteHint": "Cuenta, relés, idioma, apariencia, copia de seguridad y personas bloqueadas están en los ajustes del sitio y valen para todas las herramientas.",
   "app.settings.openSite": "Abrir los ajustes del sitio",
+  "app.pageError": "No se pudo mostrar esta página. Puede que el enlace esté roto.",
+  "app.pageErrorBack": "Volver al inicio",
   "people.requestNotice": "{name} quiere ser tu amigo.",
   "people.shareNotice": "{name} ha compartido algo contigo en {app}.",
   "people.open": "Abrir",
@@ -469,6 +471,7 @@
   "pq.keyAcceptText": "A partir de ahora, lo que envíes a {name} se sella para la clave nueva, en todos tus dispositivos. Acéptala solo si esa persona te ha dicho ella misma que empezó de nuevo.",
   "pq.keyPinned": "Su clave de firma está fijada en tu cuenta",
   "pq.nosig": "Sellado, pero no firmado con su clave poscuántica. Así envía los mensajes un dispositivo suyo que aún no se ha actualizado.",
+  "pq.plain": "No está sellado con su clave poscuántica, aunque tiene una. Así envía mensajes otra app de nostr suya; también podría enviarlos así alguien que le haya robado su clave de nostr.",
   "pq.changed": "Su clave ha cambiado y no has aceptado la nueva, así que no se ha enviado nada. Abre la conversación con esa persona para decidir.",
   "pq.noKey": "Ahora mismo no se encuentra su clave en los relays, y nada le llega sin sellar. Inténtalo de nuevo en un momento.",
   "audience.needsSecret": "Este dispositivo necesita tu segundo secreto antes de poder publicar para estos lectores."

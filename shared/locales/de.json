@@ -189,6 +189,8 @@
   "app.settings.deviceKey": "Alles hier wird mit dem Schlüssel dieses Geräts signiert. Mit einem Konto folgt es dir auf jedes Gerät.",
   "app.settings.siteHint": "Konto, Relays, Sprache, Darstellung, Backup und blockierte Personen sind in den Einstellungen der Seite und gelten für jedes Tool.",
   "app.settings.openSite": "Einstellungen der Seite öffnen",
+  "app.pageError": "Diese Seite ließ sich nicht anzeigen. Vielleicht ist der Link fehlerhaft.",
+  "app.pageErrorBack": "Zurück zum Anfang",
   "people.requestNotice": "{name} möchte mit dir befreundet sein.",
   "people.shareNotice": "{name} hat in {app} etwas mit dir geteilt.",
   "people.open": "Öffnen",
@@ -457,6 +459,7 @@
   "pq.keyAcceptText": "Ab jetzt wird alles, was du {name} sendest, auf all deinen Geräten für den neuen Schlüssel versiegelt. Nimm ihn nur an, wenn dir die Person selbst gesagt hat, dass sie neu angefangen hat.",
   "pq.keyPinned": "Der Signaturschlüssel dieser Person ist in deinem Konto festgehalten",
   "pq.nosig": "Versiegelt, aber nicht mit dem Post-Quanten-Schlüssel dieser Person signiert. So sendet ein Gerät von ihr, das noch nicht aktualisiert ist.",
+  "pq.plain": "Nicht mit dem Post-Quanten-Schlüssel dieser Person versiegelt, obwohl sie einen hat. So sendet eine andere Nostr-App von ihr; so könnte auch jemand senden, der ihren Nostr-Schlüssel gestohlen hat.",
   "pq.changed": "Der Schlüssel dieser Person hat sich geändert, und du hast den neuen noch nicht angenommen. Deshalb wurde nichts gesendet. Öffne die Unterhaltung mit ihr, um zu entscheiden.",
   "pq.noKey": "Der Schlüssel dieser Person ist auf den Relays gerade nicht zu finden, und unversiegelt geht nichts an sie. Versuch es gleich noch einmal.",
   "audience.needsSecret": "Dieses Gerät braucht dein zweites Geheimnis, bevor es für diese Leser posten kann."

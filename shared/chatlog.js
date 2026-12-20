@@ -163,16 +163,21 @@ export const CALL_ACTIONS = ['ring', 'answer', 'decline', 'cancel', 'end'];
 const CALL_STATE = { ring: 'ringing', answer: 'answered', decline: 'declined', cancel: 'missed', end: 'ended' };
 const CALL_RANK = { ringing: 0, answered: 1, missed: 2, declined: 2, ended: 3 };
 const SECRET = /^[A-Za-z0-9_-]{16,64}$/;
+const CALL_AHEAD = 300; // seconds a call's step may be dated ahead of this device's clock (clocks differ a little)
 
 /**
  * A call's line from one of its events, or null: `{ id: 'call:<id>', conv, from: <caller>, at, t, system: 'call',
- * call: { id, video, state, secret?, duration?, by } }`. A ring names its caller, who must be its author.
+ * call: { id, video, state, secret?, duration?, by } }`. A ring names its caller, who must be its author. A step
+ * dated far ahead is no step: whoever sends it chooses the time, and a ring is shown as ringing for 45 seconds from
+ * it (until 0.34.3 a ring dated a year ahead rang until it was answered). One a little ahead counts from now.
  */
-export function callLine(body, { conv, from, group = false, expires = 0 }) {
+export function callLine(body, { conv, from, group = false, expires = 0 }, t = now()) {
   if (!body || typeof body !== 'object') return null;
   const id = String(body.id || '');
   const caller = String(body.caller || '');
-  const at = Math.floor(Number(body.at) || 0);
+  const dated = Math.floor(Number(body.at) || 0);
+  if (dated > t + CALL_AHEAD) return null;
+  const at = Math.min(dated, t);
   if (!/^[0-9a-f]{32}$/.test(id) || !isHex64(caller) || !CALL_ACTIONS.includes(body.action) || at <= 0) return null;
   if (body.action === 'ring' && (caller !== from || !SECRET.test(String(body.secret || '')))) return null;
   const call = {

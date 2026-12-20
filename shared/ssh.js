@@ -205,7 +205,11 @@ export async function readPrivateKey(text, passphrase = '') {
     if (!passphrase) throw Object.assign(new Error('This key has a passphrase'), { code: 'ssh.error.passphrase' });
     const o = reader(kdfOptions);
     const salt = o.bytes();
-    priv = await aesCtr(derive(passphrase, salt, o.u32()), priv);
+    // the rounds come from the file and the work runs on this page: ssh-keygen writes 16, people ask for a few hundred;
+    // until 0.34.3 a file could ask for four billion and freeze the page for good
+    const rounds = o.u32();
+    if (rounds < 1 || rounds > 1000) throw Object.assign(new Error(`Unsupported rounds ${rounds}`), { code: 'ssh.error.cipher' });
+    priv = await aesCtr(derive(passphrase, salt, rounds), priv);
   }
   const p = reader(priv);
   if (p.u32() !== p.u32()) throw Object.assign(new Error('Wrong passphrase'), { code: 'ssh.error.passphrase' });

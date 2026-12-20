@@ -34,7 +34,8 @@ export async function decryptBackup(file, passphrase) {
     throw fail('backup.error.notBackup', 'This is not a backup file from this hub.');
   }
   const iterations = Number(file.kdf.iterations);
-  if (!(iterations >= 100_000 && iterations <= 10_000_000)) throw fail('backup.error.unsupported', 'Unsupported backup settings.');
+  // this code writes ITERATIONS; a file someone else made may not ask for much more work than that
+  if (!(Number.isInteger(iterations) && iterations >= 100_000 && iterations <= 2_000_000)) throw fail('backup.error.unsupported', 'Unsupported backup settings.');
   const key = await deriveKey(passphrase, b64urlToBytes(file.kdf.salt), iterations);
   let plain;
   try {

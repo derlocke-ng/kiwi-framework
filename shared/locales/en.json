@@ -189,6 +189,8 @@
   "app.settings.deviceKey": "Everything here is signed with this device’s key. With an account it follows you to every device.",
   "app.settings.siteHint": "Account, relays, language, appearance, backup and blocked people are in the site settings and apply to every tool.",
   "app.settings.openSite": "Open the site settings",
+  "app.pageError": "This page could not be shown. The link may be broken.",
+  "app.pageErrorBack": "Back to the start",
   "people.requestNotice": "{name} wants to be friends.",
   "people.shareNotice": "{name} shared something with you in {app}.",
   "people.open": "Open",
@@ -457,6 +459,7 @@
   "pq.keyAcceptText": "From now on, what you send {name} is sealed to the new key, on all your devices. Accept it only if they told you themselves that they started over.",
   "pq.keyPinned": "Their signing key is pinned in your account",
   "pq.nosig": "Sealed, but not signed with their post-quantum key. A device of theirs that has not updated yet sends messages like this.",
+  "pq.plain": "Not sealed with their post-quantum key, though they have one. Another nostr app of theirs sends messages like this; so could someone who has stolen their nostr key.",
   "pq.changed": "Their key changed and you have not accepted the new one, so nothing was sent. Open the conversation with them to decide.",
   "pq.noKey": "Their key could not be found on the relays right now, and nothing goes to them unsealed. Try again in a moment.",
   "audience.needsSecret": "This device needs your second secret before it can post to these readers."

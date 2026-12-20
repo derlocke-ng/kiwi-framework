@@ -545,6 +545,12 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   await until(async () => !(await names(A)).includes('Visa'), 'Visa gone on A');
   await until(async () => !(await names(B)).includes('Visa'), 'and on B', 15000);
 
+  step('a link with broken percent-encoding opens the vault’s list, not a blank page');
+  await A.goto(`${app}#/%`);
+  await A.waitForSelector('#entries', { timeout: 15000 });
+  assert.equal((await A.$$('#pageError')).length, 0);
+  await A.goto(`${app}#/`);
+
   step('a device that has just signed in, its relay slow with the settings: no set-up is offered, and the vault opens with its passphrase');
   const before = (await names(A)).sort();
   const C = await dev('C');

@@ -8,7 +8,9 @@
 // browser extension): it copies, and opens the site.
 // Routes: #/ the list, #/e/<id> an entry over it, #/e/<id>/edit and #/new/<type> the editor,
 // #/generate the generator, #/health the report, #/settings.
+
 import { useEffect } from 'react';
+import { safeDecode } from '../../shared/util.js';
 import { AppShell, useMount } from '../../ui/AppShell';
 import { useT } from '../../ui/hooks';
 import { goBack, useHash } from '../../ui/route';
@@ -33,7 +35,11 @@ export type Route =
   | { page: 'settings' };
 
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const parts = hash
+    .replace(/^#\/?/, '')
+    .split('/')
+    .filter(Boolean)
+    .map((p) => safeDecode(p) ?? '');
   if (parts[0] === 'settings') return { page: 'settings' };
   if (parts[0] === 'generate') return { page: 'generate' };
   if (parts[0] === 'health') return { page: 'health' };
