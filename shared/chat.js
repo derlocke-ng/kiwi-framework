@@ -26,10 +26,13 @@
 // device holds (a device of theirs on an older version sends that; so would
 // someone who could forge nostr's signatures). One whose signature does not
 // hold is dropped. A plain wrap from such a person is marked too (`plain`),
-// and from a friend whose signing key is pinned, anything without the
-// signature that acts by itself (a reaction, an edit, a deletion, a ring, a
-// group's keys, an audience's keys) is not taken (0.34.3): until then whoever
-// held a friend's nostr key could write, edit and hand out keys as them.
+// and from a friend whose signing key is pinned, a change without the
+// signature (an edit, a deletion, a reaction, a pin, a timer) is not taken
+// (0.34.3): until then whoever held a friend's nostr key could rewrite what
+// that friend had written, signed, in the conversation. Notes that hand
+// something over (a group's keys, an audience's keys, a ring) still come in
+// a plain wrap from a friend who could not find this device's key yet, in the
+// moment after two people become friends: they are taken as before.
 //
 //   const dm = await new DirectMessages(identity, net, { isBlocked }).start();
 //   await dm.send(pk, 'hello', { reply });   dm.onChange(fn);   await dm.messages(pk)
@@ -143,9 +146,9 @@ export class DirectMessages {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
-    // from a friend whose signing key is pinned, without that signature: a message is kept and marked; what acts by
-    // itself is not taken (it could be from whoever has their nostr key)
-    if (signed === false && pinned && rumor.kind !== KINDS.CHAT_MESSAGE && rumor.kind !== KINDS.CHAT_FILE) return this.markSeen(ev.id);
+    // from a friend whose signing key is pinned, without that signature: a message is kept and marked; a change to the
+    // conversation is not taken (it could be from whoever has their nostr key, rewriting what the friend signed)
+    if (signed === false && pinned && (CHANGE_KINDS.includes(rumor.kind) || rumor.kind === KINDS.CHAT_TIMER)) return this.markSeen(ev.id);
     if (network && isHex64(rumor.pubkey) && rumor.pubkey !== this.pk) this.peers?.learn(rumor.pubkey, network);
     // where the writer reads, as they told us inside the seal: the way back to them
     const told = relaysTag(rumor);
