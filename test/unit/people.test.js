@@ -112,7 +112,8 @@ test('a friend note without the signature of someone who signs is not taken: who
     wrap: (rumor, toPk) => wrapRumor(rumor, b.sk, toPk),
     unwrap: async (ev) => {
       const out = await unwrapRumor(ev, b.sk, b.pk);
-      return { ...out, signed: aliceSigns && out.rumor.pubkey === a.pk ? false : null };
+      const fromAlice = aliceSigns && out.rumor.pubkey === a.pk;
+      return { ...out, signed: fromAlice ? false : null, pinned: fromAlice };
     },
   };
   const A = await new People(a, w.make()).start();

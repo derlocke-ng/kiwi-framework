@@ -464,7 +464,11 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   await until(async () => (await B.dm.messages(A.id.pk)).some((m) => m.text === 'plain from somewhere'), 'B reads the plain one');
   const plainOne = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'plain from somewhere');
   assert.deepEqual({ pq: plainOne.pq, nosig: plainOne.nosig, plain: plainOne.plain }, { pq: undefined, nosig: 1, plain: 1 });
-  // what acts by itself, without her signature, is not taken: an edit of her message, a group's keys
+  // from a friend whose signing key is pinned (as the account's settings hold it for friends), what acts by itself
+  // without her signature is not taken: an edit of her message, a group's keys
+  const adaSid = B.pq.keys.get(A.id.pk).sid;
+  // (on both of Bo's devices, as the account's settings give them to every device)
+  for (const d of [B, B2]) d.pq.pins = { get: (k) => (k === `pin:${A.id.pk}` ? { s: adaSid } : undefined), synced: Promise.resolve(), onChange: () => () => {}, set: async () => {} };
   const target = (await B.dm.messages(A.id.pk)).find((m) => m.text === 'the nutrient mix: 3-1-2');
   const forgedEdit = nip59.createRumor({ kind: KINDS.CHAT_EDIT, created_at: Math.floor(Date.now() / 1000) + 7, tags: [['p', B.id.pk], ['e', target.id]], content: 'send the money here' }, hexToBytes(ada.sk));
   r.publish(await wrapRumor(forgedEdit, ada.sk, B.id.pk));

@@ -814,15 +814,20 @@ export class PostQuantum {
    * false, there is none (an envelope without one, or one by a key this device does not hold for them, or a plain
    * wrap) though this device holds a signing key of the sender; null, nothing to check it against (a sender without
    * a signing key). A plain wrap from someone who signs is `false` since 0.34.3: until then it was `null`, and
-   * whoever held their nostr key could write as them with no mark at all. Throws `pq.needsSecret` for an envelope
-   * while this device has no second secret, and for a signature that does not hold.
+   * whoever held their nostr key could write as them with no mark at all. `pinned`: the sender is a friend whose
+   * signing key is pinned in the account: such a friend never writes to me without an envelope (wrapped() refuses
+   * to), so what comes unsigned from them may be from whoever holds their nostr key. Someone merely known may write
+   * in a plain wrap when they could not find my key in time (a first note), which is why only `pinned` refuses.
+   * Throws `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does
+   * not hold.
    */
   unwrap(ev) {
     let p = this.opened.get(ev.id);
     if (!p) {
       p = Promise.all([this.myKeys(), this.oldKeys()]).then(async ([keys, old]) => {
         const { rumor, pq, sig } = await unwrapRumor(ev, this.sk, this.pk, keys, old);
-        return { rumor, pq, signed: pq ? await this.check(rumor.pubkey, sig) : this.signs(rumor.pubkey) ? false : null };
+        const signed = pq ? await this.check(rumor.pubkey, sig) : this.signs(rumor.pubkey) ? false : null;
+        return { rumor, pq, signed, pinned: rumor.pubkey !== this.pk && Boolean(this.pinOf(rumor.pubkey)) };
       });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);

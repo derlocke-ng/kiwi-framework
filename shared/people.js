@@ -280,18 +280,19 @@ export class People {
     if (seen.includes(ev.id) || this.skip.has(ev.id.slice(0, 16))) return;
     let rumor;
     let signed = null;
+    let pinned = false;
     try {
       // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
-      ({ rumor, signed = null } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, signed = null, pinned = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
     if (!OURS.includes(rumor.kind)) return this.skipNext(ev.id); // another module's rumor (a chat message): not handled, not marked seen
-    // from someone whose post-quantum signing key this device holds, but without that signature: it could be from
-    // whoever has their nostr key (a "removed" taking a friend away, a share of someone else's board), so not taken
-    if (signed === false) return this.markSeen(ev.id);
+    // from a friend whose post-quantum signing key is pinned, but without that signature: it could be from whoever
+    // has their nostr key (a "removed" taking a friend away, a share of someone else's board), so not taken
+    if (signed === false && pinned) return this.markSeen(ev.id);
     const from = rumor.pubkey;
     if (network && isHex64(from) && from !== this.pk) this.peers?.learn(from, network);
     const told = relaysTag(rumor);

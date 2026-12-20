@@ -26,10 +26,10 @@
 // device holds (a device of theirs on an older version sends that; so would
 // someone who could forge nostr's signatures). One whose signature does not
 // hold is dropped. A plain wrap from such a person is marked too (`plain`),
-// and anything from them without the signature that acts by itself (a
-// reaction, an edit, a deletion, a ring, a group's keys, an audience's keys)
-// is not taken (0.34.3): until then whoever held a friend's nostr key could
-// write, edit and hand out keys as them.
+// and from a friend whose signing key is pinned, anything without the
+// signature that acts by itself (a reaction, an edit, a deletion, a ring, a
+// group's keys, an audience's keys) is not taken (0.34.3): until then whoever
+// held a friend's nostr key could write, edit and hand out keys as them.
 //
 //   const dm = await new DirectMessages(identity, net, { isBlocked }).start();
 //   await dm.send(pk, 'hello', { reply });   dm.onChange(fn);   await dm.messages(pk)
@@ -135,16 +135,17 @@ export class DirectMessages {
     let rumor;
     let sealed = false; // it came in a post-quantum envelope
     let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
+    let pinned = false; // the sender is a friend whose signing key is pinned: nothing unsigned from them acts by itself
     try {
       // verifies the seal and that the rumor is the sealer's, in or out of an envelope, and an envelope's signature
-      ({ rumor, pq: sealed, signed = null } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, pq: sealed, signed = null, pinned = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
-    // from someone whose signing key this device holds, without that signature: a message is kept and marked; what
-    // acts by itself is not taken (it could be from whoever has their nostr key)
-    if (signed === false && rumor.kind !== KINDS.CHAT_MESSAGE && rumor.kind !== KINDS.CHAT_FILE) return this.markSeen(ev.id);
+    // from a friend whose signing key is pinned, without that signature: a message is kept and marked; what acts by
+    // itself is not taken (it could be from whoever has their nostr key)
+    if (signed === false && pinned && rumor.kind !== KINDS.CHAT_MESSAGE && rumor.kind !== KINDS.CHAT_FILE) return this.markSeen(ev.id);
     if (network && isHex64(rumor.pubkey) && rumor.pubkey !== this.pk) this.peers?.learn(rumor.pubkey, network);
     // where the writer reads, as they told us inside the seal: the way back to them
     const told = relaysTag(rumor);
