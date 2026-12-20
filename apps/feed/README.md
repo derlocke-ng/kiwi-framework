@@ -1,6 +1,6 @@
 # feed
 
-A feed on nostr: entries with photos, hashtags, likes and comments, for the community a mount serves, for friends, for one circle of them, or for yourself alone. Nothing leaves the browser in clear: every entry is sealed, and photos are encrypted with keys that travel inside it. One of the framework's own apps; [Armory](https://github.com/derlocke-ng/armory) mounts it as **Outpost**, its grow reports (`framework: 'feed'`).
+A feed on nostr: entries with photos, hashtags, likes and comments, for the community a mount serves, for friends, for one circle of them, or for yourself alone. Nothing leaves the browser in clear: every entry is sealed, and photos are encrypted with keys that travel inside it. A photo loads by itself from your media servers and the hub's; one on a server you do not use waits for a tap, since that server would learn who looked (0.35). One of the framework's own apps; [Armory](https://github.com/derlocke-ng/armory) mounts it as **Outpost**, its grow reports (`framework: 'feed'`).
 
 ## Who reads an entry
 
