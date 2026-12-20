@@ -1,7 +1,7 @@
 # kiwi.manifest: this app's entry for the Kiwi Network web catalog
 NAME=notices
 DESCRIPTION=A freelancer noticeboard: signed notes with proof of work, votes, reports and expiry
-VERSION=0.1.0
+VERSION=0.1.1
 CATEGORY=App
 COMPONENTS=web
 FRAMEWORK=kiwi-framework

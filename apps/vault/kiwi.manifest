@@ -1,7 +1,7 @@
 # kiwi.manifest: this app's entry for the Kiwi Network web catalog
 NAME=vault
 DESCRIPTION=A password manager: logins, notes, cards, two-factor codes, SSH keys and certificate authorities (also with ML-DSA-65 keys) on every device you sign in on, sealed with a passphrase of their own
-VERSION=0.2.1
+VERSION=0.2.2
 CATEGORY=App
 COMPONENTS=web
 FRAMEWORK=kiwi-framework
