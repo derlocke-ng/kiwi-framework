@@ -34,6 +34,68 @@ export const REPEATS = ['', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
 /** Reminders the composer offers, in minutes before the start; null: none. */
 export const REMINDERS = [null, 0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 const MAX_ITER = 5000; // occurrences looked at per series and range: 13 years of a daily event
+// What a calendar server, or someone who can write into a calendar it shares, can make this page do at most (0.35:
+// until then a response was read whole, every calendar at once, and one event repeating every second filled a week
+// with five thousand occurrences)
+const MAX_RESPONSE = 16 * 1024 * 1024; // bytes of one answer
+const MAX_OBJECT = 1024 * 1024; // bytes of one event's data: longer is no event a person wrote
+const MAX_CALENDARS = 50;
+const AT_ONCE = 4; // calendars read at the same time
+const MAX_PER_SERIES = 1000; // occurrences of one series in a range
+const MAX_PER_RANGE = 5000; // occurrences in a range, all calendars together
+const FETCH_MS = 30_000;
+
+/**
+ * A fetch whose answer is read up to MAX_RESPONSE bytes, within 30 seconds, and handed on as a response of its own
+ * (the vendored client reads every answer whole with text()).
+ */
+function capped(fetchImpl) {
+  return async (url, init = {}) => {
+    const signal = init.signal || (AbortSignal.timeout ? AbortSignal.timeout(FETCH_MS) : undefined);
+    const res = await fetchImpl(url, { ...init, ...(signal ? { signal } : {}) });
+    if (!res.body?.getReader) return res;
+    if (Number(res.headers.get('content-length')) > MAX_RESPONSE) {
+      res.body.cancel().catch(() => {});
+      throw fail('cal.error.tooBig', 'The calendar server answered with more than a calendar holds.');
+    }
+    const reader = res.body.getReader();
+    const parts = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > MAX_RESPONSE) {
+        await reader.cancel().catch(() => {});
+        throw fail('cal.error.tooBig', 'The calendar server answered with more than a calendar holds.');
+      }
+      parts.push(value);
+    }
+    const body = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) {
+      body.set(p, at);
+      at += p.length;
+    }
+    const out = new Response(res.status === 204 || res.status === 304 ? null : body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    Object.defineProperty(out, 'url', { value: res.url });
+    return out;
+  };
+}
+
+/** Run `fn` over `items`, no more than `n` at a time, the results in order. */
+async function inTurns(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
 
 /**
  * @typedef {{ url: string, name: string, color: string }} Calendar
@@ -111,7 +173,7 @@ export class CalDav {
     this.server = server;
     this.headers = getBasicAuthHeaders({ username, password });
     // no cookies of the hub's or the server's: the password goes with each request, and CORS stays simple
-    this.fetch = fetchImpl || ((url, init) => globalThis.fetch(url, { ...init, credentials: 'omit', cache: 'no-store' }));
+    this.fetch = capped(fetchImpl || ((url, init) => globalThis.fetch(url, { ...init, credentials: 'omit', cache: 'no-store' })));
     this.account = null;
   }
 
@@ -136,6 +198,7 @@ export class CalDav {
       const list = await fetchCalendars({ account: this.account, headers: this.headers, fetch: this.fetch });
       return list
         .filter((c) => !c.components?.length || c.components.includes('VEVENT'))
+        .slice(0, MAX_CALENDARS)
         .map((c) => ({ url: c.url, name: text(c.displayName) || lastSegment(c.url), color: colorOf(c.calendarColor) }));
     } catch (err) {
       throw explain(err);
@@ -151,17 +214,20 @@ export class CalDav {
    */
   async range(calendars, start, end) {
     const timeRange = { start: start.toISOString(), end: end.toISOString() };
-    const lists = await Promise.all(
-      calendars.map(async (cal) => {
-        try {
-          const objects = await fetchCalendarObjects({ calendar: { url: cal.url }, headers: this.headers, fetch: this.fetch, timeRange });
-          return objects.filter((o) => o.data).flatMap((o) => occurrences({ url: o.url, etag: o.etag || null, data: o.data, calendar: cal.url }, start, end));
-        } catch (err) {
-          throw explain(err);
-        }
-      }),
-    );
-    return lists.flat().sort((a, b) => +a.start - +b.start || a.title.localeCompare(b.title));
+    const lists = await inTurns(calendars.slice(0, MAX_CALENDARS), AT_ONCE, async (cal) => {
+      try {
+        const objects = await fetchCalendarObjects({ calendar: { url: cal.url }, headers: this.headers, fetch: this.fetch, timeRange });
+        return objects
+          .filter((o) => o.data && o.data.length <= MAX_OBJECT)
+          .flatMap((o) => occurrences({ url: o.url, etag: o.etag || null, data: o.data, calendar: cal.url }, start, end));
+      } catch (err) {
+        throw explain(err);
+      }
+    });
+    return lists
+      .flat()
+      .sort((a, b) => +a.start - +b.start || a.title.localeCompare(b.title))
+      .slice(0, MAX_PER_RANGE);
   }
 
   /**
@@ -418,7 +484,10 @@ export function occurrences(object, start, end) {
       description: vevent.getFirstPropertyValue('description') || '',
       reminders: remindersOf(vevent.getAllSubcomponents('valarm').length ? vevent : master, s),
     });
-    if (!masters.length || !event.isRecurring()) {
+    // a series that repeats every minute or second is no calendar entry a person keeps: its first time stands for it
+    const freq = String(master.getFirstPropertyValue('rrule')?.freq || '').toUpperCase();
+    const tooOften = freq === 'SECONDLY' || freq === 'MINUTELY';
+    if (!masters.length || !event.isRecurring() || tooOften) {
       if (overlaps(seriesStart, seriesEnd)) out.push({ ...base, ...details(master, seriesStart), id: `${object.url}|`, start: seriesStart, end: seriesEnd, recurrenceId: null });
       continue;
     }
@@ -431,6 +500,7 @@ export function occurrences(object, start, end) {
       if (!overlaps(s, e)) continue;
       const rid = d.recurrenceId.toString();
       out.push({ ...base, ...details(d.item.component, s), id: `${object.url}|${rid}`, start: s, end: e, recurrenceId: rid });
+      if (out.length >= MAX_PER_SERIES) break;
     }
   }
   return out;

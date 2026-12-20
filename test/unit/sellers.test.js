@@ -80,6 +80,24 @@ test('a moderator approves a seller and takes it back; a label by anyone else co
   sellers.stop();
 });
 
+test('an owned space’s moderators are its newest definition’s: one taken off stops counting at once, one added counts', async () => {
+  const n = net();
+  const seller = person();
+  const added = person();
+  // an owned space as the page shows it: the owner's newest definition names its moderators (shared/spaces.js get())
+  let current = { ...market, owned: true, owner: 'f'.repeat(64), moderators: [mod.pk] };
+  const sellers = await new Sellers({ market: n }, person(), { space: () => current, rule: sellerRule({ posts: 0 }, byId) }).start();
+  await n.db.put(decide(mod, seller.pk, 'approved', 100));
+  await settle();
+  assert.equal(sellers.status(seller.pk).ok, true, 'approved by a moderator');
+  current = { ...current, moderators: [added.pk] }; // the owner's newer definition: mod is off, added is on
+  assert.equal(sellers.status(seller.pk).ok, false, 'the approval of someone no longer a moderator counts for nothing (until 0.35 it stood)');
+  await n.db.put(decide(added, seller.pk, 'approved', 101));
+  await settle();
+  assert.equal(sellers.status(seller.pk).ok, true, 'the new moderator’s counts (until 0.35 it was dropped when it came)');
+  sellers.stop();
+});
+
 test('posts in the feed space count when enough other people liked each; my own like, a blocked liker, posts to friends and deleted ones do not', async () => {
   const feedNet = net();
   const seller = person();

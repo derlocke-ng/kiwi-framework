@@ -151,8 +151,36 @@ export function normalizeUsername(name) {
   return n;
 }
 
-export function checkPassword(pass) {
-  if (String(pass || '').length < 10) throw fail('account.error.password', 'Use a password of at least 10 characters — it protects your key on public relays.');
+/** Bits of guessing an account password must take at least (shared/strength.js): about 10^15 guesses. */
+export const PASSWORD_BITS = 50;
+
+/**
+ * What is wrong with a password for an account, or null. The account's entry is found by its author's npub, and the
+ * username travels in names people see, so whoever has the entry can try passwords on it offline, as fast as they
+ * can afford: length alone is not enough (0.35: until then any ten characters were taken). A password that contains
+ * the username, or one shared/strength.js counts under PASSWORD_BITS, is refused.
+ * @param {string} pass
+ * @param {string} [username]
+ * @returns {Promise<'account.error.password' | 'account.error.passwordName' | 'account.error.passwordWeak' | null>}
+ */
+export async function passwordIssue(pass, username = '') {
+  const p = String(pass || '');
+  if (p.length < 10) return 'account.error.password';
+  const name = String(username || '').trim().toLowerCase();
+  if (name.length >= 3 && p.toLowerCase().includes(name)) return 'account.error.passwordName';
+  const { strength } = await import('./strength.js'); // with its word list: loaded when a password is chosen
+  return strength(p).bits < PASSWORD_BITS ? 'account.error.passwordWeak' : null;
+}
+
+/** Throws with what is wrong with a password for an account (passwordIssue). */
+export async function checkPassword(pass, username = '') {
+  const issue = await passwordIssue(pass, username);
+  const say = {
+    'account.error.password': 'Use a password of at least 10 characters — it protects your key on public relays.',
+    'account.error.passwordName': 'The password contains the username: choose one without it.',
+    'account.error.passwordWeak': 'This password is too easy to guess. Use a longer one, or four or more random words.',
+  };
+  if (issue) throw fail(issue, say[issue]);
 }
 
 /** The lookup key pair and wrapping key for a username + password. Slow on purpose. */
@@ -304,7 +332,7 @@ export async function upgradeAccount({ sync }, lookup, skHex, root = null) {
  * @returns {Promise<{ event: object, lookupPk: string, alias: string }>}
  */
 export async function changePassword({ pool, sync }, { skHex, username, newPassword, oldPassword = null, old = null, pow = 0, root = null, onProgress = () => {} }) {
-  checkPassword(newPassword);
+  await checkPassword(newPassword, username);
   onProgress('account.progress.derive');
   const next = await deriveLookup(username, newPassword, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
   if (old && next.lookupPk === old.lookupPk) throw fail('account.error.samePassword', 'That is the password you have.');
@@ -347,7 +375,7 @@ export async function changePassword({ pool, sync }, { skHex, username, newPassw
  * @returns {Promise<{ event: { pubkey: string, [k: string]: any }, alias: string, lookupPk: string }>}
  */
 export async function createAccount({ pool, sync }, username, password, skHex, onProgress = () => {}, { pow = 0, root = null } = {}) {
-  checkPassword(password);
+  await checkPassword(password, username);
   onProgress('account.progress.derive');
   const lookup = await deriveLookup(username, password, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
   if (!pool.online) throw fail('account.error.offlineCreate', 'No relay connected — accounts live on relays, so you need to be online to create one.');

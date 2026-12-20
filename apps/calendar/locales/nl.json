@@ -66,6 +66,7 @@
   "cal.error.reach": "De server gaf deze pagina geen antwoord. Klopt het adres, en laat de server deze hub toe (CORS)?",
   "cal.error.notFound": "Geen agenda’s op dat adres. Voor Nextcloud is het het adres van de server, bijv. https://cloud.example.org.",
   "cal.error.changed": "De afspraak is intussen elders gewijzigd. Hij is opnieuw geladen: probeer het nog eens.",
+  "cal.error.tooBig": "De agendaserver antwoordde met meer dan een agenda bevat, dus het is niet gelezen.",
   "cal.error.readOnly": "Deze agenda kan van hieruit niet worden gewijzigd.",
   "cal.error.server": "De server weigerde het ({status}).",
   "cal.error.notSeries": "Deze afspraak herhaalt zich niet.",

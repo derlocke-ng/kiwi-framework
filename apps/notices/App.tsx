@@ -33,7 +33,7 @@ export function NoticesApp() {
   // network; the settings, like everything of the account's, on the hub's own.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the identity
   useEffect(() => {
-    const notices = new Notices(kiwi.net, identity, { space: kiwi.mountSpace });
+    const notices = new Notices(kiwi.net, identity, { space: () => kiwi.space() }); // its moderators as the space's newest definition names them
     const prefs = new AccountSettings(identity, kiwi.hubNet, NAMESPACE);
     let live = true;
     Promise.all([notices.start(), prefs.start()])

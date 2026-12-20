@@ -1,11 +1,14 @@
 // A photo from a media (Blossom) server: fetched from its URL or any of the
 // person's servers, checked against its hash, decrypted when it is
 // encrypted, and shown from memory. Servers never see who looks at it in
-// clear: an encrypted photo is random bytes to them.
+// clear: an encrypted photo is random bytes to them. A photo on a server the
+// person does not use (nor the hub) waits for a tap, since asking that server
+// tells it the person's address and when they looked (0.35).
 //
 //   <MediaImage media={item.photo} small alt={item.t} />
 import { type ImgHTMLAttributes, useEffect, useState } from 'react';
-import { openMedia } from '../../shared/blossom.js';
+import { normalizeServer, openMedia } from '../../shared/blossom.js';
+import { DISTRIBUTION } from '../../shared/distribution.js';
 import { Icon } from '../components';
 import { useKiwi, useT } from '../hooks';
 
@@ -26,10 +29,20 @@ export interface Media extends MediaFile {
 }
 
 const KEEP = 60;
+const KEEP_BYTES = 64 * 1024 * 1024;
 const cache = new Map<string, Promise<Blob>>();
+const sizes = new Map<string, number>();
 
-/** The file as a Blob, fetched and decrypted once per page; the last few dozen stay in memory. */
-export function loadMedia(media: Media, servers: string[], small = false): Promise<Blob> {
+/** The servers a photo loads from by itself: the person's own, and the hub's. */
+export function trustedServers(own: string[]): string[] {
+  return [...new Set([...own, ...(DISTRIBUTION.media || []).map((s: string) => normalizeServer(s)).filter((s: string | null): s is string => Boolean(s))])];
+}
+
+/**
+ * The file as a Blob, fetched and decrypted once per page; the last few dozen stay in memory, 64 MB at most.
+ * `foreign`: also from a server the person does not use (they tapped).
+ */
+export function loadMedia(media: Media, servers: string[], small = false, foreign = false): Promise<Blob> {
   const which = small && media.thumb ? media.thumb : media;
   const id = `${which.sha256}:${media.key || ''}`;
   const known = cache.get(id);
@@ -38,10 +51,30 @@ export function loadMedia(media: Media, servers: string[], small = false): Promi
     cache.set(id, known);
     return known;
   }
-  const loading = openMedia(media, { servers, small }).then((bytes: Uint8Array) => new Blob([bytes as BlobPart], { type: media.mime }));
-  loading.catch(() => cache.delete(id));
+  const loading = openMedia(media, { servers, small, foreign }).then((bytes: Uint8Array) => new Blob([bytes as BlobPart], { type: media.mime }));
+  loading.then(
+    (blob) => {
+      sizes.set(id, blob.size);
+      let total = [...sizes.values()].reduce((a, b) => a + b, 0);
+      for (const key of [...cache.keys()]) {
+        if (total <= KEEP_BYTES) break;
+        if (key === id) continue;
+        total -= sizes.get(key) || 0;
+        cache.delete(key);
+        sizes.delete(key);
+      }
+    },
+    () => {
+      cache.delete(id);
+      sizes.delete(id);
+    },
+  );
   cache.set(id, loading);
-  while (cache.size > KEEP) cache.delete(cache.keys().next().value as string);
+  while (cache.size > KEEP) {
+    const oldest = cache.keys().next().value as string;
+    cache.delete(oldest);
+    sizes.delete(oldest);
+  }
   return loading;
 }
 
@@ -56,7 +89,9 @@ export function MediaImage({ media, small = false, alt, className = '', ...img }
   const kiwi = useKiwi();
   const t = useT();
   const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | false>(false);
+  const [foreign, setForeign] = useState<string | null>(null); // the host of a server the person does not use
+  const [allowed, setAllowed] = useState(false); // they tapped to load it from there
   const which = small && media.thumb ? media.thumb : media;
   const aspect = which.width && which.height ? { aspectRatio: `${which.width} / ${which.height}` } : undefined;
 
@@ -66,25 +101,49 @@ export function MediaImage({ media, small = false, alt, className = '', ...img }
     let url: string | null = null;
     setSrc(null);
     setFailed(false);
-    loadMedia(media, kiwi.mediaServers(), small).then(
+    setForeign(null);
+    loadMedia(media, trustedServers(kiwi.mediaServers()), small, allowed).then(
       (blob) => {
         if (!live) return;
         url = URL.createObjectURL(blob);
         setSrc(url);
       },
-      () => live && setFailed(true),
+      (err: any) => {
+        if (!live) return;
+        if (err?.code === 'media.error.foreign') setForeign(String(err.params?.host || ''));
+        else setFailed(err?.code === 'media.error.tooBig' ? 'media.error.tooBig' : 'media.error.notFound');
+      },
     );
     return () => {
       live = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [which.sha256, media.key, small]);
+  }, [which.sha256, media.key, small, allowed]);
 
+  if (foreign !== null) {
+    return (
+      <button
+        type="button"
+        className={`wjs-media foreign ${className}`.trim()}
+        data-act="load-media"
+        style={aspect}
+        aria-label={`${alt}: ${t('media.loadForeign')}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setAllowed(true);
+        }}
+      >
+        <Icon name="image" />
+        <span>{t('media.foreign', { host: foreign })}</span>
+        <span className="wjs-media-load">{t('media.loadForeign')}</span>
+      </button>
+    );
+  }
   if (failed) {
     return (
       <span className={`wjs-media failed ${className}`.trim()} role="img" aria-label={alt} style={aspect}>
         <Icon name="image" />
-        <span>{t('media.error.notFound')}</span>
+        <span>{t(failed)}</span>
       </span>
     );
   }

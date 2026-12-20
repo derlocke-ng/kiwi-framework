@@ -29,6 +29,7 @@
   "pl.linkLabel": "Enlace",
   "pl.receive": "Abrir",
   "pl.error.badLink": "Este enlace no se abre: se copió incompleto o no es un enlace de Payload.",
+  "pl.error.badManifest": "El otro lado envió una lista de archivos que esta página no puede aceptar. No se ha descargado nada.",
   "pl.error.gone": "Estos archivos ya no están: el remitente los borró o el servidor no los conservó.",
   "pl.error.noFiles": "Elige archivos primero.",
   "pl.error.noServers": "No hay servidor multimedia para los archivos: elige uno en los ajustes.",

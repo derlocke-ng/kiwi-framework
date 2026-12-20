@@ -72,6 +72,7 @@
   "cal.error.reach": "Serwer nie odpowiedział tej stronie. Czy adres jest poprawny i czy serwer dopuszcza ten hub (CORS)?",
   "cal.error.notFound": "Pod tym adresem nie ma kalendarzy. Dla Nextcloud to adres serwera, np. https://cloud.example.org.",
   "cal.error.changed": "Wydarzenie zostało w międzyczasie zmienione gdzie indziej. Wczytano je ponownie: spróbuj jeszcze raz.",
+  "cal.error.tooBig": "Serwer kalendarza odpowiedział większą ilością danych, niż mieści kalendarz, więc nie zostały wczytane.",
   "cal.error.readOnly": "Tego kalendarza nie można zmienić stąd.",
   "cal.error.server": "Serwer odmówił ({status}).",
   "cal.error.notSeries": "To wydarzenie się nie powtarza.",

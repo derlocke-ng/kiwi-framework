@@ -27,7 +27,8 @@ export function FileCard({ file }: { file: { url: string; x: string; key: string
     if (!image || (file.size ?? Number.POSITIVE_INFINITY) > AUTO) return;
     let url: string | null = null;
     let live = true;
-    openFile(file, { servers: kiwi.mediaServers() })
+    // a preview by itself only from the servers this person uses; from any other, when they open the file
+    openFile(file, { servers: kiwi.mediaServers(), foreign: false })
       .then((bytes) => {
         if (!live) return;
         url = URL.createObjectURL(new Blob([bytes], { type: file.type }));

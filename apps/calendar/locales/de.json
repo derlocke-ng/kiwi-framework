@@ -66,6 +66,7 @@
   "cal.error.reach": "Der Server hat dieser Seite nicht geantwortet. Stimmt die Adresse, und lässt der Server diesen Hub zu (CORS)?",
   "cal.error.notFound": "Unter dieser Adresse sind keine Kalender. Für Nextcloud ist es die Adresse des Servers, z. B. https://cloud.example.org.",
   "cal.error.changed": "Der Termin wurde inzwischen anderswo geändert. Er wurde neu geladen: versuch es noch einmal.",
+  "cal.error.tooBig": "Der Kalenderserver hat mit mehr geantwortet, als ein Kalender enthält, darum wurde es nicht gelesen.",
   "cal.error.readOnly": "Dieser Kalender kann von hier aus nicht geändert werden.",
   "cal.error.server": "Der Server hat es abgelehnt ({status}).",
   "cal.error.notSeries": "Dieser Termin wiederholt sich nicht.",

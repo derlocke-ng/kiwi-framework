@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const { generate, options, randomInt, setsOf } = await import('../../apps/vault/data/generate.js');
-const { strength } = await import('../../apps/vault/data/strength.js');
+const { strength } = await import('../../shared/strength.js');
 const { pwnedCount, RANGE_URL } = await import('../../apps/vault/data/breach.js');
 const { fromCsv, importFile, parseCsv } = await import('../../apps/vault/data/import.js');
 const { toCsv, toJson } = await import('../../apps/vault/data/export.js');

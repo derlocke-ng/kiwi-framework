@@ -145,3 +145,53 @@ test('the development media server: a blob belongs to everyone who uploaded it, 
     await server.close();
   }
 });
+
+test('a photo on a server the person does not use waits for a tap; every answer is read only up to its limit', async () => {
+  const mine = await startBlossom();
+  const theirs = await startBlossom();
+  const http = await import('node:http');
+  // a server that sends without end, and one that says it will send two gigabytes
+  let endlessOpen = 0;
+  const endless = http.createServer((req, res) => {
+    endlessOpen++;
+    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/octet-stream' });
+    const chunk = Buffer.alloc(64 * 1024, 1);
+    const pump = () => {
+      while (res.write(chunk)) if (res.destroyed) return;
+      res.once('drain', pump);
+    };
+    req.on('close', () => res.destroy());
+    pump();
+  });
+  const huge = http.createServer((req, res) => {
+    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Length': String(2 * 1024 * 1024 * 1024) });
+    res.write('x');
+  });
+  await new Promise((r) => endless.listen(0, '127.0.0.1', r));
+  await new Promise((r) => huge.listen(0, '127.0.0.1', r));
+  try {
+    const data = bytes('a photo on someone else’s server');
+    const up = await upload([theirs.url], data, { sk });
+    await assert.rejects(fetchBlob({ url: up.url, sha256: up.sha256 }, { servers: [mine.url], foreign: false }), (err) => err.code === 'media.error.foreign' && err.params.host === new URL(theirs.url).host);
+    assert.deepEqual(await fetchBlob({ url: up.url, sha256: up.sha256 }, { servers: [mine.url], foreign: true }), data, 'after a tap');
+    assert.deepEqual(await fetchBlob({ url: up.url, sha256: up.sha256 }, { servers: [theirs.url], foreign: false }), data, 'from a server the person uses, by itself');
+    const started = Date.now();
+    const sha = 'a'.repeat(64);
+    await assert.rejects(fetchBlob({ url: `http://127.0.0.1:${endless.address().port}/${sha}`, sha256: sha }, { max: 1024 * 1024 }), (err) => err.code === 'media.error.tooBig');
+    await assert.rejects(fetchBlob({ url: `http://127.0.0.1:${huge.address().port}/${sha}`, sha256: sha }, { max: 1024 * 1024 }), (err) => err.code === 'media.error.tooBig');
+    assert.ok(Date.now() - started < 5000, 'given up at once, not read to the end');
+    assert.equal(endlessOpen, 1);
+    // a photo read no further than the size it says it has
+    const big = bytes('x'.repeat(5000));
+    const upBig = await upload([mine.url], big, { sk });
+    await assert.rejects(openMedia({ url: upBig.url, sha256: upBig.sha256, size: 100, mime: 'image/png' }, { servers: [mine.url] }), (err) => err.code === 'media.error.tooBig');
+    assert.equal((await openMedia({ url: upBig.url, sha256: upBig.sha256, size: big.length, mime: 'image/png' }, { servers: [mine.url] })).length, big.length);
+  } finally {
+    endless.close();
+    endless.closeAllConnections();
+    huge.close();
+    huge.closeAllConnections();
+    await mine.close();
+    await theirs.close();
+  }
+});

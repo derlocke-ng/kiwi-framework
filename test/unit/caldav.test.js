@@ -162,3 +162,34 @@ test('a wrong password and an address without CalDAV are said as such', async ()
   web.close();
   await assert.rejects(new CalDav({ server: 'http://127.0.0.1:1/', username: 'a', password: 'b', fetch: (u, i) => fetch(u, i) }).connect(), (err) => err.code === 'cal.error.reach');
 });
+
+test('a calendar server cannot make the page do without end: answers, calendars, reads at once, repeats', async () => {
+  // an answer that never ends: given up past its limit
+  const endless = http.createServer((req, res) => {
+    res.writeHead(207, { 'Content-Type': 'application/xml' });
+    const chunk = Buffer.alloc(256 * 1024, 0x20);
+    const pump = () => {
+      while (!res.destroyed && res.write(chunk));
+      if (!res.destroyed) res.once('drain', pump);
+    };
+    req.on('close', () => res.destroy());
+    pump();
+  });
+  await new Promise((r) => endless.listen(0, '127.0.0.1', r));
+  try {
+    const client = new CalDav({ server: `http://127.0.0.1:${endless.address().port}/remote.php/dav/`, username: 'a', password: 'b' });
+    const started = Date.now();
+    await assert.rejects(client.connect(), (err) => err.code === 'cal.error.tooBig');
+    assert.ok(Date.now() - started < 10_000, 'given up, not read to the end');
+  } finally {
+    endless.close();
+    endless.closeAllConnections();
+  }
+  // one event that repeats every second stands for itself once; an hourly one gives no more than a thousand
+  const every = (freq) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:x', 'DTSTART:20261201T000000Z', 'DTEND:20261201T000001Z', `RRULE:FREQ=${freq}`, 'SUMMARY:spam', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const week = range('2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z');
+  assert.equal(occurrences(object(every('SECONDLY')), ...week).length, 1);
+  assert.equal(occurrences(object(every('MINUTELY')), ...week).length, 1);
+  assert.ok(occurrences(object(every('HOURLY')), ...range('2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z')).length <= 1000);
+  assert.equal(occurrences(object(every('DAILY')), ...week).length, 7, 'a daily one as always');
+});

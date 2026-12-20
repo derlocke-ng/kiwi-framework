@@ -28,6 +28,7 @@
   "pl.linkLabel": "Link",
   "pl.receive": "Openen",
   "pl.error.badLink": "Deze link gaat niet open: hij is onvolledig gekopieerd, of het is geen Payload-link.",
+  "pl.error.badManifest": "De andere kant stuurde een lijst met bestanden die deze pagina niet kan aannemen. Er is niets gedownload.",
   "pl.error.gone": "Deze bestanden zijn er niet meer: de afzender heeft ze verwijderd, of de server heeft ze niet bewaard.",
   "pl.error.noFiles": "Kies eerst bestanden.",
   "pl.error.noServers": "Geen mediaserver voor de bestanden: kies er een in de instellingen.",

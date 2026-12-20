@@ -96,11 +96,14 @@ async function imageSize(file) {
 /**
  * The bytes of a file a message carried: fetched from its URL or the given servers, checked against `x`,
  * decrypted, checked against `ox` when the sender gave it.
- * @param {{ url: string, x: string, ox?: string, key: string, nonce: string }} f
- * @param {{ servers?: string[] }} [options]
+ * @param {{ url: string, x: string, ox?: string, key: string, nonce: string, size?: number }} f
+ * @param {{ servers?: string[], foreign?: boolean, max?: number }} [options]  foreign: see blossom.js fetchBlob
  */
-export async function openFile(f, { servers = [] } = {}) {
-  const data = await fetchBlob({ url: f.url, sha256: f.x }, { servers });
+export async function openFile(f, { servers = [], foreign = true, max = 0 } = {}) {
+  // no more than the file says it is (sealed, a few bytes more), never more than a file may be
+  const said = Number(f.size);
+  const cap = max || (Number.isFinite(said) && said > 0 ? Math.min(said, MAX_FILE) + 4096 : MAX_FILE + 4096);
+  const data = await fetchBlob({ url: f.url, sha256: f.x }, { servers, foreign, max: cap });
   const bytes = await decryptFile(data, f.key, f.nonce);
   if (f.ox && (await sha256Hex(bytes)) !== f.ox) throw fail('files.error.changed', 'The file is not the one that was sent.');
   return bytes;

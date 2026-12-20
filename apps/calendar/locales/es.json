@@ -69,6 +69,7 @@
   "cal.error.reach": "El servidor no respondió a esta página. ¿Es correcta la dirección y permite el servidor este hub (CORS)?",
   "cal.error.notFound": "No hay calendarios en esa dirección. Para Nextcloud es la dirección del servidor, p. ej. https://cloud.example.org.",
   "cal.error.changed": "El evento se cambió en otro lugar mientras tanto. Se ha vuelto a cargar: inténtalo otra vez.",
+  "cal.error.tooBig": "El servidor de calendario respondió con más de lo que cabe en un calendario, así que no se ha leído.",
   "cal.error.readOnly": "Este calendario no se puede cambiar desde aquí.",
   "cal.error.server": "El servidor lo rechazó ({status}).",
   "cal.error.notSeries": "Este evento no se repite.",

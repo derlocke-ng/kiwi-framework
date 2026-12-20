@@ -156,23 +156,91 @@ export async function upload(servers, data, { type = 'application/octet-stream',
   throw Object.assign(fail('media.error.noServer', `No media server took the file (${reasons}).`, { reasons }), { errors });
 }
 
+/** The most a photo may be: the largest this code uploads (an animated GIF goes up as it is), with room. */
+export const MEDIA_MAX = 16 * 1024 * 1024;
+/** The most a thumbnail may be (one made here is 480 px, a few dozen kilobytes). */
+export const THUMB_MAX = 1024 * 1024;
+const FETCH_MS = 30_000;
+
+/** The origin of a blob's URL when it is one a page may fetch (https, or this machine for development), else null. */
+function blobOrigin(url) {
+  try {
+    const u = new URL(String(url));
+    if (u.protocol === 'https:') return u.origin;
+    return u.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(u.hostname) ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A response's body, read piece by piece and given up past `max` bytes (a server may send without end). */
+async function readCapped(res, max) {
+  const tooBig = () => fail('media.error.tooBig', 'The file is larger than it should be, so it was not loaded.');
+  if (Number(res.headers.get('content-length')) > max) {
+    res.body?.cancel().catch(() => {});
+    throw tooBig();
+  }
+  if (!res.body?.getReader) {
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.length > max) throw tooBig();
+    return data;
+  }
+  const reader = res.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 /**
- * The blob's bytes from its URL or, failing that, from any of `servers`; checked against its hash.
+ * The blob's bytes from the person's own servers or its URL; checked against its hash. The URL is the writer's
+ * choice: a server the person does not use learns their address and when they looked, so it is asked only when
+ * `foreign` allows it (the person tapped, or saves a file); otherwise `media.error.foreign` says which host it is.
+ * Every answer is read up to `max` bytes, within 30 seconds, without cookies or a referrer (0.35: until then any
+ * host a post named was asked at once, and its answer read whole before the hash was checked).
  * @param {{ url?: string, sha256: string }} blob
- * @param {{ servers?: string[] }} [options]
+ * @param {{ servers?: string[], max?: number, foreign?: boolean }} [options]
  * @returns {Promise<Uint8Array>}
  */
-export async function fetchBlob({ url, sha256 }, { servers = [] } = {}) {
-  const tries = [...new Set([url, ...servers.map(normalizeServer).filter(Boolean).map((s) => `${s}/${sha256}`)].filter(Boolean))];
+export async function fetchBlob({ url, sha256 }, { servers = [], max = MEDIA_MAX, foreign = true } = {}) {
+  const own = [...new Set(servers.map(normalizeServer).filter(Boolean))];
+  const ownOrigins = new Set(own.map((s) => new URL(s).origin));
+  const origin = url ? blobOrigin(url) : null;
+  const trusted = Boolean(origin && ownOrigins.has(origin));
+  const byHash = /^[0-9a-f]{64}$/.test(String(sha256 || '')) ? own.map((s) => `${s}/${sha256}`) : [];
+  const tries = [...new Set([...(trusted ? [url] : []), ...byHash, ...(origin && !trusted && foreign ? [url] : [])])];
+  let tooBig = null;
   for (const u of tries) {
     try {
-      const res = await fetch(u);
-      if (!res.ok) continue;
-      const data = new Uint8Array(await res.arrayBuffer());
+      const res = await fetch(u, { credentials: 'omit', referrerPolicy: 'no-referrer', ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(FETCH_MS) } : {}) });
+      if (!res.ok) {
+        res.body?.cancel().catch(() => {});
+        continue;
+      }
+      const data = await readCapped(res, max);
       if (sha256 && (await sha256Hex(data)) !== sha256) continue; // not the file this was about: try the next server
       return data;
-    } catch {}
+    } catch (err) {
+      if (err?.code === 'media.error.tooBig') tooBig = err;
+    }
   }
+  if (origin && !trusted && !foreign) throw fail('media.error.foreign', `On ${new URL(url).host}, a server you do not use.`, { host: new URL(url).host });
+  if (tooBig) throw tooBig;
   throw fail('media.error.notFound', 'The file is on none of its servers.');
 }
 
@@ -221,14 +289,18 @@ export async function uploadMedia(file, { servers, sk, encrypt = true, max = 204
 }
 
 /**
- * A media object's bytes, checked and decrypted; `small` takes the thumbnail when there is one.
- * @param {{ url?: string, sha256: string, key?: string, thumb?: { url?: string, sha256: string } }} media
- * @param {{ servers?: string[], small?: boolean }} [options]
+ * A media object's bytes, checked and decrypted; `small` takes the thumbnail when there is one. No more than the
+ * photo says it is (its `size`), and never more than a photo may be; `foreign`: see fetchBlob.
+ * @param {{ url?: string, sha256: string, key?: string, size?: number, thumb?: { url?: string, sha256: string } }} media
+ * @param {{ servers?: string[], small?: boolean, foreign?: boolean }} [options]
  * @returns {Promise<Uint8Array>}
  */
-export async function openMedia(media, { servers = [], small = false } = {}) {
-  const which = small && media.thumb ? media.thumb : media;
-  const data = await fetchBlob(which, { servers });
+export async function openMedia(media, { servers = [], small = false, foreign = true } = {}) {
+  const thumb = small && media.thumb;
+  const which = thumb ? media.thumb : media;
+  const said = Number(media.size);
+  const max = thumb ? THUMB_MAX : Number.isFinite(said) && said > 0 ? Math.min(said + 1024, MEDIA_MAX) : MEDIA_MAX;
+  const data = await fetchBlob(which, { servers, max, foreign });
   return media.key ? decryptBlob(data, media.key) : data;
 }
 
