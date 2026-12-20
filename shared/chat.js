@@ -138,17 +138,17 @@ export class DirectMessages {
     let rumor;
     let sealed = false; // it came in a post-quantum envelope
     let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
-    let pinned = false; // the sender is a friend whose signing key is pinned: nothing unsigned from them acts by itself
+    let bound = false; // a friend pinned here who has sealed and signed to me before: nothing unsigned from them acts by itself
     try {
       // verifies the seal and that the rumor is the sealer's, in or out of an envelope, and an envelope's signature
-      ({ rumor, pq: sealed, signed = null, pinned = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, pq: sealed, signed = null, bound = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
-    // from a friend whose signing key is pinned, without that signature: a message is kept and marked; a change to the
-    // conversation is not taken (it could be from whoever has their nostr key, rewriting what the friend signed)
-    if (signed === false && pinned && (CHANGE_KINDS.includes(rumor.kind) || rumor.kind === KINDS.CHAT_TIMER)) return this.markSeen(ev.id);
+    // from a friend who signs to me (pq.unwrap's `bound`), without that signature: a message is kept and marked; a
+    // change to the conversation is not taken (it could be from whoever has their nostr key, rewriting what they signed)
+    if (signed === false && bound && (CHANGE_KINDS.includes(rumor.kind) || rumor.kind === KINDS.CHAT_TIMER)) return this.markSeen(ev.id);
     if (network && isHex64(rumor.pubkey) && rumor.pubkey !== this.pk) this.peers?.learn(rumor.pubkey, network);
     // where the writer reads, as they told us inside the seal: the way back to them
     const told = relaysTag(rumor);

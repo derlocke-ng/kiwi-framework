@@ -38,6 +38,10 @@
 //                      when the pinned key signed it or signed the key that follows it. One
 //                      that does not is kept aside (`changed`), and the person decides (`trust`).
 //                      Someone who is no friend is remembered by the key event this device took.
+//                      Beside it, `seals:<friend>`: the friend has sealed and signed a note to me
+//                      (they have my key, so no device of theirs with the second secret writes
+//                      to me in a plain wrap again); only from then on is an unsigned note of
+//                      theirs refused where it would act by itself (`bound`).
 //   in the envelope    s: <sha256 signing key>, sig: ML-DSA over
 //                      "wjs/pq/env/v1|<sender>|<reader>|<kid>|<sha256 kem>|<sha256 box>":
 //                      the ciphertexts, so it says nothing of the text. unwrap() says how a
@@ -376,6 +380,7 @@ export class PostQuantum {
     this.asked = new Map(); // pk -> { at, done }: the relays were asked for this person's key
     this.watching = new Set([this.pk]);
     this.opened = new Map(); // wrap id -> what it holds (People and the inbox both look at every wrap)
+    this.noting = new Set(); // friends whose first sealed and signed note to me is being written down (seals:)
     this.listeners = new Set();
     this.doneKey = `wjs.pq.${this.pk.slice(0, 16)}`;
     this.mine = null; // my hybrid keys, once asked for
@@ -466,6 +471,29 @@ export class PostQuantum {
   pinOf(pk) {
     const pin = this.pins?.get?.(`pin:${pk}`);
     return typeof pin?.s === 'string' && /^[0-9a-f]{64}$/.test(pin.s) ? pin.s : null;
+  }
+
+  /**
+   * The signing key a friend has sealed and signed a note to me with, or null (`seals:<pk>` beside the pins). A
+   * friend pinned here may not have found my key yet (it was not published when they looked, or not on their
+   * relays): their device writes to me in a plain wrap then, rightly, and nothing tells that wrap from one made
+   * with their nostr key alone. Once they have sealed to me they have my key, and a device of theirs with the
+   * second secret seals and signs from then on (it pins me, and wrapped() refuses a plain wrap to someone pinned).
+   */
+  sealsOf(pk) {
+    const seal = this.pins?.get?.(`seals:${pk}`);
+    return typeof seal?.s === 'string' && /^[0-9a-f]{64}$/.test(seal.s) ? seal.s : null;
+  }
+
+  /** A friend's first sealed and signed note to me is written down, for every device of mine (once, friends only). */
+  noteSealed(pk, sid) {
+    if (!this.pins || !this.root || this.sealsOf(pk) || this.noting.has(pk)) return;
+    if (!this.pinOf(pk) && !this.watching.has(pk)) return;
+    this.noting.add(pk);
+    Promise.resolve(this.pins.synced)
+      .then(() => !this.pins.blocked && !this.sealsOf(pk) && this.pins.set({ [`seals:${pk}`]: { s: sid, at: now() } }))
+      .catch(() => {})
+      .finally(() => this.noting.delete(pk));
   }
 
   async vet(ev, trusted) {
@@ -810,14 +838,16 @@ export class PostQuantum {
   }
 
   /**
-   * What a wrap for me holds: { rumor, pq, signed }. `signed`: true, the envelope's signature is the sender's;
-   * false, there is none (an envelope without one, or one by a key this device does not hold for them, or a plain
-   * wrap) though this device holds a signing key of the sender; null, nothing to check it against (a sender without
-   * a signing key). A plain wrap from someone who signs is `false` since 0.34.3: until then it was `null`, and
-   * whoever held their nostr key could write as them with no mark at all. `pinned`: the sender is a friend whose
-   * signing key is pinned in the account: such a friend never writes to me without an envelope (wrapped() refuses
-   * to), so what comes unsigned from them may be from whoever holds their nostr key. Someone merely known may write
-   * in a plain wrap when they could not find my key in time (a first note), which is why only `pinned` refuses.
+   * What a wrap for me holds: { rumor, pq, signed, bound }. `signed`: true, the envelope's signature is the
+   * sender's; false, there is none (an envelope without one, or one by a key this device does not hold for them, or
+   * a plain wrap) though this device holds a signing key of the sender; null, nothing to check it against (a sender
+   * without a signing key). A plain wrap from someone who signs is `false` since 0.34.3: until then it was `null`,
+   * and whoever held their nostr key could write as them with no mark at all. `bound`: the sender is a friend whose
+   * signing key is pinned here and who has sealed and signed to me before (sealsOf): what comes unsigned from them
+   * may be from whoever holds their nostr key, and what would act by itself is refused. A friend who has not
+   * sealed to me yet, or someone merely known, writes in a plain wrap when they could not find my key in time.
+   * 0.34.3 refused on the pin alone, and a friend's "removed" sent before they had found the new friend's key was
+   * lost (Armory's hub suite: friends accepted and removed within the two seconds before a key is published).
    * Throws `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does
    * not hold.
    */
@@ -826,8 +856,10 @@ export class PostQuantum {
     if (!p) {
       p = Promise.all([this.myKeys(), this.oldKeys()]).then(async ([keys, old]) => {
         const { rumor, pq, sig } = await unwrapRumor(ev, this.sk, this.pk, keys, old);
-        const signed = pq ? await this.check(rumor.pubkey, sig) : this.signs(rumor.pubkey) ? false : null;
-        return { rumor, pq, signed, pinned: rumor.pubkey !== this.pk && Boolean(this.pinOf(rumor.pubkey)) };
+        const from = rumor.pubkey;
+        const signed = pq ? await this.check(from, sig) : this.signs(from) ? false : null;
+        if (signed === true && from !== this.pk) this.noteSealed(from, sig.s);
+        return { rumor, pq, signed, bound: from !== this.pk && Boolean(this.pinOf(from)) && Boolean(this.sealsOf(from)) };
       });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);
