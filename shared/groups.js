@@ -375,14 +375,6 @@ export class Groups {
 
   receive(ev) {
     if (this.seen.has(ev.id)) return this.queue;
-    // what people say waits until the relays have answered about the group: who is in comes first (a removal the
-    // relay hands over after a removed person's message must still hold for that message)
-    const g = this.entry(ev.pubkey);
-    const caught = g && this.caught.get(g.network || 'hub');
-    if (ev.kind === KINDS.GROUP_MESSAGE && caught && !caught.heard) {
-      caught.promise.then(() => this.receive(ev));
-      return this.queue;
-    }
     this.queue = this.queue.then(() => this.handle(ev)).catch(() => {});
     return this.queue;
   }
@@ -478,6 +470,17 @@ export class Groups {
     const hostOnly = ev.kind === KINDS.GROUP_INFO || ev.kind === KINDS.GROUP_KICK;
     if (hostOnly && named === undefined && g.bound) return this.markSeen(ev.id);
     if (hostOnly && named !== undefined && inner.pubkey === g.host && !g.bound) this.update(ev.pubkey, { bound: true }).catch(() => {});
+    // what others say waits until the relays have answered about the group: who is in comes first (a removal the relay
+    // hands over after a removed person's message must still hold for that message). What my own key wrote counts at
+    // once: a group made, or written to, without a relay shows it (the first form held every message, and an offline
+    // device never showed its own: the chat suite's offline step)
+    if (!replay && ev.kind === KINDS.GROUP_MESSAGE && inner.pubkey !== this.pk) {
+      const caught = this.caught.get(g.network || 'hub');
+      if (caught && !caught.heard) {
+        caught.promise.then(() => this.receive(ev));
+        return;
+      }
+    }
     const body = parse(inner.content);
     if (ev.kind === KINDS.GROUP_INFO) {
       if (inner.pubkey !== g.host || (st.infoAt || 0) > inner.created_at) return this.markSeen(ev.id);

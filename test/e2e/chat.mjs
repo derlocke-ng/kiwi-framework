@@ -445,6 +445,29 @@ export async function chatSuite(env, { app, settings, boards }) {
   const [saved] = await Promise.all([B.waitForEvent('download'), B.click('#messages .file-card [data-act=save-file]')]);
   assert.equal(saved.suggestedFilename(), 'week3.png');
   assert.deepEqual(fs.readFileSync(await saved.path()), png, 'the same bytes as were sent');
+  // from someone who is no friend of B's (Sam came in by the group's link), on a server B does not use: the server
+  // would learn when B looked, so the photo waits for a tap
+  await S.goto(`${SETTINGS}#media`);
+  await S.waitForSelector('#mediaForm', { state: 'attached' });
+  if (!(await S.$eval('#media details', (d) => d.open))) await S.click('#media details summary');
+  await S.fill('#mediaForm textarea', env.blossom.url);
+  await S.click('#mediaForm [type=submit]');
+  await S.waitForSelector(`#mediaList li[data-server="${env.blossom.url}"]`);
+  await open(S);
+  await talk(S, pkB);
+  await S.setInputFiles('#composer input[type=file]', { name: 'from-sam.png', mimeType: 'image/png', buffer: png });
+  await until(async () => (await S.$$('#messages .file-card')).length === 1, 'the file in Sam’s conversation', 30000);
+  await open(B);
+  await talk(B, pkS);
+  await B.waitForSelector('#messages .file-card [data-act=load-media]', { timeout: 30000 });
+  assert.ok((await B.textContent('#messages .file-card [data-act=load-media]')).includes(new URL(env.blossom.url).host), 'it says which server');
+  assert.equal(await B.$$eval('#messages .file-card .file-preview', (els) => els.length), 0, 'no photo before the tap');
+  await B.click('#messages .file-card [data-act=load-media]');
+  await until(
+    async () => B.$eval('#messages .file-card .file-preview', (img) => img.complete && img.naturalWidth === 1).catch(() => false),
+    'the stranger’s photo, after the tap',
+    30000,
+  );
   await A.goto(`${APP}${groupA}`);
   await A.waitForSelector('#groupComposer textarea');
   // a page that starts over rebuilds the group from what its device holds: the members are there at once
@@ -511,13 +534,16 @@ export async function chatSuite(env, { app, settings, boards }) {
   await B.click('[data-act=menu]');
   await B.click('.menu button:has-text("Block this person")');
   await B.waitForSelector('.toast-success');
-  await until(async () => (await texts(B, '#convs .conv-name')).length === 0, 'A’s conversation is gone on B');
+  // (Sam's conversation stays: B blocked A alone)
+  const rowOfA = `#convs li[data-conv="${pkA.slice(0, 12)}"]`;
+  await until(async () => (await B.$$(rowOfA)).length === 0, 'A’s conversation is gone on B');
   await talk(A, pkB);
   await say(A, 'still there?');
   await until(async () => (await messages(A)).includes('still there?'), 'A sent it');
   await sleep(2500);
   await open(B);
-  assert.equal((await texts(B, '#convs .conv-name')).length, 0, 'nothing from a blocked person');
+  await B.waitForSelector(`#convs li[data-conv="${pkS.slice(0, 12)}"]`); // the list is drawn
+  assert.equal((await B.$$(rowOfA)).length, 0, 'nothing from a blocked person');
 
   step('a live room: two strangers talk, a latecomer sees nothing from before, the relay keeps nothing');
   const secret = `room${Date.now().toString(36)}abcdef`;
