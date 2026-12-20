@@ -619,6 +619,52 @@ test('pins on a new device: a friend is never written to in a plain wrap; with o
   for (const d of [A, N, M]) d.pq.stop();
 });
 
+test('a friend pinned here who has not sealed to me yet writes plain wraps, and they count; after their first sealed and signed note, what comes unsigned in their name is bound to them', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const pins = pinStore();
+  const B = w.device(bea, { pins });
+  await B.pq.start();
+  B.pq.watch([ada.pk]); // Ada is Bea's friend
+  const adaKey = await keyEventOf(ada, ada.root);
+  w.relay.push(adaKey);
+  assert.equal(await B.pq.offer(adaKey), true);
+  await settle();
+  assert.equal(B.pq.pinned(ada.pk), true, 'Ada’s signing key is pinned on Bea’s side');
+  // Ada looked for Bea's key before Bea had published one (a friend request answered at once): her device writes a
+  // plain wrap, rightly. It is marked, and it counts: 0.34.3 refused it on the pin alone, and a "removed" was lost
+  const early = await B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'before she had my key'), ada.sk, bea.pk));
+  assert.deepEqual({ signed: early.signed, bound: early.bound }, { signed: false, bound: false });
+  // her first sealed and signed note: written down beside the pin, in the account's settings
+  const sid = (await sigKeys(ada.root)).sid;
+  const first = await wrapRumor(rumorOf(ada, bea.pk, 'sealed and signed'), ada.sk, bea.pk, (await kemKeys(bea.root)).publicKey, { signer: await sigKeys(ada.root) });
+  const got = await B.pq.unwrap(first);
+  assert.deepEqual({ signed: got.signed, bound: got.bound }, { signed: true, bound: false });
+  await settle();
+  assert.equal(pins.data[`seals:${ada.pk}`]?.s, sid, 'Ada seals to Bea: written once, for every device of Bea’s');
+  // from then on a plain wrap or an unsigned envelope in her name is bound to her: marked, and it acts on nothing
+  const plain = await B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'plain, later'), ada.sk, bea.pk));
+  assert.deepEqual({ signed: plain.signed, bound: plain.bound }, { signed: false, bound: true });
+  const bare = await B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'unsigned envelope'), ada.sk, bea.pk, (await kemKeys(bea.root)).publicKey));
+  assert.deepEqual({ signed: bare.signed, bound: bare.bound }, { signed: false, bound: true });
+  // another device of Bea's knows it from the settings, before it has seen anything from Ada
+  const B2 = w.device(bea, { pins });
+  await B2.pq.start();
+  const there = await B2.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'plain, to the other device'), ada.sk, bea.pk));
+  assert.deepEqual({ signed: there.signed, bound: there.bound }, { signed: false, bound: true });
+  // someone who is no friend is never written down, and never bound
+  const cy = person();
+  const cyKey = await keyEventOf(cy, cy.root);
+  assert.equal(await B.pq.offer(cyKey), true);
+  const fromCy = await B.pq.unwrap(await wrapRumor(rumorOf(cy, bea.pk, 'hi'), cy.sk, bea.pk, (await kemKeys(bea.root)).publicKey, { signer: await sigKeys(cy.root) }));
+  assert.deepEqual({ signed: fromCy.signed, bound: fromCy.bound }, { signed: true, bound: false });
+  await settle();
+  assert.equal(pins.data[`seals:${cy.pk}`], undefined);
+  for (const d of [B, B2]) d.pq.stop();
+});
+
 test('a pin from another device of mine: a key this device took before it knew the pin gives way to it', async () => {
   mem.clear();
   const w = world();

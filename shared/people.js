@@ -280,20 +280,21 @@ export class People {
     if (seen.includes(ev.id) || this.skip.has(ev.id.slice(0, 16))) return;
     let rumor;
     let signed = null;
-    let pinned = false;
+    let bound = false;
     try {
       // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
-      ({ rumor, signed = null, pinned = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, signed = null, bound = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
     if (!OURS.includes(rumor.kind)) return this.skipNext(ev.id); // another module's rumor (a chat message): not handled, not marked seen
-    // from a friend whose post-quantum signing key is pinned, but without that signature: a "removed" taking the friend
-    // away or a share of some board could be from whoever has their nostr key, so not taken (a request or an accept
-    // from someone pinned changes nothing: they are a friend already)
-    if (signed === false && pinned && (rumor.kind === KINDS.FRIEND_REMOVE || rumor.kind === KINDS.SHARE)) return this.markSeen(ev.id);
+    // from a friend who signs to me (pq.unwrap's `bound`: pinned, and they have sealed and signed to me before), but
+    // without that signature: a "removed" taking the friend away or a share of some board could be from whoever has
+    // their nostr key, so not taken (a request or an accept from them changes nothing: they are a friend already).
+    // A friend who has not found my key yet writes plain wraps, and those are taken: nothing tells them apart.
+    if (signed === false && bound && (rumor.kind === KINDS.FRIEND_REMOVE || rumor.kind === KINDS.SHARE)) return this.markSeen(ev.id);
     const from = rumor.pubkey;
     if (network && isHex64(from) && from !== this.pk) this.peers?.learn(from, network);
     const told = relaysTag(rumor);
