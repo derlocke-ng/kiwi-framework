@@ -108,7 +108,7 @@ export function Compose({
           <ul className="compose-photos" id="composePhotos">
             {media.map((m, i) => (
               <li key={m.sha256} data-photo={i}>
-                <MediaImage media={m} small alt={t('fd.photo', { n: i + 1 })} />
+                <MediaImage media={m} small alt={t('fd.photo', { n: i + 1 })} trusted />
                 <button
                   type="button"
                   className="icon-btn"

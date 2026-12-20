@@ -16,7 +16,7 @@ import { isModerator } from '../../../shared/spaces.js';
 import { rememberReturn } from '../../../ui/AccountGate';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hooks';
+import { useBlocks, useIdentity, useKiwi, usePeople, useSpace, useT, useTrusts } from '../../../ui/hooks';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
 import { Markdown } from '../../../ui/widgets/Markdown';
@@ -98,6 +98,7 @@ export function EntryCard({
   const kiwi = useKiwi();
   const id = useIdentity();
   const people = usePeople();
+  const trusts = useTrusts();
   const blocks = useBlocks();
   const space = useSpace();
   const social = useSocial();
@@ -275,7 +276,7 @@ export function EntryCard({
       ) : (
         <>
           {entry.text ? <Markdown source={entry.text} className="md entry-text" /> : null}
-          <PhotoGrid media={entry.media} alt={entry.text ? entry.text.slice(0, 80) : t('fd.photoBy', { name })} />
+          <PhotoGrid media={entry.media} alt={entry.text ? entry.text.slice(0, 80) : t('fd.photoBy', { name })} trusted={trusts(entry.pubkey)} />
           {entry.tags.length ? (
             <div className="entry-tags">
               {entry.tags.map((tag: string) => (

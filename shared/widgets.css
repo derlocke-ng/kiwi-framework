@@ -691,7 +691,7 @@ span.wjs-media {
 }
 
 /* a photo on a server the person does not use: a tap loads it (ui/widgets/MediaImage.tsx) */
-button.wjs-media.foreign {
+.wjs-media.foreign {
   display: grid;
   place-items: center;
   gap: 0.3rem;
@@ -709,14 +709,14 @@ button.wjs-media.foreign {
   cursor: pointer;
 }
 
-button.wjs-media.foreign.small {
+.wjs-media.foreign.small {
   min-height: 0;
   padding: 0.4rem;
   overflow: hidden;
   font-size: 0.75rem;
 }
 
-button.wjs-media.foreign .wjs-media-load {
+.wjs-media.foreign .wjs-media-load {
   color: var(--accent);
   font-weight: 600;
 }
@@ -772,6 +772,13 @@ span.wjs-media.loading {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* a photo waiting for a tap fills its place, its words in the middle */
+.photo-grid-item .wjs-media.foreign {
+  display: grid;
+  place-content: center;
+  justify-items: center;
 }
 
 .photo-large {

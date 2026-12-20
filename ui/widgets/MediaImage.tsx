@@ -78,20 +78,44 @@ export function loadMedia(media: Media, servers: string[], small = false, foreig
   return loading;
 }
 
+/** Photos the person tapped to load from a server they do not use: every view of the same photo on this page loads. */
+const allowedMedia = new Set<string>();
+const allowListeners = new Set<() => void>();
+
+/** The person asked for this photo (a tap on it, in a grid or on its placeholder). */
+export function allowMedia(media: Media): void {
+  if (allowedMedia.has(media.sha256)) return;
+  allowedMedia.add(media.sha256);
+  for (const fn of allowListeners) fn();
+}
+
 export interface MediaImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'width' | 'height'> {
   media: Media;
   /** the thumbnail, when there is one (lists, grids) */
   small?: boolean;
+  /** from a friend, or from this person: the writer's servers are asked by themselves */
+  trusted?: boolean;
+  /** inside a button or a link already (a grid's item, a row): the placeholder is no button of its own, the tap is the parent's */
+  nested?: boolean;
   alt: string;
 }
 
-export function MediaImage({ media, small = false, alt, className = '', ...img }: MediaImageProps) {
+export function MediaImage({ media, small = false, alt, className = '', trusted = false, nested = false, ...img }: MediaImageProps) {
   const kiwi = useKiwi();
   const t = useT();
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | false>(false);
   const [foreign, setForeign] = useState<string | null>(null); // the host of a server the person does not use
-  const [allowed, setAllowed] = useState(false); // they tapped to load it from there
+  const [tapped, setTapped] = useState(() => allowedMedia.has(media.sha256)); // they asked for it, here or in another view of it
+  useEffect(() => {
+    const look = () => allowedMedia.has(media.sha256) && setTapped(true);
+    allowListeners.add(look);
+    look();
+    return () => {
+      allowListeners.delete(look);
+    };
+  }, [media.sha256]);
+  const allowed = trusted || tapped;
   const which = small && media.thumb ? media.thumb : media;
   const aspect = which.width && which.height ? { aspectRatio: `${which.width} / ${which.height}` } : undefined;
 
@@ -120,6 +144,22 @@ export function MediaImage({ media, small = false, alt, className = '', ...img }
     };
   }, [which.sha256, media.key, small, allowed]);
 
+  if (foreign !== null && nested) {
+    // the parent is the control (a grid's item opens the photo, and asks for it): a label, not a button in a button
+    return (
+      <span
+        className={`wjs-media foreign small ${className}`.trim()}
+        data-act="load-media"
+        role="img"
+        aria-label={`${alt}: ${t('media.foreign', { host: foreign })}`}
+        title={t('media.foreign', { host: foreign })}
+        style={aspect}
+      >
+        <Icon name="image" />
+        <span className="wjs-media-load">{t('media.loadForeign')}</span>
+      </span>
+    );
+  }
   if (foreign !== null) {
     return (
       <button
@@ -131,7 +171,7 @@ export function MediaImage({ media, small = false, alt, className = '', ...img }
         aria-label={`${alt}: ${t('media.loadForeign')}. ${t('media.foreign', { host: foreign })}`}
         onClick={(e) => {
           e.stopPropagation();
-          setAllowed(true);
+          allowMedia(media);
         }}
       >
         <Icon name="image" />

@@ -159,7 +159,12 @@ export async function marketSuite(env, { app, chat, settings, space, moderator =
   assert.equal((await B.textContent('#panel [data-fact=from]')).trim(), 'Germany');
   assert.match(await B.textContent('#panel [data-fact=ships]'), /Germany, European Union/);
   assert.ok(await B.$('#panel .listing-text strong'), 'the description is markdown');
-  await until(async () => B.$eval('#panel .photo-grid-item img', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'the photo opens', 20000);
+  // on the seller's own server, which the buyer does not use: it waits for the buyer's tap (0.35)
+  await B.waitForSelector('#panel .photo-grid-item [data-act=load-media]', { timeout: 20000 });
+  await B.click('#panel .photo-grid-item');
+  await until(async () => B.$eval('#photoView img.photo-large', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'the photo opens, after a tap', 20000);
+  await B.click('#photoView [data-close]');
+  await until(async () => B.$eval('#panel .photo-grid-item img', (img) => img.complete && img.naturalWidth > 0).catch(() => false), 'and its thumbnail', 20000);
   await B.click('#panel [data-act=contact]');
   await B.waitForSelector('#contactValue');
   assert.equal((await B.textContent('#contactValue')).trim(), 'signal: seller.01');

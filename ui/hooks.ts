@@ -132,6 +132,16 @@ export function usePeople(): any {
   return people;
 }
 
+/**
+ * Whose photos load from their own servers by themselves: this person's and their friends'. Anyone else's, on a
+ * server this person does not use, wait for a tap (MediaImage, FileCard): that server learns who looked and when.
+ */
+export function useTrusts(): (pk: string) => boolean {
+  const id = useIdentity();
+  const people = usePeople();
+  return (pk: string) => Boolean(pk) && (pk === id?.pk || Boolean(people?.isFriend(pk)));
+}
+
 /** The private-message inbox (shared/chat.js), re-rendering on every message, read mark or forgotten conversation. */
 export function useMessages(): any {
   const kiwi = useKiwi();

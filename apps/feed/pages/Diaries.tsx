@@ -16,7 +16,7 @@ import { MARKS } from '../../../shared/social.js';
 import { isModerator } from '../../../shared/spaces.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, useSpace, useT } from '../../../ui/hooks';
+import { useBlocks, useIdentity, useKiwi, useSpace, useT, useTrusts } from '../../../ui/hooks';
 import { goBack } from '../../../ui/route';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
@@ -91,6 +91,7 @@ const foldedText = (folded: string | null) => (folded === 'moderator' ? 'fd.fold
 /** A diary as a card: its cover, title, writer, for whom, how far along. */
 export function DiaryCard({ diary }: { diary: any }) {
   const t = useT();
+  const trusts = useTrusts();
   const nameOf = useNameOf();
   const audienceLabel = useAudienceLabel();
   const space = useSpace();
@@ -105,7 +106,11 @@ export function DiaryCard({ diary }: { diary: any }) {
       data-label={label || undefined}
     >
       <span className="diary-cover">
-        {diary.cover && !hidden ? <MediaImage media={diary.cover} small alt="" /> : <Icon name={hidden ? 'lock' : 'notebook'} />}
+        {diary.cover && !hidden ? (
+          <MediaImage media={diary.cover} small alt="" trusted={trusts(diary.pubkey)} nested />
+        ) : (
+          <Icon name={hidden ? 'lock' : 'notebook'} />
+        )}
       </span>
       <span className="diary-main">
         <b className="diary-title">{hidden ? t(locked ? `fd.locked.${label}` : unread ? 'common.loading' : foldedText(folded)) : diary.title}</b>
@@ -210,7 +215,7 @@ export function DiaryForm({ existing = null, onClose, onSaved }: { existing?: an
           <span>{t('fd.diary.cover')}</span>
           {cover ? (
             <div className="diary-cover-edit" id="diaryCover">
-              <MediaImage media={cover} small alt={t('fd.diary.cover')} />
+              <MediaImage media={cover} small alt={t('fd.diary.cover')} trusted />
               <button type="button" className="icon-btn" data-act="cover-remove" aria-label={t('fd.diary.removeCover')} onClick={() => setCover(null)}>
                 <Icon name="x" />
               </button>
@@ -262,6 +267,7 @@ export function DiaryForm({ existing = null, onClose, onSaved }: { existing?: an
 /** One diary: its cover and what it is about, then its entries from the first; its writer adds, finishes, pins, deletes. */
 export function DiaryPage({ pk, d }: { pk: string; d: string }) {
   const t = useT();
+  const trusts = useTrusts();
   const kiwi = useKiwi();
   const id = useIdentity();
   const space = useSpace();
@@ -357,7 +363,7 @@ export function DiaryPage({ pk, d }: { pk: string; d: string }) {
   return (
     <div className="diary-page" id="diary" data-diary={diary.address}>
       <section className={`diary-head card${diary.done ? ' done' : ''}`}>
-        {diary.cover && !hidden ? <MediaImage media={diary.cover} alt={diary.title} className="diary-hero" /> : null}
+        {diary.cover && !hidden ? <MediaImage media={diary.cover} alt={diary.title} className="diary-hero" trusted={trusts(diary.pubkey)} /> : null}
         <div className="diary-title-row">
           <h2 id="diaryTitle">
             {hidden ? (shown.locked ? t(`fd.locked.${shown.label}`) : shown.unread ? t('common.loading') : t('fd.diary.panel')) : diary.title}
