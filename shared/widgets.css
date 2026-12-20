@@ -709,6 +709,13 @@ button.wjs-media.foreign {
   cursor: pointer;
 }
 
+button.wjs-media.foreign.small {
+  min-height: 0;
+  padding: 0.4rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+}
+
 button.wjs-media.foreign .wjs-media-load {
   color: var(--accent);
   font-weight: 600;

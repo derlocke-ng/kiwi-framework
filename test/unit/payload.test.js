@@ -135,7 +135,9 @@ test('a room: whoever holds its secret cannot make a page hold hundreds of conne
     // presence from hundreds of keys: 32 others at most
     for (let i = 0; i < 300; i++) room.onPresence(getPublicKey(generateSecretKey()), { t: Date.now(), role: 'peer', name: '' });
     assert.ok(room.peers.size <= 32, `${room.peers.size} peers`);
-    room.leave?.();
+    // leaving as a page does (it drops its pagehide listener: a stand-in here, where there is no window)
+    globalThis.removeEventListener ??= () => {};
+    room.leave();
   } finally {
     delete globalThis.RTCPeerConnection;
   }

@@ -51,11 +51,6 @@ export class Social {
    *   it no longer names moderates nothing from then on, 0.35); kind: the posts' kind, which a like names in its `k`
    *   tag (the feed's entries by default)
    */
-  /** The space as it is now (its moderators read at every decision, never kept). */
-  get space() {
-    return this.liveSpace();
-  }
-
   constructor(net, identity, { space = null, kind = KINDS.FEED_ENTRY } = {}) {
     this.net = net;
     this.pk = identity.pk;
@@ -72,6 +67,11 @@ export class Social {
     this.listeners = new Set();
     this.timer = null;
     this.version = 0;
+  }
+
+  /** The space as it is now (its moderators read at every decision, never kept). */
+  get space() {
+    return this.liveSpace();
   }
 
   start() {

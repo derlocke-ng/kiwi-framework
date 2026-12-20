@@ -46,11 +46,6 @@ export class Sellers {
    * @param {{ pk: string }} identity
    * @param {{ space: any, rule: ReturnType<typeof sellerRule>, isBlocked?: (pk: string) => boolean }} options
    */
-  /** The space as it is now: who moderates it is read at every decision (an owned space's newest definition names them). */
-  get space() {
-    return this.liveSpace();
-  }
-
   constructor(nets, identity, { space, rule, isBlocked = () => false }) {
     this.market = nets.market;
     this.feed = nets.feed || null;
@@ -67,6 +62,11 @@ export class Sellers {
     this.listeners = new Set();
     this.subs = [];
     this.version = 0;
+  }
+
+  /** The space as it is now: who moderates it is read at every decision (an owned space's newest definition names them). */
+  get space() {
+    return this.liveSpace();
   }
 
   /** Listen, then read, then ask the relays (the data layer's order): moderators' decisions on sellers in this space. */

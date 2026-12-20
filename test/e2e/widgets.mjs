@@ -340,6 +340,28 @@ await run(
     await W.click('#openModal'); // the page still works after all this
     await W.keyboard.press('Escape');
 
+    step('a photo on a server the person no longer uses waits for a tap: that server is not told who looks until then');
+    // the first photo is on the server the settings just dropped; the gallery keeps its uploads for the tab
+    const asked = [];
+    const onRequest = (r) => r.url().includes(media.sha256) && asked.push(r.url());
+    W.on('request', onRequest);
+    await W.reload();
+    const onDropped = `#mediaUploads li[data-sha256="${media.sha256}"]`;
+    await W.waitForSelector(`${onDropped} [data-act=load-media]`, { timeout: 20000 });
+    const host = new URL(open).host;
+    assert.ok((await W.textContent(`${onDropped} button.media-full[data-act=load-media]`)).includes(host), 'it says which server');
+    assert.ok((await W.getAttribute(`${onDropped} button.media-thumb[data-act=load-media]`, 'title')).includes(host), 'the thumbnail too, as its title');
+    assert.equal(await W.$$eval(`${onDropped} img`, (els) => els.length), 0, 'no photo yet');
+    assert.deepEqual(
+      asked.filter((u) => u.startsWith(open)),
+      [],
+      'nothing was asked of that server',
+    );
+    await W.click(`${onDropped} button.media-full[data-act=load-media]`);
+    await until(async () => (await natural(`${onDropped} img.media-full`)) === 2048, 'the photo, after the tap');
+    assert.ok(asked.some((u) => u.startsWith(open)), 'asked now');
+    W.off('request', onRequest);
+
     step('how it works: every kind of app gets its topics, translated');
     await W.goto(GALLERY);
     await W.waitForSelector('#howDemo');

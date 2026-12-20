@@ -124,17 +124,19 @@ export function MediaImage({ media, small = false, alt, className = '', ...img }
     return (
       <button
         type="button"
-        className={`wjs-media foreign ${className}`.trim()}
+        className={`wjs-media foreign${small ? ' small' : ''} ${className}`.trim()}
         data-act="load-media"
         style={aspect}
-        aria-label={`${alt}: ${t('media.loadForeign')}`}
+        title={t('media.foreign', { host: foreign })}
+        aria-label={`${alt}: ${t('media.loadForeign')}. ${t('media.foreign', { host: foreign })}`}
         onClick={(e) => {
           e.stopPropagation();
           setAllowed(true);
         }}
       >
         <Icon name="image" />
-        <span>{t('media.foreign', { host: foreign })}</span>
+        {/* a thumbnail has room for the button's word only; the sentence is its title and its name */}
+        {small ? null : <span>{t('media.foreign', { host: foreign })}</span>}
         <span className="wjs-media-load">{t('media.loadForeign')}</span>
       </button>
     );

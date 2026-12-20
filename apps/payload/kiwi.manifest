@@ -1,7 +1,7 @@
 # kiwi.manifest: this app's entry for the Kiwi Network web catalog
 NAME=payload
 DESCRIPTION=The file share: links that wait on your media servers, encrypted; files to friends and groups in the chat; or straight from browser to browser
-VERSION=0.1.0
+VERSION=0.1.1
 CATEGORY=App
 COMPONENTS=web
 FRAMEWORK=kiwi-framework
