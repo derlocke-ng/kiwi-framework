@@ -39,12 +39,12 @@ described here beyond what the released docs already say.
 
 | # | finding | verdict | where |
 |---|---|---|---|
-| 1 | deploy from any branch | confirmed | Armory main since the 0.34.4 pin: upload and deploy only for `refs/heads/main`. The owner was asked to restrict the github-pages environment to main as well (a setting this session cannot read) |
+| 1 | deploy from any branch | confirmed | Armory main since the 0.34.4 pin: upload and deploy only for `refs/heads/main`. The owner says the github-pages environment allows main only (22 December; a setting this session cannot read) |
 | 2 | images from tags and dispatches | confirmed | the image is built and pushed from main pushes only; the tag trigger is gone; `packages: write` only on the job. No signed-tag check: Armory publishes no tags |
 | 3 | space owner keys derived from public ids | confirmed, and worse than stated: kiwi-framework counted that derived key as a moderator | 0.34.3: the derived key moderates nothing, and a definition under it changes neither name nor moderators (the hub's configuration decides). Forks name Armory's spaces by `{ id, hub: 'armory' }` |
 | 4 | blossom.band as an unencrypted fallback | refuted | nothing uploads unencrypted without the person agreeing to it after no server took the encrypted file; the misleading comment is corrected |
-| 5 | sellers by likes from any key | the owner's rule | options offered (approval only, or likes from keys with earlier posts); the owner has not answered yet, so unchanged |
-| 6 | two reports mark a post | the owner's rule | options offered (moderators only, or reporters with earlier posts); the owner has not answered yet, so unchanged |
+| 5 | sellers by likes from any key | the owner's rule | options offered (approval only, or likes from keys with earlier posts); the owner leans towards a moderator's approval and put it off, so unchanged |
+| 6 | two reports mark a post | the owner's rule | options offered (moderators only, or reporters with earlier posts); the owner put it off, so unchanged |
 
 ## Short-lived TURN logins (kiwi-framework 0.35.1)
 
