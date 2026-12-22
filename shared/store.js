@@ -341,6 +341,11 @@ export class LocalStore {
   // them along, and one conversation's changes are one key range. A deletion also leaves `d:<id>` for each
   // thing it deletes, so a message that arrives after its deletion is stored erased.
 
+  /** Whether a conversation has this change (by the id of the event it came as). */
+  async hasChange(conv, ref) {
+    return (await req(this.tx('chat').getKey(`x:${conv}:${ref}`))) !== undefined;
+  }
+
   /**
    * Store a change; false when it was here already, or is an edit of something deleted. A deletion by the writer
    * erases the message (text and file) and the edits of it at once.
