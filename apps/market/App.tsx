@@ -40,7 +40,7 @@ export function MarketApp() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the identity
   useEffect(() => {
     const data = new MarketData(kiwi.net, identity, { space: kiwi.mountSpace, audiences: () => kiwi.audiences });
-    const social = new Social(kiwi.net, identity, { space: () => kiwi.space(), kind: KINDS.MARKET_LISTING }).start();
+    const social = new Social(kiwi.net, identity, { space: () => kiwi.space(), kind: KINDS.MARKET_LISTING, standing: kiwi.standing }).start();
     const prefs = new AccountSettings(identity, kiwi.hubNet, NAMESPACE);
     // who may sell here: the mount's rule (posts in a feed space and likes on them, or a moderator's approval)
     const rule = sellerRule(mountById(kiwi.current)?.sellers, spaceById);
@@ -49,6 +49,7 @@ export function MarketApp() {
       space: () => kiwi.space(),
       rule,
       isBlocked: (pk: string) => Boolean(kiwi.blocks?.isBlocked(pk)),
+      standing: kiwi.standing,
     });
     let live = true;
     Promise.all([prefs.start(), sellers.start()])

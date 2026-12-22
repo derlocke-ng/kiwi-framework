@@ -18,8 +18,8 @@
 // Whose reports mark and fold is the hub's to say (shared/standing.js, 0.38):
 // accounts a moderator has long seen and that have posted, not whatever key
 // was made a minute ago. The moderators see everyone's (`pending`).
-import { addressOf, KINDS, supersedes } from './events.js';
-import { isModerator } from './spaces.js';
+import { addressOf, KINDS, now, sign, supersedes } from './events.js';
+import { isModerator, spaceTag } from './spaces.js';
 
 const KINDS_SOCIAL = [KINDS.REACTION, KINDS.REPORT, KINDS.FEED_COMMENT, KINDS.LABEL];
 const CHUNK = 100;
@@ -59,6 +59,7 @@ export class Social {
     this.standing = standing;
     this.net = net;
     this.pk = identity.pk;
+    this.identity = identity;
     this.liveSpace = typeof space === 'function' ? space : () => space;
     this.kind = kind;
     this.addresses = new Set();
@@ -286,6 +287,14 @@ export class Social {
     for (const [pk, at] of reports || []) if (at > since && heard(pk)) n++;
     for (const [pk, m] of this.markReports.get(address) || []) if (m.at > since && heard(pk)) n++;
     return n;
+  }
+
+  /** A moderator finds an entry fine: the reports on it so far no longer wait, fold or mark (the feed's own marks: FeedData.mark). */
+  async settle(entry) {
+    const { address, pubkey } = entry;
+    const at = Math.max(now(), this.lastAt(address) + 1);
+    const tags = [...markTags('none'), ['a', address], ['p', pubkey], ['k', String(this.kind)], spaceTag(this.space, null)];
+    await this.net.sync.publish(sign({ kind: KINDS.LABEL, created_at: at, tags, content: '' }, this.identity.sk), { wait: 'one' });
   }
 
   /** The newest report or mark on an entry: a moderator's mark is stamped after it, so it reviews everything seen. */

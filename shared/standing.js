@@ -100,8 +100,19 @@ export class Standing {
     for (const s of this.subs) s.close();
     this.subs = [];
     clearTimeout(this.timer);
+    clearTimeout(this.wanting);
     clearInterval(this.looking);
     this.listeners.clear();
+  }
+
+  /** Another identity on this page: a moderator's device begins to look, anyone else's stops. */
+  again() {
+    if (!this.on || this.stopped) return;
+    clearInterval(this.looking);
+    this.looking = null;
+    this.follow().catch(() => {});
+    if (this.heard) this.lookAfter();
+    this.changed();
   }
 
   live(space) {
@@ -136,7 +147,12 @@ export class Standing {
     for (const s of this.subs) s.close();
     this.subs = nets.map(([network, authors]) => {
       const arriving = [];
-      const answered = () => Promise.all(arriving).then(() => network === (this.rule?.space.network || 'hub') && this.lookAfter());
+      const answered = () =>
+        Promise.all(arriving).then(() => {
+          if (network !== (this.rule?.space.network || 'hub')) return;
+          this.heard = true;
+          this.lookAfter();
+        });
       const { pool } = this.net;
       return pool.subscribe(filters(authors), {
         network,
@@ -255,8 +271,22 @@ export class Standing {
     if (this.banned(pk, this.rule.space) || !this.oldEnough(pk)) return false;
     if (!this.rule.posts) return true;
     const have = this.posts.get(pk);
-    if (!this.known(pk)) this.settle([pk]).catch(() => {});
+    if (!this.known(pk)) this.want(pk);
     return (have?.n || 0) >= this.rule.posts;
+  }
+
+  /** Asked about while a page is drawn, often many at once: looked for together a moment later. */
+  want(pk) {
+    this.wanted ||= new Set();
+    this.wanted.add(pk);
+    if (this.wanting) return;
+    this.wanting = setTimeout(() => {
+      this.wanting = null;
+      const pks = [...this.wanted];
+      this.wanted.clear();
+      if (!this.stopped) this.settle(pks).catch(() => {});
+    }, 20);
+    this.wanting.unref?.();
   }
 
   known(pk) {
@@ -269,7 +299,7 @@ export class Standing {
     if (!this.rule) return null;
     const { days, posts: need, space } = this.rule;
     const counts = this.counts(pk);
-    if (need && !this.known(pk)) this.settle([pk]).catch(() => {});
+    if (need && !this.known(pk)) this.want(pk);
     const since = this.since(pk);
     return { counts, days, need, space, since, from: since ? since + days * DAY : 0, posts: this.posts.get(pk)?.n ?? null };
   }

@@ -65,6 +65,7 @@
   "fd.reportSend": "Send report",
   "fd.reported": "Reported.",
   "fd.reportedMark": "Thanks. It is marked once another person or a moderator agrees.",
+  "fd.reportedNew": "Thanks. A moderator will take a look.",
   "fd.foldedModerator": "Folded away: a moderator of this space reported it.",
   "fd.foldedReports": "Folded away: several people reported it.",
   "fd.showAnyway": "Show anyway",

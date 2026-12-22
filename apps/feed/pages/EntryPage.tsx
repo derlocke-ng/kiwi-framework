@@ -7,7 +7,7 @@ import { KINDS } from '../../../shared/events.js';
 import { relTime, tErr } from '../../../shared/i18n.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useT } from '../../../ui/hooks';
+import { useHidden, useIdentity, useT } from '../../../ui/hooks';
 import { toast } from '../../../ui/toast';
 import { LIMITS } from '../data/feed.js';
 import { useFeed, useNameOf, useOpened, useSocial } from '../state';
@@ -20,13 +20,13 @@ const fail = (err: unknown) => toast(tErr(err), 'error');
 function Comments({ entry }: { entry: any }) {
   const t = useT();
   const id = useIdentity();
-  const blocks = useBlocks();
+  const isHidden = useHidden();
   const social = useSocial();
   const { data } = useFeed();
   const nameOf = useNameOf();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const events = social.commentEvents(entry.address, (pk: string) => Boolean(blocks?.isBlocked(pk)));
+  const events = social.commentEvents(entry.address, isHidden);
   const opened = useOpened(events, (ev) => data.openComment(entry, ev), entry.kid);
   const list = events.map((ev: any) => opened.get(ev.id)).filter((c: any) => c && !c.deleted);
   const send = async (e: FormEvent) => {

@@ -34,7 +34,8 @@ import { PostQuantum } from '../shared/pq.js';
 import { hintsAllowed, RelayLists } from '../shared/relaylists.js';
 import { RelayPool, savedNetworks } from '../shared/relays.js';
 import { AccountSettings, migrateStray, reclaimLocked, secondForm } from '../shared/settings.js';
-import { Spaces } from '../shared/spaces.js';
+import { Spaces, spaceById } from '../shared/spaces.js';
+import { Standing, standingRule } from '../shared/standing.js';
 import { LocalStore } from '../shared/store.js';
 import { Sync } from '../shared/sync.js';
 import { applyTheme, setAccent, setTheme, watchDeviceSettings } from '../shared/theme.js';
@@ -117,6 +118,8 @@ export class Kiwi {
   reach!: any;
   /** the hub's spaces as the relays know them (shared/spaces.js) */
   spaces!: any;
+  /** whose likes and reports count in them, and who is banned (shared/standing.js) */
+  standing!: any;
   /** who can read what I post: friends, circles, only me; the keys others gave me (shared/audiences.js) */
   audiences!: any;
   /** the post-quantum keys: mine from the second secret, other people's as they publish them (shared/pq.js) */
@@ -175,6 +178,9 @@ export class Kiwi {
     onRoot((pk: string, root: string) => this.rootArrived(pk, root)); // the runtime lives as long as its page
     await this.startSuite();
     await this.startPeople();
+    // lives as long as the page, whoever is signed in; waits for what the device holds, so someone banned never shows for a moment
+    this.standing = new Standing(this.whole, { spaces: this.spaces, identity: () => this.identity(), rule: standingRule(DISTRIBUTION.standing, spaceById) });
+    await this.standing.start(Boolean(this.mountSpace)).catch(() => {});
     this.touchDevice();
     this.lookAfterRoot();
   }
@@ -185,6 +191,7 @@ export class Kiwi {
     this.whole.pool.reauthenticate?.(this.identity().pk);
     await this.startSuite();
     await this.startPeople();
+    this.standing?.again();
     this.touchDevice();
     this.lookAfterRoot();
   }

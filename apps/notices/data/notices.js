@@ -183,6 +183,12 @@ export class Notices {
     return this.space ? [spaceTag(this.space, this.net.pool.urls?.[0] || null)] : [];
   }
 
+  /** How many people reported a note, however new their accounts, for the space's moderators; none once one of them did. */
+  reportedBy(address, isBlocked) {
+    const by = [...(this.reports.get(address)?.keys() || [])];
+    return by.some((pk) => isModerator(this.space, pk)) ? 0 : by.filter((pk) => !isBlocked(pk)).length;
+  }
+
   myVote(address) {
     return this.votes.get(address)?.get(this.identity.pk)?.v || 0;
   }
@@ -211,7 +217,7 @@ export class Notices {
       const r = this.reportCount(p.address, isBlocked, counts);
       const folds = s <= COLLAPSE_SCORE && this.score(p.address, (pk) => isBlocked(pk) || (pk !== this.identity.pk && !counts(pk))) <= COLLAPSE_SCORE;
       const collapsed = rank >= LIMITS.perKey ? 'cap' : r >= COLLAPSE_REPORTS ? 'reports' : folds ? 'score' : null;
-      return { ...p, score: s, reports: r, collapsed: p.pubkey === this.identity.pk ? null : collapsed };
+      return { ...p, score: s, reports: r, reported: this.reportedBy(p.address, isBlocked), collapsed: p.pubkey === this.identity.pk ? null : collapsed };
     });
   }
 

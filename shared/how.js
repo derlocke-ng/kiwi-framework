@@ -29,6 +29,7 @@ export const HOW_TOPICS = [
   'friends', // mutual friends, gift-wrapped requests and shares (people.js)
   'blocks', // private block list, public reports (moderation.js)
   'privateMessages', // NIP-17 messages (the chat)
+  'standing', // whose likes and reports count, on a hub with a rule for it (standing.js)
   'spaces', // a mount serves one space: posts name it, a space's relays carry only its posts (spaces.js)
   'audiences', // posts sealed for friends, a circle or only me; keys handed out and rotated (audiences.js)
   'caldav', // the calendar on a CalDAV server, the login in the account, reminders while a page is open (caldav.js)
@@ -40,9 +41,9 @@ export const HOW_TOPICS = [
 export const HOW = {
   hub: ['encrypted', 'account', 'settings', 'quantum', 'relays', 'offline', 'media', 'backup'],
   boards: ['linkKeys', 'offline', 'relays', 'backup'], // shared lists and notes
-  notices: ['signed', 'pow', 'expiry', 'blocks', 'spaces'], // a public noticeboard
-  feed: ['audiences', 'spaces', 'media', 'friends', 'blocks', 'offline'],
-  market: ['spaces', 'audiences', 'media', 'expiry', 'blocks'],
+  notices: ['signed', 'pow', 'expiry', 'blocks', 'spaces', 'standing'], // a public noticeboard
+  feed: ['audiences', 'spaces', 'standing', 'media', 'friends', 'blocks', 'offline'],
+  market: ['spaces', 'standing', 'audiences', 'media', 'expiry', 'blocks'],
   chat: ['privateMessages', 'quantum', 'friends', 'blocks', 'media', 'offline'],
   blog: ['signed', 'media', 'offline'],
   rooms: ['direct', 'linkKeys'], // live rooms: file drops, games

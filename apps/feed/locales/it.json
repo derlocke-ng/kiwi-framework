@@ -65,6 +65,7 @@
   "fd.reportSend": "Invia segnalazione",
   "fd.reported": "Segnalata.",
   "fd.reportedMark": "Grazie. Sarà segnata quando un’altra persona o un moderatore sarà d’accordo.",
+  "fd.reportedNew": "Grazie. Un moderatore darà un’occhiata.",
   "fd.foldedModerator": "Chiusa: un moderatore di questo spazio l’ha segnalata.",
   "fd.foldedReports": "Chiusa: più persone l’hanno segnalata.",
   "fd.showAnyway": "Mostra comunque",

@@ -346,6 +346,7 @@
   "account.signOutOthersDone": "Les autres appareils se déconnecteront à leur prochaine connexion.",
   "account.signOutDevice": "Déconnecter",
   "how.spaces": "Chaque tableau, fil ou marché ici sert un espace : une communauté nommée, avec des règles, des modérateurs et, quand elle en a, ses propres relais. Les publications nomment leur espace, si bien que celles d’un espace ne se mêlent jamais à celles d’un autre, et deux hubs qui nomment le même espace le partagent.",
+  "how.standing": "Les nouveaux comptes peuvent aussi aimer et signaler, mais cela ne compte que plus tard : un j’aime aide quelqu’un à devenir vendeur, et un signalement masque ou marque une publication, s’il vient d’une personne présente dans {feed} depuis {days} jours et qui y a {posts} publications. Les modérateurs voient tous les signalements.",
   "how.audiences": "Les publications pour des amis ou un cercle sont scellées avec une clé que seuls ses membres reçoivent, chacun dans une note scellée. Quand quelqu’un part (vous le retirez de vos amis, le bloquez ou le sortez du cercle), les publications suivantes utilisent une nouvelle clé qu’il ne reçoit jamais ; ce qu’il pouvait lire avant lui reste lisible. « Moi seul » utilise une clé que personne d’autre ne reçoit jamais.",
   "how.caldav": "L’agenda vit sur un serveur CalDAV : ton Nextcloud ou un autre. Ton navigateur l’interroge directement, ou via le hub quand le hub transmet à son propre Nextcloud ; rien de l’agenda ne va aux relais. L’identifiant est gardé dans tes réglages, chiffré avec ta clé. Les rappels s’affichent tant qu’une page de l’agenda est ouverte.",
   "gate.account.title": "{app} demande un compte",
@@ -493,5 +494,28 @@
   "pq.friendPin": "Retirez d’abord cette personne de vos amis.",
   "pq.strict": "Ce hub masque les messages qui devraient être signés mais ne le sont pas.",
   "pq.unsigned": "Un message est arrivé sans signature, ce hub l’a donc masqué.",
-  "audience.needsSecret": "Cet appareil a besoin de votre second secret avant de pouvoir publier pour ces lecteurs."
+  "audience.needsSecret": "Cet appareil a besoin de votre second secret avant de pouvoir publier pour ces lecteurs.",
+  "ban.ban": "Bannir cette personne…",
+  "ban.lift": "Lever le bannissement",
+  "ban.title": "Bannir {name} ?",
+  "ban.text": "Ce que {name} écrit dans {spaces} sera masqué pour tout le monde, et ses j’aime et signalements ne compteront plus. Cette personne en est informée. Vous pouvez lever le bannissement à tout moment.",
+  "ban.do": "Bannir",
+  "ban.done": "Personne bannie. Ce qu’elle écrit ici est masqué pour tout le monde.",
+  "ban.lifted": "Le bannissement est levé.",
+  "ban.status": "Banni de {space}",
+  "ban.you": "Un modérateur vous a banni de {space}. Les autres ne voient plus ce que vous écrivez ici.",
+  "ban.ask": "Écrire au modérateur",
+  "ban.askText": "Bonjour, je suis banni de {space}. Pouvons-nous en parler ?",
+  "ban.list": "Personnes bannies",
+  "ban.listText": "Ce qu’elles écrivent dans {spaces} est masqué pour tout le monde.",
+  "ban.none": "Personne n’est banni.",
+  "ban.since": "Bannissement le {date} par {name}",
+  "ban.me": "vous",
+  "report.pending": {
+    "one": "{n} signalement vous attend",
+    "many": "{n} signalements vous attendent",
+    "other": "{n} signalements vous attendent"
+  },
+  "report.fine": "C’est bien ainsi",
+  "report.fineDone": "C’est fait. Les signalements reçus jusqu’ici sont réglés."
 }

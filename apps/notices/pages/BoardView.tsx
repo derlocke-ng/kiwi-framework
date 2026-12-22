@@ -6,12 +6,14 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { npub } from '../../../shared/account.js';
 import { relTime, tErr } from '../../../shared/i18n.js';
 import { REPORT_TYPES } from '../../../shared/moderation.js';
+import { isModerator } from '../../../shared/spaces.js';
 import { randomId } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hooks';
+import { useBlocks, useHidden, useIdentity, useKiwi, usePeople, useSpace, useStanding, useT } from '../../../ui/hooks';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
+import { useBans } from '../../../ui/widgets/Bans';
 import { Modal } from '../../../ui/widgets/Modal';
 import { DURATIONS, LIMITS, type Notices, noteHash } from '../data/notices.js';
 import { defaults, usePrefs } from '../state';
@@ -252,6 +254,7 @@ function NoteCard({
   const id = useIdentity();
   const people = usePeople();
   const prefs = usePrefs();
+  const space = useSpace();
   const mine = post.pubkey === id.pk;
   const el = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -284,6 +287,11 @@ function NoteCard({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {post.reported && !mine && isModerator(space, id.pk) ? (
+        <p className="report-pending" data-pending={post.reported}>
+          <Icon name="shield" /> {t('report.pending', { n: post.reported })}
+        </p>
       ) : null}
       <div className="note-head">
         <span className="note-type">{t(`db.type.${post.data.type}`)}</span>
@@ -386,8 +394,11 @@ export function BoardView({
   const [contact, setContact] = useState<Post | null>(null);
   const [reporting, setReporting] = useState<Post | null>(null);
 
-  const isBlocked = (pk: string) => Boolean(blocks?.isBlocked(pk));
-  const all = notices.visible(isBlocked);
+  const isHidden = useHidden();
+  const standing = useStanding();
+  const space = useSpace();
+  const bans = useBans();
+  const all = notices.visible(isHidden, (pk: string) => !standing || standing.counts(pk, space));
   const saved = new Set(prefs.get('saved', []) || []);
   const q = query.trim().toLowerCase();
   const items = all
@@ -454,6 +465,7 @@ export function BoardView({
                 ]),
             { label: t('db.report'), icon: 'shield', run: () => setReporting(p) },
             { label: t('db.block'), icon: 'x', danger: true, run: () => blocks.block(p.pubkey).then(() => toast(t('db.blocked'), 'success'), fail) },
+            ...bans.items(p.pubkey, people?.nameOf(p.pubkey) || ''),
           ],
     );
   };

@@ -65,6 +65,7 @@
   "fd.reportSend": "Envoyer le signalement",
   "fd.reported": "Signalée.",
   "fd.reportedMark": "Merci. Elle sera marquée dès qu’une autre personne ou un modérateur sera d’accord.",
+  "fd.reportedNew": "Merci. Un modérateur va y jeter un œil.",
   "fd.foldedModerator": "Repliée : un modérateur de cet espace l’a signalée.",
   "fd.foldedReports": "Repliée : plusieurs personnes l’ont signalée.",
   "fd.showAnyway": "Afficher quand même",

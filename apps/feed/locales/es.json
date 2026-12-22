@@ -65,6 +65,7 @@
   "fd.reportSend": "Enviar denuncia",
   "fd.reported": "Denunciada.",
   "fd.reportedMark": "Gracias. Se marcará cuando otra persona o un moderador esté de acuerdo.",
+  "fd.reportedNew": "Gracias. Un moderador le echará un vistazo.",
   "fd.foldedModerator": "Plegada: un moderador de este espacio la denunció.",
   "fd.foldedReports": "Plegada: varias personas la denunciaron.",
   "fd.showAnyway": "Mostrar igualmente",
