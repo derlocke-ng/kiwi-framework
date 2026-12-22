@@ -10,8 +10,9 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { absent, device, run, testHub, until } from './env.mjs';
-import { nip13 } from '../../shared/nostr.mjs';
+import { absent, device, run, sleep, testHub, until } from './env.mjs';
+import { sign } from '../../shared/events.js';
+import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, nip13 } from '../../shared/nostr.mjs';
 
 const step = (s) => console.log(`• ${s}`);
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
@@ -19,9 +20,10 @@ const POW = 8; // leading zero bits for the test: instant, still verified by eve
 
 /**
  * @param {any} env  from env.mjs (run)
- * @param {{ app: string, settings: string, name: string }} where  the app's URL, the hub's settings page, the mount's name
+ * @param {{ app: string, settings: string, name: string, moderator?: { sk: string, pk: string } | null }} where
+ *   the app's URL, the hub's settings page, the mount's name; moderator: a key its space names as one
  */
-export async function noticesSuite(env, { app, settings, name }) {
+export async function noticesSuite(env, { app, settings, name, moderator = null }) {
   const init = ({ relay, pow }) => {
     localStorage.setItem('wjs.relays', JSON.stringify([relay]));
     localStorage.setItem('devboard.pow', String(pow));
@@ -171,7 +173,7 @@ export async function noticesSuite(env, { app, settings, name }) {
   assert.ok(await B.$('a[href="../settings.html#account"]'), 'the site settings are one link away');
   assert.ok(await B.$('#how'), 'How it works sits in the settings, as in every app');
   const how = await B.$$eval('#how li', (els) => els.map((e) => e.textContent.trim()));
-  assert.equal(how.length, 6);
+  assert.ok(how.length >= 6, `${how.length} lines`); // seven on a hub that says whose reports count
   assert.ok(how.every((x) => x.length > 40 && !/^(how|db)\./.test(x)), `DevBoard's own lines and the framework's topics, translated: ${how.join(' | ')}`);
   assert.ok(await absent(B, '#board #how'));
   await B.check('#defaultsForm input[name=type][value=available]', { force: true });
@@ -208,6 +210,36 @@ export async function noticesSuite(env, { app, settings, name }) {
   assert.ok(await absent(F, '.menu'));
   await F.click('dialog.modal .modal-actions [data-close]');
 
+  if (moderator) {
+    step('three keys made a moment ago report a note: it stays, the moderator is told; a ban hides its writer until it is lifted');
+    const reported = await noteOn(F, 'Second note').getAttribute('data-a');
+    const by = reported.split(':')[1];
+    for (let i = 0; i < 3; i++) {
+      const sk = generateSecretKey();
+      const template = { kind: 1984, pubkey: getPublicKey(sk), created_at: Math.floor(Date.now() / 1000), tags: [['p', by, 'spam'], ['a', reported], ['k', '30810']], content: '' };
+      await env.relayPublish(sign(nip13.minePow(template, POW), bytesToHex(sk)));
+    }
+    const M = await dev('M');
+    await M.goto(BOARD);
+    await M.evaluate((m) => localStorage.setItem('wjs.identity', JSON.stringify({ ...m, alias: 'mod', created: Date.now() })), moderator);
+    await M.reload();
+    await until(async () => (await noteOn(M, 'Second note').locator('.report-pending[data-pending="3"]').count()) === 1, 'the moderator sees three reports', 20000);
+    await open(F);
+    await until(async () => (await titles(F)).includes('Second note'), 'on F', 20000);
+    await sleep(1000);
+    assert.equal(await noteOn(F, 'Second note').evaluate((el) => el.classList.contains('collapsed')), false, 'three new keys do not fold it');
+    assert.ok(await absent(F, '.report-pending'), 'and only the moderator is told');
+    await menu(M, 'Second note', 'Ban this person…');
+    await M.click('dialog.modal [data-ok]');
+    await until(async () => !(await titles(F)).includes('Second note'), 'gone on F', 20000);
+    await A.goto(BOARD);
+    await A.waitForSelector('#banNotice', { timeout: 20000 });
+    await M.goto(`${BOARD}#/settings`);
+    await M.click(`#bannedPeople [data-banned="${by}"] [data-act=lift-ban]`);
+    await until(async () => (await titles(F)).includes('Second note'), 'back on F', 20000);
+    await M.ctx.close();
+  }
+
   step('a German browser gets the board in German');
   const D = await dev('D', { locale: 'de-DE' });
   await D.goto(BOARD);
@@ -218,6 +250,11 @@ export async function noticesSuite(env, { app, settings, name }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-  const site = await testHub([{ app: 'notices', name: 'Notices', icon: 'sticky-note' }]);
-  await run('notices', (env) => noticesSuite(env, { app: `${env.base}notices/`, settings: `${env.base}settings.html`, name: 'Notices' }), { webRoot: site });
+  const sk = bytesToHex(generateSecretKey());
+  const moderator = { sk, pk: getPublicKey(hexToBytes(sk)) };
+  const site = await testHub([{ app: 'notices', name: 'Notices', icon: 'sticky-note', space: 'jobs' }], {
+    spaces: [{ id: 'jobs', name: 'Jobs', moderators: [moderator.pk] }],
+    standing: { space: 'jobs', days: 60, posts: 1 },
+  });
+  await run('notices', (env) => noticesSuite(env, { app: `${env.base}notices/`, settings: `${env.base}settings.html`, name: 'Notices', moderator }), { webRoot: site });
 }
