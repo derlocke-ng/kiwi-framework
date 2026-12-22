@@ -4,6 +4,7 @@
 // what is the password manager's: imports from other managers and plain
 // exports for them. Account, relays and the rest are the site's.
 import { useState } from 'react';
+import { toBitwardenJson } from '../../../shared/vaultexport.js';
 import { AppSettings, useMount } from '../../../ui/AppShell';
 import { Icon } from '../../../ui/components';
 import { useT } from '../../../ui/hooks';
@@ -66,6 +67,14 @@ export function VaultAppSettings() {
               make={() => toJson(vault.items)}
             />
             <PlainExport id="exportCsv" label={t('pw.settings.exportCsv')} file={`vault-${day}.csv`} type="text/csv" make={() => toCsv(vault.items)} />
+            {/* everything, cards and keys too, in the one format most managers read */}
+            <PlainExport
+              id="exportBitwarden"
+              label={t('pw.settings.exportBitwarden')}
+              file={`vault-bitwarden-${day}.json`}
+              type="application/json"
+              make={() => toBitwardenJson(vault.items)}
+            />
           </>
         }
       />

@@ -148,6 +148,7 @@
   "pw.settings.importText": "Import przyjmuje kopię sejfu (z jego frazą), niezaszyfrowany eksport z Bitwarden (JSON lub CSV), KeePass (XML) lub KeePassXC, plik CSV z Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane lub Proton Pass albo listę linków otpauth://. To, co już tu jest, zostaje pominięte.",
   "pw.settings.exportJson": "Eksportuj jako JSON",
   "pw.settings.exportCsv": "Eksportuj jako CSV",
+  "pw.settings.exportBitwarden": "Eksport dla Bitwarden (JSON, wszystko)",
   "pw.import.encrypted": "Ten eksport jest zaszyfrowany: wyeksportuj z Bitwarden jako niezaszyfrowany JSON.",
   "pw.how.1": "Każdy wpis to osobne zdarzenie na twoich przekaźnikach, zapieczętowane kluczem sejfu; przekaźniki widzą, ile masz wpisów i kiedy się zmieniają, nic więcej.",
   "pw.how.2": "Strona internetowa nie może wypełniać formularzy innych stron (do tego potrzebne jest rozszerzenie przeglądarki): skopiuj nazwę użytkownika i hasło albo otwórz stronę z wpisu.",

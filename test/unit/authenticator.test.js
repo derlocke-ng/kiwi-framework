@@ -10,7 +10,7 @@ globalThis.localStorage = {
   setItem: (k, v) => mem.set(k, String(v)),
   removeItem: (k) => mem.delete(k),
 };
-const { base32Decode, base32Encode, cleanEntry, hotp, otpauthOf, parseMigration, parseOtpauth, spaced, totp } = await import('../../shared/totp.js');
+const { base32Decode, base32Encode, cleanEntry, hotp, migrationUris, otpauthOf, parseMigration, parseOtpauth, spaced, totp } = await import('../../shared/totp.js');
 const { createVault, isVault, openVault, readVault, rekeyVault, sealVault } = await import('../../shared/vault.js');
 
 const te = new TextEncoder();
@@ -117,4 +117,26 @@ test('a Google Authenticator export: its accounts, counters left out', () => {
   assert.equal(entries[0].secret, base32Encode(te.encode('12345678901234567890')));
   assert.deepEqual(parseMigration('otpauth://totp/x?secret=JBSWY3DPEHPK3PXP'), []);
   assert.deepEqual(parseMigration('otpauth-migration://offline?data=%%%'), []);
+});
+
+test('moving every account to another authenticator: Google Authenticator’s transfer codes, ten accounts each, read back whole', () => {
+  const many = Array.from({ length: 23 }, (_, i) =>
+    cleanEntry({ issuer: `Service ${i}`, account: `user${i}@example.org`, secret: base32Encode(te.encode(`secret-number-${i}-padded`)), algorithm: i % 3 === 0 ? 'SHA256' : 'SHA1', digits: i % 4 === 0 ? 8 : 6 }),
+  );
+  const odd = [cleanEntry({ issuer: 'Slow', account: 'a', secret: 'JBSWY3DPEHPK3PXP', period: 60 }), cleanEntry({ issuer: 'Seven', account: 'b', secret: 'JBSWY3DPEHPK3PXP', digits: 7 })];
+  const { uris, left } = migrationUris([...many, ...odd]);
+  assert.equal(uris.length, 3, 'ten accounts a code');
+  assert.deepEqual(
+    left.map((e) => e.issuer),
+    ['Slow', 'Seven'],
+    'a period or a number of digits the format cannot say: moved with their own QR code',
+  );
+  const back = uris.flatMap((u) => parseMigration(u));
+  assert.deepEqual(
+    back.map(({ id, ...e }) => e),
+    many.map(({ id, ...e }) => e),
+    'every account as it was: issuer, account, secret, algorithm, digits',
+  );
+  assert.ok(uris.every((u) => u.length < 1500), 'each fits a QR code a phone reads easily');
+  assert.deepEqual(migrationUris([]), { uris: [], left: [] });
 });

@@ -636,8 +636,8 @@ select:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* the pinned keys (Settings, People): a fingerprint is read aloud group by group, so it gets a line of its own and
-   breaks only between groups */
+/* the pinned keys (Settings, People): mine in a box of its own, then one row per person, each key under its own
+   label. A fingerprint is read aloud group by group, so it breaks only between groups */
 .pin-list {
   margin-top: 0.75rem;
 }
@@ -647,33 +647,59 @@ select:focus-visible {
   font-weight: 600;
 }
 
-.pin-list .my-sig code,
+.pin-mine {
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.pin-label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.pin-mine code,
 .pin-list .pin-sid {
   display: block;
   width: fit-content;
   max-width: 100%;
-  margin-top: 0.25rem;
+  margin-top: 0.15rem;
   white-space: normal;
   word-spacing: 0.15em;
+  background: none;
+  padding: 0;
 }
 
-.pin-list .people-list li {
+.pin-heading {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.pin-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pin-rows li {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: start;
-  gap: 0.25rem 0.6rem;
-  padding: 0.5rem 0;
+  gap: 0.2rem 0.6rem;
+  padding: 0.6rem 0;
   border-top: 1px solid var(--border);
 }
 
-.pin-list .people-list li > :not(.actions) {
+.pin-rows li > :not(.actions) {
   grid-column: 1;
 }
 
-.pin-list .people-list li > .actions {
+.pin-rows li > .actions {
   grid-column: 2;
   grid-row: 1;
-  margin-left: 0;
 }
 
 .circle-list {

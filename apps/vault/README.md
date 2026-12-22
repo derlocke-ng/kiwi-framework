@@ -19,7 +19,10 @@ authenticator opens the same vault and shows every entry with a 2FA secret.
   known breaches (Have I Been Pwned's range API, five hex characters of each SHA-1 leave: `data/breach.js`).
 - **Imports** (`data/import.js`): Bitwarden (plain JSON or CSV), KeePass 2 XML, KeePassXC, the CSV of Chrome,
   Edge, Firefox, Safari, 1Password, LastPass, Dashlane and Proton Pass, otpauth:// lists, vault backups.
-  **Exports**: a sealed backup, and plain JSON or CSV (Bitwarden's columns) behind a warning (`data/export.js`).
+  **Exports**: a sealed backup, and behind a warning: this vault's JSON, a CSV in Bitwarden's columns (logins and
+  notes), and everything for Bitwarden as its JSON (`shared/vaultexport.js`: logins with their 2FA codes, notes,
+  cards; SSH keys, CAs and certificates as secure notes with the keys and certificates in full, a private key as a
+  hidden field), which this vault reads back too (`data/export.js`).
 
 - **Keys and certificates** (0.28, `pages/Keys.tsx`): SSH keys made here (Ed25519, ECDSA P-256/P-384, RSA) or
   brought in from their private file (also an encrypted one), given out as files, with a passphrase when asked

@@ -402,18 +402,25 @@ function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
           <Icon name="shield-check" /> {t('pq.strict')}
         </p>
       ) : null}
-      <p className="small my-sig" id="mySigningKey">
-        {t('pq.pins.mine')}
-        {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted"> {t('pq.pins.mineNone')}</span>}
-      </p>
-      <ul className="people-list">
+      {/* mine first, in a box of its own: the one people read aloud to their friends */}
+      <div className="pin-mine" id="mySigningKey">
+        <span className="pin-label">{t('pq.pins.mine')}</span>
+        {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted small">{t('pq.pins.mineNone')}</span>}
+      </div>
+      <h4 className="pin-heading">{t('pq.pins.theirs')}</h4>
+      <ul className="pin-rows">
         {pins.length ? (
           pins.map((p) => {
             const friend = friends.some((f) => f.pk === p.pk);
             return (
               <li key={p.pk} data-pin={p.pk} data-sid={p.sid}>
-                <Who name={nameOf(p.pk)} pk={p.pk} />
-                <code className="pin-sid">{readableKey(p.sid)}</code>
+                <div className="pin-who">
+                  <b>{nameOf(p.pk) || t('pq.pins.unnamed')}</b> <span className="muted small">{fingerprint(p.pk)}</span>
+                </div>
+                <div className="pin-key">
+                  <span className="pin-label">{t('pq.pins.theirKey')}</span>
+                  <code className="pin-sid">{readableKey(p.sid)}</code>
+                </div>
                 <span className="muted small">
                   {t('pq.pins.since', { when: relTime(p.at * 1000) })} · {t(p.seals ? 'pq.pins.seals' : 'pq.pins.noSeals')}
                   {friend ? '' : ` · ${t('pq.pins.notFriend')}`}

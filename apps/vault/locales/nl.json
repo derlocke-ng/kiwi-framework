@@ -132,6 +132,7 @@
   "pw.settings.importText": "Importeren neemt een back-up van de kluis (met zijn wachtzin), een onversleutelde export van Bitwarden (JSON of CSV), KeePass (XML) of KeePassXC, de CSV van Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane of Proton Pass, of een lijst otpauth://-links. Wat er al staat, wordt overgeslagen.",
   "pw.settings.exportJson": "Exporteren als JSON",
   "pw.settings.exportCsv": "Exporteren als CSV",
+  "pw.settings.exportBitwarden": "Exporteren voor Bitwarden (JSON, alles)",
   "pw.import.encrypted": "Deze export is versleuteld: exporteer uit Bitwarden als onversleutelde JSON.",
   "pw.how.1": "Elk item is een eigen event op je relays, verzegeld met de sleutel van de kluis; relays zien hoeveel items je hebt en wanneer ze veranderen, verder niets.",
   "pw.how.2": "Een webpagina kan de formulieren van andere sites niet invullen (daarvoor is een browserextensie nodig): kopieer de gebruikersnaam en het wachtwoord, of open de site vanuit het item.",

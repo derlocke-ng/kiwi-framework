@@ -140,6 +140,7 @@
   "pw.settings.importText": "Importar acepta una copia de la caja fuerte (con su frase), una exportación sin cifrar de Bitwarden (JSON o CSV), KeePass (XML) o KeePassXC, el CSV de Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane o Proton Pass, o una lista de enlaces otpauth://. Lo que ya está aquí se omite.",
   "pw.settings.exportJson": "Exportar como JSON",
   "pw.settings.exportCsv": "Exportar como CSV",
+  "pw.settings.exportBitwarden": "Exportar para Bitwarden (JSON, todo)",
   "pw.import.encrypted": "Esta exportación está cifrada: expórtala de Bitwarden como JSON sin cifrar.",
   "pw.how.1": "Cada entrada es un evento propio en tus relés, sellado con la clave de la caja fuerte; los relés ven cuántas entradas tienes y cuándo cambian, nada más.",
   "pw.how.2": "Una página web no puede rellenar los formularios de otros sitios (eso requiere una extensión del navegador): copia el usuario y la contraseña, o abre el sitio desde la entrada.",

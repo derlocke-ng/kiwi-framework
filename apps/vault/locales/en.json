@@ -132,6 +132,7 @@
   "pw.settings.importText": "Import takes a vault backup (with its passphrase), a plain export of Bitwarden (JSON or CSV), KeePass (XML) or KeePassXC, the CSV of Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane or Proton Pass, or a list of otpauth:// links. What is already here is skipped.",
   "pw.settings.exportJson": "Export as JSON",
   "pw.settings.exportCsv": "Export as CSV",
+  "pw.settings.exportBitwarden": "Export for Bitwarden (JSON, everything)",
   "pw.import.encrypted": "This export is encrypted: export it from Bitwarden as plain JSON.",
   "pw.how.1": "Each entry is its own event on your relays, sealed with the vault’s key; relays see how many entries you have and when they change, nothing else.",
   "pw.how.2": "A web page cannot fill in other sites’ forms (that needs a browser extension): copy the username and password, or open the site from the entry.",
