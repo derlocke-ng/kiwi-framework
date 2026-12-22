@@ -240,6 +240,20 @@ export async function noticesSuite(env, { app, settings, name, moderator = null 
     await M.ctx.close();
   }
 
+  step('a note made to break the page: the board opens with all the others');
+  {
+    const sk = generateSecretKey();
+    const at = Math.floor(Date.now() / 1000);
+    const like = (await env.relayEvents([{ kinds: [30810] }]))[0]; // its tags say which board it is on
+    const tags = [['d', 'made-to-break'], ...like.tags.filter((x) => x[0] === 'a'), ['expiration', String(at + 86_400)]];
+    const template = { kind: 30810, pubkey: getPublicKey(sk), created_at: at, tags, content: '{"type":"hiring","title":"Odd note","text":{"toString":1},"tags":[{"toString":1}]}' };
+    await env.relayPublish(sign(nip13.minePow(template, POW), bytesToHex(sk)));
+    const N = await dev('N');
+    await N.goto(BOARD);
+    await until(async () => (await titles(N)).includes('Odd note') && (await titles(N)).length > 1, 'the odd note and the others', 20000);
+    await N.ctx.close();
+  }
+
   step('a German browser gets the board in German');
   const D = await dev('D', { locale: 'de-DE' });
   await D.goto(BOARD);

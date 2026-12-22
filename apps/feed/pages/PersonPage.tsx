@@ -12,6 +12,7 @@ import { chatMount } from '../../../ui/notify';
 import { toast } from '../../../ui/toast';
 import { BanStatus } from '../../../ui/widgets/Bans';
 import { Feed } from '../../../ui/widgets/Feed';
+import { Guard } from '../../../ui/widgets/Guard';
 import { useNameOf } from '../state';
 import { Compose } from './Compose';
 import { DiaryCard, useDiaries } from './Diaries';
@@ -88,10 +89,14 @@ export function PersonPage({ pk }: { pk: string }) {
             <Icon name="pin" /> {t('fd.pinned')}
           </h3>
           {pinnedDiaries.map((x: any) => (
-            <DiaryCard key={x.address} diary={x} />
+            <Guard key={x.address} of={x}>
+              <DiaryCard diary={x} />
+            </Guard>
           ))}
           {pinnedEntries.map((e: any) => (
-            <EntryCard key={e.address} entry={e} onEdit={setEditing} />
+            <Guard key={e.address} of={e}>
+              <EntryCard entry={e} onEdit={setEditing} />
+            </Guard>
           ))}
         </section>
       ) : null}
@@ -101,7 +106,9 @@ export function PersonPage({ pk }: { pk: string }) {
           {diaries
             .filter((x: any) => !x.pinned)
             .map((x: any) => (
-              <DiaryCard key={x.address} diary={x} />
+              <Guard key={x.address} of={x}>
+                <DiaryCard diary={x} />
+              </Guard>
             ))}
         </section>
       ) : null}

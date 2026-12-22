@@ -156,7 +156,13 @@ export class LocalStore {
     if (pending?.length) await this.markPending(tx.objectStore('outbox'), event.id, pending);
     if (exp) await req(tx.objectStore('meta').put({ k: expKey(exp, 'e', event.id), v: 1 }));
     await done; // on disk: whoever is told "stored" may leave the page
-    for (const fn of this.listeners) fn(event, network || 'hub');
+    for (const fn of this.listeners) {
+      try {
+        fn(event, network || 'hub');
+      } catch (err) {
+        console.error('A listener could not take an event', err); // the others get it all the same
+      }
+    }
     return 'stored';
   }
 
@@ -325,6 +331,27 @@ export class LocalStore {
     for (const fn of this.chatListeners || []) fn(m);
   }
 
+  /**
+   * What is known about who sealed a message, corrected: the wrap it came in was read before the writer's key was
+   * here. `marks`: { pq, nosig, plain } as handle() writes them; null: the signature does not hold, and the message
+   * goes. Only the message that came in this wrap; true when there was one.
+   */
+  async judgeMessage(id, wrap, marks) {
+    const tx = this.db.transaction(['chat'], 'readwrite');
+    const done = committed(tx);
+    const os = tx.objectStore('chat');
+    const cur = await req(os.get(id));
+    const mine = cur && cur.at != null && cur.wrap === wrap;
+    if (mine && !marks) await req(os.delete(id));
+    if (mine && marks) {
+      const { pq: _pq, nosig: _nosig, plain: _plain, ...rest } = cur;
+      await req(os.put({ ...rest, ...marks }));
+    }
+    await done;
+    if (mine) for (const fn of this.chatListeners || []) fn(null);
+    return Boolean(mine);
+  }
+
   async hasMessage(id) {
     return Boolean(await req(this.tx('chat').get(id)));
   }
@@ -340,6 +367,11 @@ export class LocalStore {
   // conversations are read by (conv, at) never sees them, forgetting a conversation (the `conv` index) takes
   // them along, and one conversation's changes are one key range. A deletion also leaves `d:<id>` for each
   // thing it deletes, so a message that arrives after its deletion is stored erased.
+
+  /** Whether a conversation has this change (by the id of the event it came as). */
+  async hasChange(conv, ref) {
+    return (await req(this.tx('chat').getKey(`x:${conv}:${ref}`))) !== undefined;
+  }
 
   /**
    * Store a change; false when it was here already, or is an edit of something deleted. A deletion by the writer

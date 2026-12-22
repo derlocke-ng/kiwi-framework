@@ -22,6 +22,7 @@ import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
 import { useEvents } from '../../../ui/useEvents';
 import { Collection } from '../../../ui/widgets/Collection';
+import { Guard } from '../../../ui/widgets/Guard';
 import { ImageUpload } from '../../../ui/widgets/ImageUpload';
 import { Markdown } from '../../../ui/widgets/Markdown';
 import { MediaImage } from '../../../ui/widgets/MediaImage';
@@ -423,7 +424,9 @@ export function DiaryPage({ pk, d }: { pk: string; d: string }) {
         <ol className="diary-entries" id="diaryEntries">
           {entries.map((e: any) => (
             <li key={e.address}>
-              <EntryCard entry={e} inDiary onEdit={(entry) => setComposing({ existing: entry })} />
+              <Guard of={e}>
+                <EntryCard entry={e} inDiary onEdit={(entry) => setComposing({ existing: entry })} />
+              </Guard>
             </li>
           ))}
         </ol>

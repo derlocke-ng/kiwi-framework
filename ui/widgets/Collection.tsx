@@ -4,6 +4,7 @@
 import { type ReactNode, useState } from 'react';
 import { Icon } from '../components';
 import { useT } from '../hooks';
+import { Guard } from './Guard';
 import '../../shared/widgets.css';
 
 export interface CollectionProps<T> {
@@ -35,7 +36,9 @@ export function Collection<T>({ items, keyOf, renderItem, isPinned, onPin, textO
         const on = Boolean(isPinned?.(item));
         return (
           <li key={keyOf(item)} className={`collection-item${on ? ' is-pinned' : ''}`} data-key={keyOf(item)}>
-            <div className="collection-body">{renderItem(item)}</div>
+            <div className="collection-body">
+              <Guard of={item}>{renderItem(item)}</Guard>
+            </div>
             {isPinned && onPin ? (
               <button
                 type="button"

@@ -12,7 +12,7 @@
 import { KINDS, now, sign, stamp, addressOf } from '../../../shared/events.js';
 import { minePow, hasPow } from '../../../shared/pow.js';
 import { isModerator, spaceOf, spaceTag } from '../../../shared/spaces.js';
-import { randomId, safeDecode, store } from '../../../shared/util.js';
+import { randomId, readJson, safeDecode, store } from '../../../shared/util.js';
 import { t } from '../../../shared/i18n.js';
 
 export const LIMITS = { title: 80, text: 300, tags: 10, tag: 24, rate: 60, contact: 200, perKey: 3, maxDays: 31 };
@@ -49,7 +49,7 @@ export function parsePost(ev) {
   if (!(exp > ev.created_at && exp - ev.created_at <= LIMITS.maxDays * 86_400)) return null;
   let data;
   try {
-    data = JSON.parse(ev.content);
+    data = readJson(ev.content);
   } catch {
     return null;
   }
@@ -133,7 +133,16 @@ export class Notices {
     return spaceOf(ev) === (this.space?.address || null);
   }
 
+  /** An event that cannot be read is no reason for the board not to open. */
   receive(ev) {
+    try {
+      this.take(ev);
+    } catch (err) {
+      console.error('An event of the board could not be read', err);
+    }
+  }
+
+  take(ev) {
     if (ev.kind === KINDS.DEVBOARD_POST) {
       if (!this.inSpace(ev)) return;
       const post = parsePost(ev);

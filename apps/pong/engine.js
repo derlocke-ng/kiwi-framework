@@ -7,6 +7,7 @@
 // canvas this class draws on its own.
 import { finalizeEvent, generateSecretKey } from '../../shared/nostr.mjs';
 import { KIND, Room, randomSecret, sha256 } from '../../shared/p2p.js';
+import { readJson } from '../../shared/util.js';
 import { H, PH, W, PW, PX, BALL, WIN, PADDLE_SPEED, clampPaddle, newGame, step, cpuMove, snapshot, extrapolate } from './game.js';
 
 const LOBBY = 'wjs-pong-lobby-1';
@@ -113,7 +114,7 @@ export class Pong {
       this.lobbySub = this.net.pool.subscribe([{ kinds: [KIND.PRESENCE], '#h': [id], since: Math.floor(Date.now() / 1000) - 15 }], {
         onevent: (ev) => {
           try {
-            const g = JSON.parse(ev.content);
+            const g = readJson(ev.content);
             if (g.bye) return this.lobby.delete(ev.pubkey);
             if (SECRET.test(g.secret)) this.lobby.set(ev.pubkey, { name: clean(g.name, 'HOST'), secret: g.secret, t: Math.min(Number(g.t) || 0, Date.now()) });
           } catch {

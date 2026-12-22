@@ -25,6 +25,40 @@ export function b64urlToBytes(str) {
 /** Random url-safe id; 8 bytes = 11 chars is plenty for item keys. */
 export const randomId = (bytes = 8) => bytesToB64url(crypto.getRandomValues(new Uint8Array(bytes)));
 
+const DEEP = 40; // how far lists and objects may be nested
+const NOT_DATA = ['toString', 'valueOf', '__proto__']; // names that would make String(x) or Number(x) throw, or change what an object is
+
+/**
+ * JSON as data: what other people write is turned into text and numbers all over (`String(v.title || '')`), and an
+ * object with a `toString` that is no function, or a list nested thousands deep, makes that throw. One such post kept
+ * a notice board from loading for everyone (until 0.38.1). Those names are taken out here, and what is nested too
+ * deep is null, so nothing in a value read this way can throw later. Changes and returns `value`.
+ */
+export function plainData(value, depth = 0) {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= DEEP) return null;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) value[i] = plainData(value[i], depth + 1);
+    return value;
+  }
+  for (const k of Object.keys(value)) {
+    if (NOT_DATA.includes(k)) delete value[k];
+    else value[k] = plainData(value[k], depth + 1);
+  }
+  return value;
+}
+
+/** What someone else wrote as JSON (see plainData). Throws when it is none. */
+export const readJson = (text) => plainData(JSON.parse(text));
+
+const AHEAD_MS = 10 * 60_000; // clocks differ
+
+/** A time (ms) someone else wrote: a real one, no later than a few minutes from now; else 0. */
+export function writtenAt(value) {
+  const ms = Number(value);
+  return Number.isFinite(ms) && ms > 0 && ms <= Date.now() + AHEAD_MS ? ms : 0;
+}
+
 /** localStorage access that never throws (private mode, quota, disabled). */
 export const store = {
   /**

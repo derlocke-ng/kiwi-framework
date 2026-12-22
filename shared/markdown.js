@@ -32,10 +32,22 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 });
 
+/** Text nested so deep that the parser gives up (thousands of `>` in a row) is shown as it was typed. */
+function render(md, parse, rules) {
+  const text = String(md ?? '');
+  let html;
+  try {
+    html = parse(text);
+  } catch {
+    html = `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`;
+  }
+  return DOMPurify.sanitize(html, rules);
+}
+
 export function renderMarkdown(md) {
-  return DOMPurify.sanitize(marked.parse(String(md ?? '')), BLOCK);
+  return render(md, (text) => marked.parse(text), BLOCK);
 }
 
 export function renderInline(md) {
-  return DOMPurify.sanitize(marked.parseInline(String(md ?? '')), INLINE);
+  return render(md, (text) => marked.parseInline(text), INLINE);
 }

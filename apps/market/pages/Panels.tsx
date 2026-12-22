@@ -10,6 +10,7 @@ import { useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hoo
 import { chatMount } from '../../../ui/notify';
 import { toast } from '../../../ui/toast';
 import { BanStatus } from '../../../ui/widgets/Bans';
+import { Guard } from '../../../ui/widgets/Guard';
 import { useListings, useMarket, useNameOf, useSellers } from '../state';
 import { Compose } from './Compose';
 import { ListingCard, ListingView } from './Listing';
@@ -152,7 +153,9 @@ export function SellerPanel({ pk }: { pk: string }) {
         <ul className="listing-grid">
           {list.listings.map((l: any) => (
             <li key={l.address}>
-              <ListingCard listing={l} />
+              <Guard of={l}>
+                <ListingCard listing={l} />
+              </Guard>
             </li>
           ))}
         </ul>

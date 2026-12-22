@@ -193,3 +193,28 @@ test('a calendar server cannot make the page do without end: answers, calendars,
   assert.ok(occurrences(object(every('HOURLY')), ...range('2026-12-01T00:00:00Z', '2027-06-01T00:00:00Z')).length <= 1000);
   assert.equal(occurrences(object(every('DAILY')), ...week).length, 7, 'a daily one as always');
 });
+
+test('a rule without a date (every day in February, on the 30th) neither holds the page nor hides the other events', async () => {
+  const event = (rule, title) =>
+    ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', `UID:${title}`, 'DTSTART:20261203T100000Z', 'DTEND:20261203T110000Z', `RRULE:${rule}`, `SUMMARY:${title}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const month = range('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const rule of ['FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30', 'FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30', 'FREQ=DAILY;BYHOUR=1,2,3;BYMONTH=4;BYMONTHDAY=31']) {
+      const from = Date.now();
+      occurrences(object(event(rule, 'never')), ...month);
+      assert.ok(Date.now() - from < 5000, `${rule}: ${Date.now() - from} ms`);
+    }
+    // a rule ical.js refuses: the event's first time stands for it, and nothing is thrown
+    assert.equal(occurrences(object(event('FREQ=WEEKLY;BYMONTHDAY=30', 'refused')), ...month).length, 1);
+    assert.deepEqual(occurrences(object('no calendar at all'), ...month), []);
+    // the limit is per event: the next one is read as always
+    assert.equal(occurrences(object(event('FREQ=DAILY', 'daily')), ...month).length, 29);
+    // a rule that is only met now and then still finds its date
+    const eve = occurrences(object(event('FREQ=DAILY;BYMONTH=12;BYMONTHDAY=24', 'eve')), ...month);
+    assert.ok(eve.some((o) => o.start.toISOString().startsWith('2026-12-24')), 'Christmas Eve is found');
+  } finally {
+    console.warn = warn;
+  }
+});

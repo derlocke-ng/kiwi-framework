@@ -14,6 +14,7 @@
 //   ch.on('message', (msg, bytes) => …);  ch.send({ t: 'hi' }, optionalBytes);
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from './nostr.mjs';
+import { readJson } from './util.js';
 
 export const ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 /** The room's ephemeral kinds (docs/protocol.md §8). */
@@ -28,6 +29,7 @@ const INFLIGHT = 24; // relayed parts on their way at once
 // What one room asks of this page at most, whatever its other members do (0.35: until then anyone with the room's
 // secret could open hundreds of connections in another member's tab, or leave half-sent frames for a minute each)
 const MAX_PEERS = 32; // others seen in the room
+const MAX_META = 2000; // characters of what someone in the room says about themselves beside their name
 const MAX_INCOMING = 16; // connections being answered or open that others started
 const MAX_PER_PEER = 2; // of those, from one peer
 const MAX_PARTS = 8; // relayed frames not yet put together, per channel
@@ -72,7 +74,7 @@ export function decodeFrame(frame) {
   const u8 = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
   const len = new DataView(u8.buffer, u8.byteOffset, u8.byteLength).getUint32(0);
   if (len > u8.length - 4) throw new Error('bad frame');
-  const msg = JSON.parse(td.decode(u8.subarray(4, 4 + len)));
+  const msg = readJson(td.decode(u8.subarray(4, 4 + len)));
   const bytes = u8.length > 4 + len ? u8.slice(4 + len) : null;
   return { msg, bytes };
 }
@@ -108,7 +110,7 @@ const sealJson = (key, obj) => seal(key, te.encode(JSON.stringify(obj)));
 async function unsealJson(key, str) {
   const u8 = typeof str === 'string' ? await unseal(key, str) : null;
   try {
-    return u8 && JSON.parse(td.decode(u8));
+    return u8 && readJson(td.decode(u8));
   } catch {
     return null;
   }
@@ -235,11 +237,14 @@ export class Room extends Emitter {
   }
 
   onPresence(peerId, info) {
-    if (!info || Date.now() - info.t > GONE_AFTER) return;
+    if (!info || typeof info !== 'object' || !(Date.now() - info.t <= GONE_AFTER)) return;
     if (info.bye) return this.drop(peerId);
     const known = this.peers.get(peerId);
     if (!known && this.peers.size >= MAX_PEERS) return;
-    const peer = { id: peerId, role: info.role, name: info.name, meta: info.meta || {}, seen: Date.now() };
+    // whoever has the link writes these: words, and a small object (drawn as they are: an object as a name took the page down until 0.38.1)
+    const word = (x, max) => (typeof x === 'string' ? x.slice(0, max) : undefined);
+    const meta = info.meta && typeof info.meta === 'object' && !Array.isArray(info.meta) && JSON.stringify(info.meta).length <= MAX_META ? info.meta : {};
+    const peer = { id: peerId, role: word(info.role, 40), name: word(info.name, 80), meta, seen: Date.now() };
     this.peers.set(peerId, peer);
     if (!known) {
       this.emit('peer', peer);
@@ -268,12 +273,16 @@ export class Room extends Emitter {
   }
 
   onMail(from, m) {
-    if (!m || m.to !== this.peerId || Math.abs(Date.now() - m.t) > MAIL_MAX_AGE) return;
+    if (!m || typeof m !== 'object' || m.to !== this.peerId || !(Math.abs(Date.now() - m.t) <= MAIL_MAX_AGE)) return;
     m.from = from;
     if (m.type === 'offer') this.answer(m).catch((err) => console.warn('p2p answer:', err));
     else if (m.type === 'answer') this.pending.get(m.cid)?.(m);
     else if (m.type === 'relay') this.acceptRelay(m);
-    else if (m.type === 'bye') this.channels.get(m.cid)?.close('bye', false);
+    else if (m.type === 'bye') {
+      // only the one at the other end of a channel ends it: its id is there for everyone with the link to read
+      const ch = this.channels.get(m.cid);
+      if (ch?.peer === from) ch.close('bye', false);
+    }
     else this.emit('mail', m); // another use of the room's mail (a call's offers and answers, shared/calls.js)
   }
 

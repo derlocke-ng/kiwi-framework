@@ -18,7 +18,7 @@ import { addressOf, isHex64, KINDS, makeAddressable, now, seal, sign } from '../
 import { destinationsFor, isCountry, isDestination } from '../../../shared/countries.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { sellerTags } from '../../../shared/sellers.js';
-import { fail, randomId, safeDecode } from '../../../shared/util.js';
+import { fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -74,7 +74,7 @@ export function cleanListing(v) {
       .slice(0, LIMITS.contact),
     status: STATUSES.includes(v.status) ? v.status : 'open',
     name: String(v.name || '').slice(0, LIMITS.name),
-    at: Number(v.at) > 0 ? Number(v.at) : 0,
+    at: writtenAt(v.at),
   };
 }
 

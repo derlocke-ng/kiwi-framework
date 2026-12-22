@@ -58,7 +58,7 @@ import { bytesToHex, finalizeEvent, generateSecretKey, getEventHash, getPublicKe
 import { baseStore, whole } from './peers.js';
 import { directoryRelays, hintsAllowed } from './relaylists.js';
 import { isSpaceNetwork } from './spaces.js';
-import { b64urlToBytes, bytesToB64url, store } from './util.js';
+import { b64urlToBytes, bytesToB64url, readJson, store } from './util.js';
 
 export const ALG = 'mlkem768x25519';
 export const KEY_BYTES = 1216;
@@ -67,6 +67,8 @@ export const SIG_ALG = 'mldsa65';
 export const SIG_KEY_BYTES = 1952;
 export const SIG_BYTES = 3309;
 const MAX_PREV = 3; // earlier signing keys a key event vouches for: as many second secrets as a device keeps
+const HEARD = 'pq:heard:'; // the store's meta entry, per key of mine: the account's pins were read from the relays here once
+const PINS_WAIT = 20_000; // how long a device new to a key waits for the account's pins before it shows what it cannot judge yet
 const SUSPECTS = 'pq:changed'; // the store's meta entry: key events kept aside, per person
 const TWO_DAYS = 2 * 86_400;
 const ASK_MS = 2500; // how long a first note to someone waits for their key
@@ -113,6 +115,11 @@ export function pairCode(mine, theirs) {
 /** A note from someone who signs, without their signature, on a hub that reads such notes only signed (`strict`). */
 export function unsignedRefused() {
   return Object.assign(new Error('Not signed, from someone who signs, on a hub that reads only signed notes from them.'), { code: 'pq.unsigned' });
+}
+
+/** A note on such a hub that cannot be judged yet: the writer's key, or the account's pins, are not on this device. */
+export function notYet() {
+  return Object.assign(new Error('Cannot be checked yet.'), { code: 'pq.waits' });
 }
 
 /** A wrap this device cannot open because it is sealed for a second secret it does not have (yet). */
@@ -304,7 +311,7 @@ export async function openEnvelope(envelope, myPk, keys) {
 async function readEnvelope(envelope, myPk, keys) {
   let body;
   try {
-    body = JSON.parse(envelope.content);
+    body = readJson(envelope.content);
   } catch {
     body = null;
   }
@@ -371,7 +378,7 @@ export async function unwrapRumor(ev, skHex, myPk, keys = null, previous = []) {
   if (!keys) throw needsSecret();
   let kid = '';
   try {
-    kid = String(JSON.parse(outer.content)?.kid || '');
+    kid = String(readJson(outer.content)?.kid || '');
   } catch {
     kid = '';
   }
@@ -415,6 +422,8 @@ export class PostQuantum {
     this.watching = new Set([this.pk]);
     this.opened = new Map(); // wrap id -> what it holds (People and the inbox both look at every wrap)
     this.noting = new Set(); // friends whose first sealed and signed note to me is being written down (seals:)
+    this.unsure = new Set(); // people whose signature could not be judged yet: their key, or my pins, were not here
+    this.judgeListeners = new Set();
     this.listeners = new Set();
     this.doneKey = `wjs.pq.${this.pk.slice(0, 16)}`;
     this.mine = null; // my hybrid keys, once asked for
@@ -563,6 +572,7 @@ export class PostQuantum {
     }
     this.emit();
     this.pinSoon();
+    if (entry.sid && this.unsure.delete(pk)) this.judge();
     return true;
   }
 
@@ -830,13 +840,11 @@ export class PostQuantum {
    * A person's hybrid public key: the one this device knows, else the relays are asked once (their network, the
    * directory, where they said they read), and again after a while for someone who had none.
    */
-  async keyOf(pk) {
+  async keyOf(pk, { incoming = false } = {}) {
     if (pk === this.pk) return (await this.myKeys())?.publicKey || this.known(pk);
     const have = this.known(pk);
     if (have) return have;
-    const asked = this.asked.get(pk);
-    if (!asked || Date.now() - asked.at > ASK_AGAIN) this.asked.set(pk, { at: Date.now(), done: this.ask(pk).catch(() => {}) });
-    await this.asked.get(pk).done;
+    await this.askOnce(pk, !incoming || this.near(pk));
     return this.known(pk);
   }
 
@@ -846,16 +854,31 @@ export class PostQuantum {
    */
   refresh(pk) {
     if (!isHex64(pk) || pk === this.pk) return Promise.resolve();
+    return this.askOnce(pk, this.near(pk));
+  }
+
+  /** A friend of mine, or someone whose signing key is pinned. */
+  near(pk) {
+    return this.watching.has(pk) || Boolean(this.pinOf(pk));
+  }
+
+  /**
+   * The relays asked for a person's key, at most every ten minutes. `theirs`: also the relays they say they read on.
+   * Those anyone can name in a sealed note, and asking there shows whoever runs them this person's address: until
+   * 0.38.1 two notes from a stranger were enough to have a page connect to a server of theirs. So they are asked for
+   * a friend, or when this person writes to someone, not because of a note that came in.
+   */
+  askOnce(pk, theirs) {
     const asked = this.asked.get(pk);
-    if (!asked || Date.now() - asked.at > ASK_AGAIN) this.asked.set(pk, { at: Date.now(), done: this.ask(pk).catch(() => {}) });
+    if (!asked || Date.now() - asked.at > ASK_AGAIN || (theirs && !asked.theirs)) this.asked.set(pk, { at: Date.now(), theirs, done: this.ask(pk, theirs).catch(() => {}) });
     return this.asked.get(pk).done;
   }
 
-  async ask(pk) {
+  async ask(pk, theirs = true) {
     const network = this.peers?.of?.(pk) || 'hub';
     const filter = [{ kinds: [KINDS.PQ_KEY], authors: [pk] }];
     const found = (events) => events.some((e) => keyFromEvent(e));
-    const told = hintsAllowed(network) ? this.pool.guestUrls?.(this.peers?.relaysOf?.(pk, network) || [], 3) || [] : [];
+    const told = theirs && hintsAllowed(network) ? this.pool.guestUrls?.(this.peers?.relaysOf?.(pk, network) || [], 3) || [] : [];
     const directory = hintsAllowed(network) && this.pool.fetchAt ? directoryRelays() : [];
     const sources = [
       this.pool.fetch(filter, { network, ms: ASK_MS, until: found }),
@@ -942,7 +965,7 @@ export class PostQuantum {
   }
 
   /**
-   * What a wrap for me holds: { rumor, pq, signed, bound }. `signed`: true, the envelope's signature is the
+   * What a wrap for me holds: { rumor, pq, signed, bound, waits }. `signed`: true, the envelope's signature is the
    * sender's; false, there is none (an envelope without one, or one by a key this device does not hold for them, or
    * a plain wrap) though this device holds a signing key of the sender; null, nothing to check it against (a sender
    * without a signing key). A plain wrap from someone who signs is `false` since 0.34.3: until then it was `null`,
@@ -952,8 +975,14 @@ export class PostQuantum {
    * sealed to me yet, or someone merely known, writes in a plain wrap when they could not find my key in time.
    * 0.34.3 refused on the pin alone, and a friend's "removed" sent before they had found the new friend's key was
    * lost (Armory's hub suite: friends accepted and removed within the two seconds before a key is published).
+   * `waits`: this is not the last word. The account's pins are not on this device yet, or a friend's envelope is
+   * signed and the key to check it with is not here: a message is shown as it stands and looked at again (onJudge, or
+   * the next page), a change, a removal or a share waits. Until 0.38.1 a pinned friend whose key event a device did
+   * not hold had "nothing to check", so on a device that had just signed in whoever held a friend's nostr key could
+   * rewrite what that friend had signed, or take the friend away, with no mark; also on a strict hub.
    * Throws `pq.needsSecret` for an envelope while this device has no second secret, an error for a signature that
-   * does not hold, and `pq.unsigned` on a strict hub (policy.requireSigned) for what that hub reads only signed.
+   * does not hold, and on a strict hub (policy.requireSigned) `pq.unsigned` for what that hub reads only signed and
+   * `pq.waits` for what cannot be judged yet.
    */
   unwrap(ev) {
     let p = this.opened.get(ev.id);
@@ -961,19 +990,31 @@ export class PostQuantum {
       p = Promise.all([this.myKeys(), this.oldKeys()]).then(async ([keys, old]) => {
         const { rumor, pq, sig } = await unwrapRumor(ev, this.sk, this.pk, keys, old);
         const from = rumor.pubkey;
-        const signed = pq ? await this.check(from, sig) : this.signs(from) ? false : null;
+        const sure = from === this.pk || (await this.pinsKnown());
+        const verdict = pq
+          ? await this.check(from, sig).catch((err) => {
+              throw Object.assign(err, { rumor: rumor.id }); // which note it was: it may have been shown while it could not be judged
+            })
+          : { signed: this.signs(from) ? false : null, waits: false };
+        const signed = verdict.signed;
+        const waits = verdict.waits || !sure;
         if (signed === true && from !== this.pk) this.noteSealed(from, sig.s);
         const bound = from !== this.pk && Boolean(this.pinOf(from)) && Boolean(this.sealsOf(from));
         // a strict hub reads someone who signs only signed: an envelope without their signature, and a plain wrap from a
         // friend who has sealed and signed to me before. A plain wrap from someone who has not found my key yet stays
         // readable (a first note, a friend's first answer): nothing tells it from a forged one, and refusing it would
         // refuse every new contact. My own other devices are not held to it (one on an older version writes my copies)
+        if (this.strict && from !== this.pk && waits) throw notYet();
         if (this.strict && from !== this.pk && signed === false && (pq || bound)) throw unsignedRefused();
-        return { rumor, pq, signed, bound };
+        return { rumor, pq, signed, bound, waits };
       });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);
-      p.catch((err) => err?.code === 'pq.needsSecret' && this.opened.delete(ev.id)); // tried again when the secret is here
+      const again = () => this.opened.delete(ev.id);
+      p.then(
+        (o) => o.waits && again(),
+        (err) => (err?.code === 'pq.needsSecret' || err?.code === 'pq.waits') && again(), // tried again when the secret, the key or the pins are here
+      );
     }
     return p;
   }
@@ -984,27 +1025,76 @@ export class PostQuantum {
     return Boolean(this.keys.get(pk)?.sid || this.pinOf(pk));
   }
 
-  /** An envelope's signature against the signing key this device holds for its sender (see unwrap). */
+  /**
+   * Whether the account's pins are on this device: read from its store, where a page before this one had them from the
+   * relays, or heard now. False when they are not after a while, or while this device lacks the secret they are under.
+   */
+  async pinsKnown() {
+    if (!this.pins?.heard) return true; // nobody is pinned here
+    await this.pins.applying;
+    if (this.pins.blocked) return false;
+    if (this.pins.newest?.[2] || this.pins.newest?.[1]) return true; // the account's list is here
+    this.pinsHeard ||= this.hearPins();
+    return this.pinsHeard;
+  }
+
+  async hearPins() {
+    const name = HEARD + this.pk;
+    if (await Promise.resolve(this.db.getMeta?.(name)).catch(() => null)) return true;
+    let late = false;
+    const heard = this.pins.heard.then(() => {
+      this.pinsHeard = Promise.resolve(true);
+      if (!this.pins.blocked) Promise.resolve(this.db.setMeta?.(name, 1)).catch(() => {});
+      if (late) this.judge();
+      return true;
+    });
+    const wait = new Promise((resolve) => {
+      const t = setTimeout(() => {
+        late = true;
+        resolve(false);
+      }, PINS_WAIT);
+      t.unref?.();
+      heard.then(() => clearTimeout(t));
+    });
+    return Promise.race([heard, wait]);
+  }
+
+  /** What was not judged yet may be now: a key arrived, or the account's pins. */
+  onJudge(fn) {
+    this.judgeListeners.add(fn);
+    return () => this.judgeListeners.delete(fn);
+  }
+
+  judge() {
+    for (const fn of this.judgeListeners) fn();
+  }
+
+  /** An envelope's signature against the signing key this device holds for its sender: { signed, waits } (see unwrap). */
   async check(from, sig) {
+    const says = (signed, waits = false) => ({ signed, waits });
     if (from === this.pk) {
       // my own copy, or a note to myself: this secret's signing key, or one of a secret this device held before
-      if (!sig) return this.root ? false : null;
+      if (!sig) return says(this.root ? false : null);
       const mine = [await this.mySigner(), ...(await this.oldSigners())].find((k) => k?.sid === sig.s);
-      if (!mine) return null; // another device of mine, with another second secret
+      if (!mine) return says(null); // another device of mine, with another second secret
       if (!(await verifyEnvelope(sig, mine.publicKey))) throw badSignature();
-      return true;
+      return says(true);
     }
-    let entry = this.keys.get(from);
-    if (!entry && sig) {
-      await this.keyOf(from).catch(() => null); // someone who signs has a key event: the relays are asked for it once
-      entry = this.keys.get(from);
+    // someone who signs has a key event: the relays are asked for it once
+    if (!this.keys.get(from) && sig) await this.keyOf(from, { incoming: true }).catch(() => null);
+    const entry = this.keys.get(from);
+    if (!entry?.sid) {
+      // a friend whose signing key is pinned signs: an envelope without a signature is not theirs for certain, and one
+      // with a signature is judged once their key is here
+      if (!this.pinOf(from)) return says(null);
+      if (sig) this.unsure.add(from);
+      return says(false, Boolean(sig));
     }
-    if (!entry?.sid) return null;
-    if (!sig) return false;
+    if (!sig) return says(false);
     const publicKey = entry.sid === sig.s ? entry.spk : (await this.earlier(entry, sig.s))?.publicKey;
-    if (!publicKey) return false; // signed with a key this device does not hold for them
+    if (!publicKey) return says(false); // signed with a key this device does not hold for them
     if (!(await verifyEnvelope(sig, publicKey))) throw badSignature();
-    return true;
+    return says(true);
   }
 
   /** An earlier signing key of a person, by its fingerprint, when the key event gone by vouches for it (checked once). */

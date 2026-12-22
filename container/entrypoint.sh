@@ -229,4 +229,4 @@ fi
     printf '\n}\n'
 } > "$out"
 # what the file says, for the log; a TURN login's password stays out of it (logs travel further than the page)
-echo "hub.local.json: $(tr -d '\n' < "$out" | sed 's/"credential": "[^"]*"/"credential": "(hidden)"/')"
+echo "hub.local.json: $(tr -d '\n' < "$out" | sed -E 's/"credential": "([^"\\]|\\.)*"/"credential": "(hidden)"/')"

@@ -24,7 +24,7 @@ import { addressOf, isHex64, KINDS, makeAddressable, now, OPEN_SMALL, open, seal
 import { postMsg } from '../../../shared/pq.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { MARKS, markTags } from '../../../shared/social.js';
-import { fail, randomId, safeDecode } from '../../../shared/util.js';
+import { fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -83,7 +83,7 @@ export function cleanEntry(v) {
     media,
     tags,
     name: String(v.name || '').slice(0, LIMITS.name),
-    at: Number(v.at) > 0 ? Number(v.at) : 0,
+    at: writtenAt(v.at),
     label,
     ...(diary ? { diary } : {}),
     ...(step ? { step } : {}),
@@ -102,14 +102,14 @@ export function cleanDiary(v) {
     .slice(0, LIMITS.title);
   if (!title) return null;
   const cover = cleanMedia(v.cover);
-  const at = Number(v.at) > 0 ? Number(v.at) : 0;
+  const at = writtenAt(v.at);
   return {
     title,
     about: String(v.about || '').slice(0, LIMITS.about),
     ...(cover ? { cover } : {}),
     name: String(v.name || '').slice(0, LIMITS.name),
     at,
-    last: Math.max(at, Number(v.last) > 0 ? Number(v.last) : 0),
+    last: Math.max(at, writtenAt(v.last)),
     label: LABELS.includes(v.label) ? v.label : '',
     done: v.done === true,
     ...(v.pinned === true ? { pinned: true } : {}),
@@ -228,7 +228,7 @@ export class FeedData {
       .slice(0, LIMITS.comment)
       .trim();
     if (!text) return null;
-    return { address, d: address.split(':').slice(2).join(':'), id: ev.id, pubkey: ev.pubkey, text, name: String(v.name || '').slice(0, LIMITS.name), at: Number(v.at) || ev.created_at * 1000 };
+    return { address, d: address.split(':').slice(2).join(':'), id: ev.id, pubkey: ev.pubkey, text, name: String(v.name || '').slice(0, LIMITS.name), at: writtenAt(v.at) || ev.created_at * 1000 };
   }
 
   // ---- writing ----

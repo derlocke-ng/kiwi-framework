@@ -140,6 +140,10 @@ test('a TURN login goes to the page, its password not to the log', () => {
   assert.ok(r.json.includes('"credential": "s3cret-pass"'), 'the page needs it');
   assert.equal(r.stdout.includes('s3cret-pass'), false, 'the log does not');
   assert.ok(r.stdout.includes('"credential": "(hidden)"'));
+  // a quote or a backslash in the password: JSON escapes it, and nothing of it follows in the log (until 0.38.1 the rest did)
+  const quoted = runAll({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_USERNAME: 'hub', HUB_ICE_CREDENTIAL: 'half"other\\part' });
+  assert.equal(JSON.parse(quoted.json).ice[0].credential, 'half"other\\part');
+  assert.equal(/half|other|part/.test(quoted.stdout), false, quoted.stdout);
 });
 
 test('the calendar’s forwarding: limited to HUB_CALDAV_ALLOW; unset, open, and said so', () => {

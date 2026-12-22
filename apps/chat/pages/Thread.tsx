@@ -12,7 +12,7 @@ import { RING_FOR } from '../../../shared/calls.js';
 import { DirectMessages, TEXT } from '../../../shared/chat.js';
 import { QUICK, TIMERS } from '../../../shared/chatlog.js';
 import { now } from '../../../shared/events.js';
-import { relTime } from '../../../shared/i18n.js';
+import { isoTime, relTime } from '../../../shared/i18n.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog } from '../../../ui/dialogs';
 import { useIdentity, usePeople, useT } from '../../../ui/hooks';
@@ -568,7 +568,7 @@ export function Thread({
               >
                 {m.pinned ? <Icon name="pin" /> : null}
                 {m.expires ? <Icon name="timer" /> : null}
-                <time dateTime={new Date(m.at * 1000).toISOString()}>{relTime(m.at * 1000)}</time>
+                <time dateTime={isoTime(m.at * 1000)}>{relTime(m.at * 1000)}</time>
                 {m.edited ? <span className="edited">{t('chat.edited')}</span> : null}
                 {/* not signed with the sender's post-quantum key, which this device holds (shared/pq.js): sealed, or not even that */}
                 {m.nosig ? (

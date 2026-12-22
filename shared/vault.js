@@ -25,7 +25,7 @@
 // backups.
 import { scryptOffThread } from './account.js';
 import { b64url, fromB64url } from './p2p.js';
-import { fail } from './util.js';
+import { fail, readJson } from './util.js';
 
 const PARAMS = { N: 2 ** 16, r: 8, p: 1, dkLen: 32 };
 export const MIN_PASSPHRASE = 8;
@@ -182,7 +182,7 @@ export async function openItem(key, d, content) {
   if (version !== 1 && version !== 2) throw new Error('Unknown entry version');
   let plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(1, 13), additionalData: aad(d, version) }, key, u8.subarray(13)));
   if (version === 2) plain = await pipe(plain, new DecompressionStream('gzip'));
-  return JSON.parse(td.decode(plain));
+  return readJson(td.decode(plain));
 }
 
 // ---- backups ----
@@ -269,7 +269,7 @@ export async function readVault(record, key) {
   } catch {
     throw fail('vault.error.wrong', 'That is not the passphrase.');
   }
-  const body = JSON.parse(td.decode(plain));
+  const body = readJson(td.decode(plain));
   return Array.isArray(body?.items) ? body.items : [];
 }
 

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { KINDS, now, seal, sign } from '../../shared/events.js';
-import { hexToBytes } from '../../shared/nostr.mjs';
+import { getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
 import { absent, device, run, sleep, startBoard, testHub, until } from './env.mjs';
 
 const step = (s) => console.log(`• ${s}`);
@@ -444,6 +444,28 @@ export async function chatSuite(env, { app, settings, boards }) {
   const onNew = await groupMessages(N);
   assert.ok(!onNew.some((x) => x.startsWith('flood') || x.startsWith('I never')), 'and nothing slipped in');
   await N.ctx.close();
+
+  step('Sam has the relay delete all that lies where the group was: the host’s device says it again where Sam cannot reach it');
+  const left = getPublicKey(hexToBytes(kept.w));
+  const lies = await env.relayEvents([{ authors: [left] }]);
+  assert.ok(lies.length > 3, 'the old messages are there');
+  await env.relayPublish(sign({ kind: KINDS.DELETE, content: '', tags: lies.map((e) => ['e', e.id]) }, kept.w));
+  assert.equal((await env.relayEvents([{ authors: [left] }])).filter((e) => e.kind !== KINDS.DELETE).length, 0, 'and gone');
+  await A.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('groups.mend.')) localStorage.removeItem(k); // another day
+  });
+  await A.reload();
+  await until(async () => (await env.relayEvents([{ kinds: [KINDS.GROUP_PAST] }])).length > 0, 'said again', 40000);
+  const N2 = await dev('N2');
+  await N2.goto(SETTINGS);
+  await N2.evaluate((id) => localStorage.setItem('wjs.identity', id), await B.evaluate(() => localStorage.getItem('wjs.identity')));
+  await open(N2, '#/groups');
+  await until(async () => (await texts(N2, '#groupList .conv-name')).includes('Crew'), 'the group on yet another new device', 40000);
+  await N2.click('#groupList .conv');
+  await until(async () => (await groupMessages(N2)).filter((x) => ['hello crew', 'hi all', 'just us again'].includes(x)).length === 3, 'the old messages are there all the same', 40000);
+  assert.ok(!(await groupMessages(N2)).some((x) => x.startsWith('flood') || x.startsWith('I never')), 'and nothing slipped in');
+  await N2.ctx.close();
+  await A.waitForSelector('#groupComposer textarea');
 
   step('files: A sends B a photo while B is away, sealed on A’s media server; B sees and saves it later; a file in the group too');
   const groupA = await A.evaluate(() => location.hash);

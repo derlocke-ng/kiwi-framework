@@ -6,7 +6,7 @@
 // in is the vault's entry shape; the vault cleans it (shared/vaultstore.js).
 import { cleanEntry, parseMigration, parseOtpauth } from '../../../shared/totp.js';
 import { fromAuthenticator } from '../../../shared/vaultstore.js';
-import { fail } from '../../../shared/util.js';
+import { fail, readJson } from '../../../shared/util.js';
 import { EXPORT_TYPE } from './export.js';
 
 /** RFC 4180 rows: quoted fields with commas, quotes and line breaks; CRLF or LF; a byte-order mark dropped. */
@@ -205,7 +205,7 @@ export function importFile(text, name = '') {
   if (s.startsWith('{')) {
     let json;
     try {
-      json = JSON.parse(s);
+      json = readJson(s);
     } catch {
       return null;
     }

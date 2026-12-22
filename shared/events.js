@@ -3,7 +3,7 @@
 // event content.
 
 import { finalizeEvent, hexToBytes, bytesToHex, sha256, hkdf, isAddressableKind, isReplaceableKind, isEphemeralKind } from './nostr.mjs';
-import { bytesToB64url, b64urlToBytes } from './util.js';
+import { bytesToB64url, b64urlToBytes, readJson } from './util.js';
 
 export const KINDS = {
   // Addressable (30000–39999): relays keep the newest event per author and d tag.
@@ -45,6 +45,7 @@ export const KINDS = {
   // Rumor kinds inside a gift wrap; relays never see them as such.
   CHAT_MESSAGE: 14, // NIP-17: a private message, wrapped once for each reader and once for the writer's other devices
   CHAT_FILE: 15, // NIP-17: a file message, the file encrypted on a media server, its key in the rumor (shared/files.js)
+  GROUP_PAST: 7828, // chat group: what was said at an address it has left and the relays no longer have, once more (host-signed inside, each message signed by its writer)
   GROUP_KNOCK: 7824, // to a group's host: someone with the invite link asks in ({ pub, invite, name })
   GROUP_KEYS: 7825, // to one person: a group's keys ({ pub, at?, w, k, host, name }), from the host or a member who invited them
   ROOM_INVITE: 7826, // to one person: come to a live room ({ secret, name }); accepted in the chat, never a link
@@ -227,7 +228,7 @@ export async function open(keyBytes, payload, { max = OPEN_MAX } = {}) {
   let plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(1, 13), additionalData: new Uint8Array([version]) }, await aesKey(keyBytes, 'decrypt'), u8.subarray(13)));
   if (version === 2) plain = await inflate(plain, max);
   else if (plain.length > max) throw tooLarge();
-  return JSON.parse(td.decode(plain));
+  return readJson(td.decode(plain)); // sealed by whoever holds the key: read as data (shared/util.js)
 }
 
 /** A 32-byte key derived from a secret (hex) for one purpose. */

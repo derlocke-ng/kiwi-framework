@@ -49,6 +49,10 @@
 // by the host. Who comes and goes, and what the host says of the group, names the address it is said at (`at`, beside
 // `h`): a member cannot copy an old join or an old word of the host's from one address to the next.
 //
+// Whoever has gone still holds the old address's secret and can have the relays delete what lies there. So a device
+// of the host's looks once a day whether it is still there, and says what is not once more where the group is now
+// (GROUP_PAST: the members' own signed messages, many in one event), where they cannot reach it (mend, 0.38.1).
+//
 // Reactions, edits, pins and deletions (0.30, shared/chatlog.js) are events
 // like a message to the relays (kind 7820, sealed); inside is the member's
 // event of that kind. The host's info can make messages disappear (`expire`,
@@ -67,9 +71,9 @@ import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, verifyEvent } 
 import { baseStore, whole } from './peers.js';
 import { hintQuery, hintsAllowed, readHints } from './relaylists.js';
 import { AccountSettings } from './settings.js';
-import { randomId, store } from './util.js';
+import { randomId, readJson, store } from './util.js';
 
-export const GROUP_KINDS = [KINDS.GROUP_INFO, KINDS.GROUP_MESSAGE, KINDS.GROUP_JOIN, KINDS.GROUP_LEAVE, KINDS.GROUP_KICK, KINDS.GROUP_MOVE];
+export const GROUP_KINDS = [KINDS.GROUP_INFO, KINDS.GROUP_MESSAGE, KINDS.GROUP_JOIN, KINDS.GROUP_LEAVE, KINDS.GROUP_KICK, KINDS.GROUP_MOVE, KINDS.GROUP_PAST];
 const ROOM_INVITE_DAYS = 1; // a room invitation older than this is forgotten: the room is long empty
 const SEAL_AGAIN = 86_400; // seconds between two tries to replace a group's key that went out in a plain wrap
 /** What `kq` holds for a read key: its id, which says nothing of the key. */
@@ -100,6 +104,11 @@ const MAX_HELD = 200; // messages kept back until their writer is seen to be in
 const DROP_WITHIN = 600; // seconds before a move from which on what someone gone said here counts only when the host vouches for it
 const ASK_AFTER = 5000; // ms a member waits for the keys after seeing that the group moved, before asking the host
 const ASK_AGAIN = 6 * 3600; // seconds between two such questions
+const MEND_AGAIN = 86_400; // seconds between two looks of a host's device at whether the relays still have an old address's events
+const MEND_ASK = 80; // of those events asked for in one look: the host's words and the newest first, then any
+const MEND_SIZE = 32_000; // characters of messages in one GROUP_PAST
+const MEND_MOST = 40; // GROUP_PAST events in one look; the rest on another day
+const MAX_CARRIED_IN = 500; // messages taken out of one GROUP_PAST
 const TEND_AFTER = 800; // ms a group of mine has to be quiet before it is looked at for a new key (what a relay hands over after an absence comes in a burst: the joins with the leaves)
 
 /** The invite link: where the group lives, who hosts it, the token that opens the door, its name to show, and where its events are (hints). */
@@ -158,6 +167,7 @@ export class Groups {
     this.backing = Promise.resolve();
     this.backKey = `groups.past.${this.pk.slice(0, 16)}`; // per old address: gone through, and how often its events were asked for
     this.askedKey = `groups.asked.${this.pk.slice(0, 16)}`; // per old address: when I asked the host for the new keys
+    this.mendKey = `groups.mend.${this.pk.slice(0, 16)}`; // per group of mine: when its old addresses were looked at, and the address by which all of it had been said again
     this.askAfter = ASK_AFTER;
     this.state = new Map(); // pub -> { at, name, host, closed, open, infoAt, members: Map(pk -> { name, since, left }) }
     this.seenKey = `groups.seen.${this.pk.slice(0, 16)}`;
@@ -358,7 +368,7 @@ export class Groups {
       // first (whoever holds the group's secret chooses the outer events' times, and so the order by time). The
       // addresses it has left come after, the last one first: the host's list for each is at the one after it
       for (const address of [addrOf(g), ...(g.past || []).filter((a) => a !== addrOf(g))])
-        for (const ev of inOrder(await db.query([{ kinds: GROUP_KINDS, authors: [address] }], g.network || 'hub'))) await this.handle(ev, { replay: true });
+        for (const ev of inOrder(await db.query([{ kinds: GROUP_KINDS, authors: [address] }], g.network || 'hub'))) await this.handle(ev, { replay: true }).catch(() => {}); // one event that cannot be handled keeps no other from being
     }
     // one subscription per network: a group's events are asked for, and healed, on its own network alone
     const byNetwork = new Map();
@@ -540,7 +550,8 @@ export class Groups {
     const exp = expiryOf(ev); // a disappearing message: gone when it says, whatever the relay still holds
     if (exp && exp <= now()) return this.markSeen(ev.id);
     const opened = await this.unseal(g, ev.content);
-    if (!opened && !here) return; // a key from before my time, or one still to come
+    // a key from before my time, or one still to come: not marked seen, the key may arrive after the event
+    if (!opened && (!here || ev.kind === KINDS.GROUP_PAST)) return;
     const inner = opened?.inner;
     // inside a message's seal, the member's event: a message, or a change to one (a reaction, an edit, a pin, a deletion)
     const kindOk = inner && (inner.kind === ev.kind || (ev.kind === KINDS.GROUP_MESSAGE && (CHANGE_KINDS.includes(inner.kind) || inner.kind === KINDS.CHAT_CALL)));
@@ -554,13 +565,14 @@ export class Groups {
     // where it was said: only what someone wrote is said again at the next address (sayAgain), by the writer
     const place = inner.tags.find((t) => t[0] === 'at')?.[1] ?? pub;
     if (ev.kind !== KINDS.GROUP_MESSAGE && place !== ev.pubkey) return this.markSeen(ev.id);
-    const hostOnly = ev.kind === KINDS.GROUP_INFO || ev.kind === KINDS.GROUP_KICK || ev.kind === KINDS.GROUP_MOVE;
+    const hostOnly = ev.kind === KINDS.GROUP_INFO || ev.kind === KINDS.GROUP_KICK || ev.kind === KINDS.GROUP_MOVE || ev.kind === KINDS.GROUP_PAST;
     if (hostOnly && named === undefined && (g.bound || g.at)) return this.markSeen(ev.id);
     if (hostOnly && named !== undefined && inner.pubkey === g.host && !g.bound) this.update(pub, { bound: true }).catch(() => {});
     // of an address left behind: what was said there, and the names people went by; who is in is the present one's to say
     if (!here && ev.kind !== KINDS.GROUP_MESSAGE) {
       if (ev.kind === KINDS.GROUP_JOIN && !st.names.has(inner.pubkey)) st.names.set(inner.pubkey, String(parse(inner.content).name || '').slice(0, NAME));
       if (ev.kind === KINDS.GROUP_MOVE && inner.pubkey === g.host) this.moved(g, st, opened.kid, parse(inner.content), false, inner.created_at);
+      if (ev.kind === KINDS.GROUP_PAST && inner.pubkey === g.host) await this.carried(g, st, ev.id, parse(inner.content), here);
       return this.markSeen(ev.id);
     }
     // what others say waits until the relays have answered about the group: who is in comes first (a removal the relay
@@ -646,6 +658,10 @@ export class Groups {
       }
       else if (after && !this.isHost(pub) && this.keyAge(g, after) === Infinity) this.askSoon(pub, after); // new keys are on their way to me; if they get lost, I ask
       else if (this.isHost(pub)) this.tendSoon(pub); // a removal whose new key never went out (the page went away in between)
+    } else if (ev.kind === KINDS.GROUP_PAST) {
+      if (inner.pubkey !== g.host) return this.markSeen(ev.id);
+      st.good.add(ev.id);
+      await this.carried(g, st, ev.id, body, here);
     } else if (ev.kind === KINDS.GROUP_MESSAGE && inner.kind === KINDS.CHAT_CALL) {
       // a call in the group: its line; ringing only for what happens while the page is open
       if (this.isBlocked(inner.pubkey)) return this.markSeen(ev.id);
@@ -654,40 +670,61 @@ export class Groups {
         const merged = await this.net.db.putCall(line);
         if (!replay) this.inbox.callArrived?.(merged);
       }
-    } else if (ev.kind === KINDS.GROUP_MESSAGE && inner.kind !== KINDS.GROUP_MESSAGE) {
-      if (this.isBlocked(inner.pubkey)) return this.markSeen(ev.id);
-      const ms = Math.min(999, Math.max(0, Number(inner.tags.find((x) => x[0] === 'ms')?.[1]) || 0));
-      const change = changeOf(inner, { conv: pub, from: inner.pubkey, t: inner.created_at * 1000 + ms });
-      if (change) await this.net.db.putChange({ ...change, seq: Date.now(), ...(exp ? { expires: exp } : {}) });
-    } else if (ev.kind === KINDS.GROUP_MESSAGE) {
-      if (this.isBlocked(inner.pubkey)) return this.markSeen(ev.id);
-      const ms = Math.min(999, Math.max(0, Number(inner.tags.find((x) => x[0] === 'ms')?.[1]) || 0));
-      const reply = replyOf(inner);
-      // a file: NIP-17's file tags on the inner event, its URL as the content (shared/files.js)
-      const file = inner.tags.some((x) => x[0] === 'decryption-key') ? fileFromRumor(inner) : null;
-      const message = {
-        id: inner.id,
-        conv: pub,
-        group: true,
-        ...(file ? { file } : {}),
-        from: inner.pubkey,
-        name: nameNow,
-        at: inner.created_at,
-        t: inner.created_at * 1000 + ms,
-        seq: Date.now(),
-        text: file ? '' : String(inner.content || '').slice(0, TEXT),
-        ...(reply ? { reply } : {}),
-        ...(exp ? { expires: exp } : {}),
-        wrap: ev.id,
-      };
-      if (!(await this.net.db.hasMessage(message.id))) {
-        await this.net.db.putMessage(message);
-        // announced when it is news: not what a relay hands a device that has just joined or signed in
-        if (this.ready && inner.pubkey !== this.pk && isNews(message.at)) for (const fn of this.messageListeners) fn({ ...message, groupName: st.name });
-      }
-    }
+    } else if (ev.kind === KINDS.GROUP_MESSAGE) await this.said(pub, st, inner, { wrap: ev.id, name: nameNow, exp });
     this.markSeen(ev.id);
     this.emit();
+  }
+
+  /** What a member said, into the store: a message, or a change to one. `wrap`: the event it came in; `exp`: when it goes. */
+  async said(pub, st, inner, { wrap, name, exp = 0 }) {
+    if (this.isBlocked(inner.pubkey)) return;
+    const ms = Math.min(999, Math.max(0, Number(inner.tags.find((x) => x[0] === 'ms')?.[1]) || 0));
+    if (inner.kind !== KINDS.GROUP_MESSAGE) {
+      const change = changeOf(inner, { conv: pub, from: inner.pubkey, t: inner.created_at * 1000 + ms });
+      if (change) await this.net.db.putChange({ ...change, seq: Date.now(), ...(exp ? { expires: exp } : {}) });
+      return;
+    }
+    const reply = replyOf(inner);
+    // a file: NIP-17's file tags on the inner event, its URL as the content (shared/files.js)
+    const file = inner.tags.some((x) => x[0] === 'decryption-key') ? fileFromRumor(inner) : null;
+    const message = {
+      id: inner.id,
+      conv: pub,
+      group: true,
+      ...(file ? { file } : {}),
+      from: inner.pubkey,
+      name,
+      at: inner.created_at,
+      t: inner.created_at * 1000 + ms,
+      seq: Date.now(),
+      text: file ? '' : String(inner.content || '').slice(0, TEXT),
+      ...(reply ? { reply } : {}),
+      ...(exp ? { expires: exp } : {}),
+      wrap,
+    };
+    if (await this.net.db.hasMessage(message.id)) return;
+    await this.net.db.putMessage(message);
+    // announced when it is news: not what a relay hands a device that has just joined or signed in
+    if (this.ready && inner.pubkey !== this.pk && isNews(message.at)) for (const fn of this.messageListeners) fn({ ...message, groupName: st.name });
+  }
+
+  /**
+   * What the host says once more of an address the group has left (GROUP_PAST): messages and changes as their writers
+   * signed them. The host vouches that they were said in time, as its list does; it cannot say anything for anyone.
+   */
+  async carried(g, st, wrap, body, here) {
+    const names = body.names && typeof body.names === 'object' ? body.names : {};
+    for (const inner of (Array.isArray(body.events) ? body.events : []).slice(0, MAX_CARRIED_IN)) {
+      if (!inner || !isHex64(inner.id) || !isHex64(inner.pubkey) || !(inner.kind === KINDS.GROUP_MESSAGE || CHANGE_KINDS.includes(inner.kind))) continue;
+      if (!st.names.has(inner.pubkey) && names[inner.pubkey]) st.names.set(inner.pubkey, String(names[inner.pubkey]).slice(0, NAME));
+      // most of the time this device has it: what the store holds is asked for, not what was seen once
+      if (!(await (inner.kind === KINDS.GROUP_MESSAGE ? this.net.db.hasMessage(inner.id) : this.net.db.hasChange(g.pub, inner.id)))) {
+        if (!verifyEvent(inner) || inner.created_at > now() + AHEAD || expiryOf(inner)) continue;
+        if ((inner.tags.find((t) => t[0] === 'h')?.[1] ?? g.pub) !== g.pub) continue;
+        await this.said(g.pub, st, inner, { wrap, name: st.members.get(inner.pubkey)?.name || st.names.get(inner.pubkey) || '' });
+      }
+      if (here) st.inners.add(inner.id);
+    }
   }
 
   /**
@@ -843,14 +880,15 @@ export class Groups {
 
   /**
    * An event signed by me, sealed with the group's current read key, signed by the group. `inner`: the kind of my
-   * event inside when it is not the outer one (a change inside a message); `expires`: when it goes (NIP-40, inside and out).
+   * event inside when it is not the outer one (a change inside a message); `expires`: when it goes (NIP-40, inside and out);
+   * `key`: another of the group's read keys, for what only those who were in then may read.
    */
-  async publish(g, kind, content, { tags = [], addressable = false, inner: innerKind = kind, expires = 0 } = {}) {
+  async publish(g, kind, content, { tags = [], addressable = false, inner: innerKind = kind, expires = 0, key = g.k } = {}) {
     const exp = expires ? [['expiration', String(expires)]] : [];
     // names its group (0.35), and all but what people write the address too (0.38)
     const place = kind === KINDS.GROUP_MESSAGE ? [] : [['at', addrOf(g)]];
     const inner = sign({ kind: innerKind, content, tags: [['h', g.pub], ...place, ...tags, ...exp] }, this.sk);
-    const sealed = await seal(hexToBytes(g.k), inner);
+    const sealed = await seal(hexToBytes(key), inner);
     await this.send(g, addressable ? makeAddressable(kind, INFO_D, sealed, g.w) : sign({ kind, content: sealed, tags: exp }, g.w));
     return inner;
   }
@@ -1341,6 +1379,99 @@ export class Groups {
       await this.update(pub, { bound: true });
     }
     await this.sealKey(pub);
+    await this.mend(pub);
+  }
+
+  /**
+   * Are the messages of the addresses this group has left still on the relays? Whoever has gone holds those addresses'
+   * secrets and can have them deleted there, and some relays forget by themselves; a device that signs in later would
+   * not get them. A host's device that has them asks for a few, and when one is gone from every relay it says all that
+   * is only there once more at the present address, each message sealed with the read key it had been sealed with:
+   * someone let in later was never given that one, and reads no more than before. A relay's silence is no answer: only
+   * one that hands over the host's word at the present address, asked for along with them, counts as having looked.
+   */
+  async mend(pub) {
+    const g = this.entry(pub);
+    const st = this.state.get(pub);
+    const pool = whole(this.net.pool);
+    if (this.stopped || !g || !st || g.host !== this.pk || st.closed || !g.past?.length || !pool.fetchFrom) return;
+    const notes = store.get(this.mendKey, {}) || {};
+    const note = notes[pub.slice(0, 16)] || {};
+    if (note.all === st.at.slice(0, 16) || now() - (Number(note.at) || 0) < MEND_AGAIN) return;
+    const remember = (more) => store.set(this.mendKey, { ...(store.get(this.mendKey, {}) || {}), [pub.slice(0, 16)]: { at: now(), ...more } });
+    await this.backing; // what this device lacks of them is fetched first
+    const db = baseStore(this.net.db);
+    const past = [];
+    for (const from of g.past) if (from !== st.at) past.push(...(await db.byAuthor(from)).filter((ev) => st.listed.has(ev.id)));
+    const control = [...st.words][0];
+    if (!past.length || !control) return;
+    past.sort((a, b) => b.created_at - a.created_at);
+    const words = past.filter((ev) => ev.kind === KINDS.GROUP_MOVE);
+    const rest = past.filter((ev) => ev.kind !== KINDS.GROUP_MOVE);
+    const some = [...words.slice(0, MEND_ASK / 4), ...rest.slice(0, MEND_ASK / 4)];
+    for (const ev of rest.slice(MEND_ASK / 4).sort(() => Math.random() - 0.5)) {
+      if (some.length >= MEND_ASK) break;
+      some.push(ev);
+    }
+    const there = new Set();
+    let answered = 0;
+    for (const url of pool.urlsOf(g.network || 'hub')) {
+      const got = await pool.fetchFrom(url, [{ ids: [control, ...some.map((ev) => ev.id)] }]).catch(() => []);
+      if (!got.some((ev) => ev.id === control)) continue;
+      answered++;
+      for (const ev of got) there.add(ev.id);
+    }
+    if (!answered || this.stopped) return; // nobody to ask: on another page
+    if (some.every((ev) => there.has(ev.id))) return void remember({});
+    // together what was sealed with one key, the newest first
+    const batches = [];
+    const packed = new Set(); // one may lie at two of the old addresses: where it was said, and where it was said again
+    let more = false;
+    for (const ev of rest) {
+      const { key, events } = await this.toCarry(pub, st, ev);
+      for (const inner of events) {
+        if (packed.has(inner.id)) continue;
+        const n = JSON.stringify(inner).length;
+        let batch = batches.findLast((x) => x.key === key);
+        if (!batch || batch.size + n > MEND_SIZE) {
+          if (batches.length === MEND_MOST) {
+            more = true;
+            break;
+          }
+          batch = { key, size: 0, events: [] };
+          batches.push(batch);
+        }
+        batch.events.push(inner);
+        packed.add(inner.id);
+        batch.size += n;
+      }
+      if (more) break;
+    }
+    for (const { key, events } of batches) {
+      if (this.stopped || !this.entry(pub) || addrOf(this.entry(pub)) !== st.at) return; // gone, or moved on meanwhile
+      const names = Object.fromEntries([...new Set(events.map((e) => e.pubkey))].map((pk) => [pk, st.members.get(pk)?.name || st.names.get(pk) || '']));
+      await this.publish(this.entry(pub), KINDS.GROUP_PAST, JSON.stringify({ names, events }), { key });
+    }
+    if (!this.stopped) remember(more ? {} : { all: st.at.slice(0, 16) });
+  }
+
+  /**
+   * What of an old address's event is to be said again, and the read key it was sealed with: nothing that has been,
+   * that was deleted, or that goes by itself; of calls, nothing.
+   */
+  async toCarry(pub, st, ev) {
+    const g = this.entry(pub);
+    const opened = g && !expiryOf(ev) ? await this.unseal(g, ev.content) : null;
+    const inner = opened?.inner;
+    const out = [];
+    if (!inner) return { key: '', events: out };
+    const events = ev.kind === KINDS.GROUP_PAST ? (inner.pubkey === g.host && parse(inner.content).events) || [] : ev.kind === KINDS.GROUP_MESSAGE ? [inner] : [];
+    for (const e of events) {
+      if (!e || !isHex64(e.id) || st.inners.has(e.id) || !(e.kind === KINDS.GROUP_MESSAGE || CHANGE_KINDS.includes(e.kind)) || !verifyEvent(e) || expiryOf(e)) continue;
+      if (e.kind === KINDS.GROUP_MESSAGE && (await this.net.db.getMessage(e.id))?.deleted) continue;
+      out.push(e);
+    }
+    return { key: [g.k, ...(g.keys || [])].find((k) => keyId(hexToBytes(k)) === opened.kid), events: out };
   }
 
   /**
@@ -1561,7 +1692,7 @@ export class Groups {
 
 function parse(json) {
   try {
-    return JSON.parse(json || '{}') || {};
+    return readJson(json || '{}') || {};
   } catch {
     return {};
   }
