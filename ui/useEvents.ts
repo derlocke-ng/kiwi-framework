@@ -83,18 +83,28 @@ export function useEvents({ filters, pageSize = 20, accept, hideBlocked = true }
     const offStore = net.db.subscribe((ev: NostrEvent) => {
       if (matchFilters(filters, ev) && add(ev)) bump();
     });
-    // 3. the relays: the newest page, then live
-    const done = () => {
+    // 3. the relays: the newest page, then live. Whether there is more is what the relay sent, not what is stored by
+    // then: storing is asynchronous, and on a busy device the page was not stored 50 ms after the relay's answer, so
+    // the feed said "that's everything" after its first page (the widgets suite, once under load). Only the relay's own
+    // answer says so: the fallback timer stops "loading" and nothing else.
+    let got = 0;
+    const done = (relaySaid: boolean) => {
       if (answered || !alive) return;
       answered = true;
       setLoading(false);
-      if (store.current.size < pageSize && net.pool.online) setReachedEnd(true);
+      if (relaySaid && got < pageSize && net.pool.online) setReachedEnd(true);
     };
     const sub = net.pool.subscribe(
       filters.map((f) => ({ limit: pageSize, ...f })),
-      { onevent: (ev: NostrEvent) => net.db.put(ev), oneose: () => setTimeout(done, 50) },
+      {
+        onevent: (ev: NostrEvent) => {
+          if (!answered) got++;
+          net.db.put(ev);
+        },
+        oneose: () => setTimeout(() => done(true), 50),
+      },
     );
-    const timer = setTimeout(done, FIRST_ANSWER);
+    const timer = setTimeout(() => done(false), FIRST_ANSWER);
     return () => {
       alive = false;
       clearTimeout(timer);

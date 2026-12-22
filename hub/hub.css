@@ -647,22 +647,13 @@ select:focus-visible {
   font-weight: 600;
 }
 
-.pin-mine {
-  margin: 0.5rem 0 0.75rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-
 .pin-label {
   display: block;
   font-size: 0.85rem;
   color: var(--muted);
 }
 
-.pin-mine code,
-.pin-list .pin-sid {
+.pin-list .pin-code {
   display: block;
   width: fit-content;
   max-width: 100%;
@@ -671,11 +662,6 @@ select:focus-visible {
   word-spacing: 0.15em;
   background: none;
   padding: 0;
-}
-
-.pin-heading {
-  margin: 0.5rem 0 0.25rem;
-  font-size: 0.95rem;
 }
 
 .pin-rows {

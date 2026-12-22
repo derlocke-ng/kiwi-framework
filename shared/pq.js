@@ -83,14 +83,24 @@ const load = () => {
   return lib;
 };
 
-/**
- * A signing key's fingerprint as people read it aloud to compare: the first 128 bits of its SHA-256, in groups of
- * four. Two people who see the same groups on their screens have the same key pinned (Settings, People).
- */
+/** The first 128 bits of a hex digest, in groups of four, as people read them aloud. */
 export function readableKey(sid) {
   return String(sid || '')
     .slice(0, 32)
     .replace(/(.{4})(?=.)/g, '$1 ');
+}
+
+/**
+ * The code two people compare (Settings, People): one per pair, made from both signing keys in an order that does not
+ * depend on who looks, so both see the same groups. The same code on both phones means each has pinned the other's
+ * real key; a different one means a key in between. One code to read instead of two keys (the first form showed "your
+ * key" and "their key", and two keys with one name read as a mistake).
+ * @param {string} mine  my signing key's fingerprint (`sid`)
+ * @param {string} theirs  the one pinned for them
+ */
+export function pairCode(mine, theirs) {
+  const [a, b] = [String(mine), String(theirs)].sort();
+  return readableKey(bytesToHex(sha256(te.encode(`wjs/pq/pair/v1|${a}|${b}`))));
 }
 
 /** A note from someone who signs, without their signature, on a hub that reads such notes only signed (`strict`). */

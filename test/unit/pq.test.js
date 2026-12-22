@@ -33,6 +33,7 @@ const {
   keyFromEvent,
   openEnvelope,
   predecessor,
+  pairCode,
   readableKey,
   sealEnvelope,
   selfSigned,
@@ -725,6 +726,9 @@ test('the list of pins: whose key, which, since when, whether they seal to me; a
     { pk: cy.pk, sid: sc, at: 100, seals: false, changed: false },
   ]);
   assert.equal(readableKey(sb), sb.slice(0, 32).match(/.{4}/g).join(' '), 'eight groups of four, to read aloud');
+  assert.equal(pairCode(sb, sc), pairCode(sc, sb), 'one code for a pair, whoever looks');
+  assert.notEqual(pairCode(sb, sc), pairCode(sb, sb), 'another key, another code');
+  assert.match(pairCode(sb, sc), /^([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
   await assert.rejects(A.pq.unpin(bea.pk), (err) => err.code === 'pq.friendPin', 'a friend’s pin is what keeps a forged key out');
   await A.pq.unpin(cy.pk);
   assert.equal(pins.data[`pin:${cy.pk}`], undefined);

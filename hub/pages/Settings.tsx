@@ -9,7 +9,7 @@ import { DISTRIBUTION } from '../../shared/distribution.js';
 import { fingerprint, isHex64 } from '../../shared/events.js';
 import { currentLanguage, fmtDateTime, LANGUAGES, relTime, tErr } from '../../shared/i18n.js';
 import { CORES_KEY, cores, hardwareCores } from '../../shared/pow.js';
-import { readableKey } from '../../shared/pq.js';
+import { pairCode } from '../../shared/pq.js';
 import { defaultRelays, normalizeRelayUrl, relaysLocked, savedRelays, saveRelays } from '../../shared/relays.js';
 import { SPACES } from '../../shared/spaces.js';
 import { ACCENTS, accent, theme } from '../../shared/theme.js';
@@ -402,12 +402,11 @@ function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
           <Icon name="shield-check" /> {t('pq.strict')}
         </p>
       ) : null}
-      {/* mine first, in a box of its own: the one people read aloud to their friends */}
-      <div className="pin-mine" id="mySigningKey">
-        <span className="pin-label">{t('pq.pins.mine')}</span>
-        {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted small">{t('pq.pins.mineNone')}</span>}
-      </div>
-      <h4 className="pin-heading">{t('pq.pins.theirs')}</h4>
+      {mine ? null : (
+        <p className="muted small" id="pinCodeNone">
+          {t('pq.pins.codeNone')}
+        </p>
+      )}
       <ul className="pin-rows">
         {pins.length ? (
           pins.map((p) => {
@@ -417,12 +416,14 @@ function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
                 <div className="pin-who">
                   <b>{nameOf(p.pk) || t('pq.pins.unnamed')}</b> <span className="muted small">{fingerprint(p.pk)}</span>
                 </div>
-                <div className="pin-key">
-                  <span className="pin-label">{t('pq.pins.theirKey')}</span>
-                  <code className="pin-sid">{readableKey(p.sid)}</code>
-                </div>
+                {mine ? (
+                  <div className="pin-key">
+                    <span className="pin-label">{t('pq.pins.code')}</span>
+                    <code className="pin-code">{pairCode(mine, p.sid)}</code>
+                  </div>
+                ) : null}
                 <span className="muted small">
-                  {t('pq.pins.since', { when: relTime(p.at * 1000) })} · {t(p.seals ? 'pq.pins.seals' : 'pq.pins.noSeals')}
+                  {t('pq.pins.since', { when: relTime(p.at * 1000) })}
                   {friend ? '' : ` · ${t('pq.pins.notFriend')}`}
                 </span>
                 {p.changed ? (

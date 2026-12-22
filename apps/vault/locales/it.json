@@ -140,7 +140,7 @@
   "pw.settings.importText": "L’importazione accetta un backup della cassaforte (con la sua frase segreta), un’esportazione non cifrata di Bitwarden (JSON o CSV), KeePass (XML) o KeePassXC, il CSV di Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane o Proton Pass, o un elenco di link otpauth://. Ciò che c’è già viene saltato.",
   "pw.settings.exportJson": "Esporta come JSON",
   "pw.settings.exportCsv": "Esporta come CSV",
-  "pw.settings.exportBitwarden": "Esporta per Bitwarden (JSON, tutto)",
+  "pw.settings.exportBitwarden": "Esporta per Bitwarden (tutto)",
   "pw.import.encrypted": "Questa esportazione è cifrata: esportala da Bitwarden come JSON non cifrato.",
   "pw.how.1": "Ogni voce è un evento a sé sui tuoi relay, sigillato con la chiave della cassaforte; i relay vedono quante voci hai e quando cambiano, nient’altro.",
   "pw.how.2": "Una pagina web non può compilare i moduli di altri siti (serve un’estensione del browser): copia nome utente e password, o apri il sito dalla voce.",
