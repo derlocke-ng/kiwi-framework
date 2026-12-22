@@ -12,7 +12,7 @@ described here beyond what the released docs already say.
 | # | finding | verdict | where |
 |---|---|---|---|
 | 1 | offline password guessing on account entries | confirmed (the docs said the entry could not be found; it can, by the author's npub) | 0.35.0: a password needs 50 bits by `shared/strength.js` and must not contain the username, a sign-in with a weaker one is told so, and the docs say how the entry is found. A server-assisted login (augmented PAKE) is not built: it needs a server, which a community hub does not have; noted for a company hub's own option (`docs/architecture.md`, account recovery) |
-| 2 | a pinned contact accepted in a classical wrap | confirmed | 0.34.3: such a message is read and marked; an unsigned change, friend removal or share from a pinned friend is refused. 0.34.4: that refusal waits until the friend has sealed and signed to this account once (pinning is one-sided). A hub may refuse all of it: `HUB_REQUIRE_SIGNED`, coming in 0.36.0 |
+| 2 | a pinned contact accepted in a classical wrap | confirmed | 0.34.3: such a message is read and marked; an unsigned change, friend removal or share from a pinned friend is refused. 0.34.4: that refusal waits until the friend has sealed and signed to this account once (pinning is one-sided). 0.36.0: a hub may refuse all of it, `HUB_REQUIRE_SIGNED` |
 | 3 | group events moved between groups | confirmed | 0.35.0: every inner event names its group (`h`); once a host's tagged info or kick is seen, untagged ones are refused |
 | 4 | removed members keep write authority | confirmed | 0.35.0: a kick names the next key (`after`); what a removed member writes after the kick is dropped. Not done: a removed member dating a message before the kick, or flooding, needs a group key that moves (a new address); written down as such |
 | 5 | a future-dated join survives a kick | confirmed | 0.35.0: a join after a kick counts only when sealed with the key made after it; inner events dated more than ten minutes ahead wait |
@@ -66,7 +66,9 @@ relays; a wrong one and an expired one are refused. Chromium, set to use only re
 A call through TURN may drop once its login has run out, so the module's default lifetime should be longer than the
 calls people make. An hour is short for a long video call.
 
-## Coming
+## For the hub module: `HUB_REQUIRE_SIGNED` (kiwi-framework 0.36.0)
 
-kiwi-framework 0.36.0 brings `HUB_REQUIRE_SIGNED` (`true`: notes from people who sign are read only when signed). The
-hub module can pass it once that is released.
+`HUB_REQUIRE_SIGNED=true` writes `"requireSigned": true` into the policy of `hub.local.json`. On such a hub a note from
+someone who signs with a post-quantum key is read only when it comes signed; an unsigned one is dropped instead of
+marked. It is meant for a hub whose people have all updated to 0.34 or later on every device, so it should be off by
+default and named as such in the module. A first note from someone who has not found the reader's key yet is still read.
