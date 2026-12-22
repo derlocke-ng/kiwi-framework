@@ -15,6 +15,8 @@
 //   policy.registerPow  bits of proof of work on a new account entry (a members' relay takes it as the sign-up)
 //   policy.requireSigned  true or false: notes from people who sign are read only when signed (shared/pq.js)
 //   caldav              the calendar server offered: '' (none), a path on the hub (/remote.php/dav/) or an http(s) address
+//   standing            whose likes and reports count: { space, days, posts } (an account a moderator first saw in
+//                       that feed space so many days ago, with so many posts there; shared/standing.js)
 //   mounts[].sellers    a market's rule for who sells: { space, posts, likes } (posts in that feed space, each
 //                       liked by that many other people), else a moderator's approval; posts: 0 for approval only
 
@@ -71,6 +73,12 @@ export function checkDistribution(config) {
     const count = (v) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= 100);
     if (!r || typeof r !== 'object' || !count(r.posts) || !count(r.likes)) problems.push(`mount "${m.id}": sellers is { space, posts, likes }, posts and likes whole numbers from 0 to 100`);
     else if (r.posts && !ids.has(String(r.space))) problems.push(`mount "${m.id}": sellers.space names a space the distribution does not define`);
+  }
+  if (config.standing !== undefined) {
+    const r = config.standing;
+    const whole = (v, max) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= max);
+    if (!r || typeof r !== 'object' || !whole(r.days, 3650) || !whole(r.posts, 100)) problems.push('standing is { space, days, posts }: days 0 to 3650, posts 0 to 100');
+    else if (!ids.has(String(r.space))) problems.push('standing.space names a space the distribution does not define');
   }
   return problems;
 }
