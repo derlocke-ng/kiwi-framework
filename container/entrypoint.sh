@@ -28,6 +28,10 @@
 #   HUB_ICE             STUN and TURN servers for calls in the chat, e.g. stun:turn.sh3.home:3478 turn:turn.sh3.home:3478
 #                       (only these are used then, none of the public defaults); a TURN server's login in
 #   HUB_ICE_USERNAME, HUB_ICE_CREDENTIAL  (they are in the page: give the TURN server a login for this hub alone)
+#   HUB_ICE_SECRET      instead of those: the TURN server's shared secret (coturn's static-auth-secret); nginx makes a
+#                       login for each call at /ice.json, which expires, and the secret stays out of the page
+#   HUB_ICE_TTL         how long such a login holds, in seconds (60 to 86400; 3600): a call through the TURN server
+#                       may drop once its login has run out, so longer than the calls people make
 set -eu
 root=${HUB_ROOT:-/usr/share/nginx/html}
 out="$root/hub.local.json"
@@ -35,6 +39,7 @@ out="$root/hub.local.json"
 # the calendar's way to a Nextcloud: an nginx include, or none
 confd=${HUB_NGINX_DIR:-/etc/nginx/hub.d}
 mkdir -p "$confd" 2>/dev/null || true
+rm -f "$confd/ice.js" "$confd/ice.conf" # written again below while HUB_ICE_SECRET is set
 dav="$confd/caldav.conf"
 case "${HUB_CALDAV:-}" in
     '') rm -f "$dav" ;;
@@ -101,6 +106,77 @@ bool() { # true/yes/1/on -> true, anything else -> false
     esac
 }
 
+# short-lived TURN logins (coturn's REST scheme): with HUB_ICE_SECRET, nginx answers /ice.json with a login that
+# expires after HUB_ICE_TTL seconds, made by njs for every call. The secret goes into a file only root reads (nginx's
+# master reads it when it loads its configuration), never into hub.local.json, the environment of nginx's workers or
+# the log. Without it, HUB_ICE_USERNAME and HUB_ICE_CREDENTIAL go into the page as before.
+ice_js="$confd/ice.js"
+ice_conf="$confd/ice.conf"
+main_conf=${HUB_NGINX_MAIN:-/etc/nginx/nginx.conf}
+njs=${HUB_NJS_MODULE:-/usr/lib/nginx/modules/ngx_http_js_module.so}
+ice_login=''
+if [ -n "${HUB_ICE_SECRET:-}" ]; then
+    ttl=${HUB_ICE_TTL:-3600}
+    case "$ttl" in
+        ''|*[!0-9]*) echo "HUB_ICE_TTL must be seconds, from 60 to 86400; 3600 it is" >&2; ttl=3600 ;;
+    esac
+    if [ "$ttl" -lt 60 ] || [ "$ttl" -gt 86400 ]; then echo "HUB_ICE_TTL must be from 60 to 86400 seconds; 3600 it is" >&2; ttl=3600; fi
+    if [ -z "${HUB_ICE:-}" ]; then
+        echo "HUB_ICE_SECRET is set without HUB_ICE: there is no TURN server to make logins for; ignored" >&2
+    elif [ ! -f "$njs" ]; then
+        echo "HUB_ICE_SECRET: this image has no njs module ($njs), so it cannot make TURN logins; calls go without TURN" >&2
+    else
+        case "$HUB_ICE_SECRET" in
+            *[!A-Za-z0-9+/=._~-]*) echo "HUB_ICE_SECRET may hold letters, digits and + / = . _ ~ - only; ignored, calls go without TURN" >&2 ;;
+            *)
+                if ! grep -q 'ngx_http_js_module' "$main_conf" 2>/dev/null; then
+                    # load_module belongs to the main context, which no include of the site reaches
+                    { printf 'load_module %s;\n' "$njs"; cat "$main_conf"; } > "$main_conf.hub" && cat "$main_conf.hub" > "$main_conf"
+                    rm -f "$main_conf.hub"
+                fi
+                (
+                    umask 077
+                    {
+                        printf '// container/entrypoint.sh wrote this from HUB_ICE, HUB_ICE_SECRET and HUB_ICE_TTL: a TURN login\n'
+                        printf '// for each call, which expires (coturn: use-auth-secret, static-auth-secret)\n'
+                        printf 'import crypto from "crypto";\n'
+                        printf 'const SECRET = "%s";\n' "$HUB_ICE_SECRET"
+                        printf 'const URLS = %s;\n' "$(json_list "$HUB_ICE")"
+                        printf 'const TTL = %s;\n' "$ttl"
+                        cat <<'NJS'
+function issue(r) {
+  const expiry = Math.floor(Date.now() / 1000) + TTL;
+  // the part after the colon is free in the REST scheme: one per login, so the TURN server's quota counts each call
+  const username = expiry + ':hub-' + Math.floor(Math.random() * 4294967296).toString(16);
+  const credential = crypto.createHmac('sha1', SECRET).update(username).digest('base64');
+  r.headersOut['Content-Type'] = 'application/json';
+  r.return(200, JSON.stringify({ iceServers: [{ urls: URLS, username: username, credential: credential }], ttl: TTL }));
+}
+export default { issue };
+NJS
+                    } > "$ice_js"
+                )
+                {
+                    printf '# HUB_ICE_SECRET (container/entrypoint.sh): a TURN login for each call, which expires\n'
+                    printf 'js_import hub_ice from %s;\n' "$ice_js"
+                    printf 'location = /ice.json {\n'
+                    printf '    limit_except GET { deny all; }\n'
+                    printf '    add_header Cache-Control "no-store" always;\n'
+                    printf '    add_header X-Content-Type-Options "nosniff" always;\n'
+                    printf '    add_header Referrer-Policy "no-referrer" always;\n'
+                    printf '    js_content hub_ice.issue;\n'
+                    printf '}\n'
+                } > "$ice_conf"
+                ice_login=1
+                echo "calls: a TURN login for each call from /ice.json, valid for $ttl seconds"
+                if [ -n "${HUB_ICE_USERNAME:-}${HUB_ICE_CREDENTIAL:-}" ]; then
+                    echo "HUB_ICE_USERNAME and HUB_ICE_CREDENTIAL are not used: HUB_ICE_SECRET makes the logins" >&2
+                fi
+                ;;
+        esac
+    fi
+fi
+
 {
     printf '{\n'
     sep=''
@@ -113,9 +189,13 @@ bool() { # true/yes/1/on -> true, anything else -> false
     if [ -f "$dav" ]; then printf "$sep"'  "caldav": "/remote.php/dav/"'; sep=',\n'; fi
     if [ -n "${HUB_ICE:-}" ]; then
         login=''
-        if [ -n "${HUB_ICE_USERNAME:-}" ]; then login="$login, \"username\": \"$(printf '%s' "$HUB_ICE_USERNAME" | sed 's/["\\]/\\&/g')\""; fi
-        if [ -n "${HUB_ICE_CREDENTIAL:-}" ]; then login="$login, \"credential\": \"$(printf '%s' "$HUB_ICE_CREDENTIAL" | sed 's/["\\]/\\&/g')\""; fi
+        if [ -z "$ice_login" ]; then
+            if [ -n "${HUB_ICE_USERNAME:-}" ]; then login="$login, \"username\": \"$(printf '%s' "$HUB_ICE_USERNAME" | sed 's/["\\]/\\&/g')\""; fi
+            if [ -n "${HUB_ICE_CREDENTIAL:-}" ]; then login="$login, \"credential\": \"$(printf '%s' "$HUB_ICE_CREDENTIAL" | sed 's/["\\]/\\&/g')\""; fi
+        fi
         printf "$sep"'  "ice": [{ "urls": %s%s }]' "$(json_list "$HUB_ICE")" "$login"; sep=',\n'
+        # the page asks this for a login when a call starts (shared/hubconfig.js, fetchIceLogin)
+        if [ -n "$ice_login" ]; then printf "$sep"'  "iceLogin": "ice.json"'; fi
     fi
     if [ -n "${HUB_SPACE_RELAYS:-}" ]; then
         spaces=''

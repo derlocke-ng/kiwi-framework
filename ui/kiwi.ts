@@ -24,7 +24,7 @@ import { deviceId, deviceName } from '../shared/device.js';
 import { DISTRIBUTION } from '../shared/distribution.js';
 import { isHex64, KINDS, sign } from '../shared/events.js';
 import { Groups } from '../shared/groups.js';
-import { iceList, loadHubConfig } from '../shared/hubconfig.js';
+import { fetchIceLogin, iceList, loadHubConfig } from '../shared/hubconfig.js';
 import { currentLanguage, initI18n, LANGUAGES, savedLanguage, setLanguage, t } from '../shared/i18n.js';
 import { BlockList } from '../shared/moderation.js';
 import { ICE_SERVERS } from '../shared/p2p.js';
@@ -545,6 +545,13 @@ export class Kiwi {
   iceServers(): RTCIceServer[] {
     const own = iceList((DISTRIBUTION as { ice?: unknown }).ice);
     return own?.length ? own : ICE_SERVERS;
+  }
+
+  /** The same for a call about to start: with a fresh login from the hub when it makes short-lived ones (`iceLogin`). */
+  async iceServersForCall(): Promise<RTCIceServer[]> {
+    const from = (DISTRIBUTION as { iceLogin?: string }).iceLogin;
+    const fresh = from ? await fetchIceLogin(from) : null;
+    return fresh || this.iceServers();
   }
 
   /** The media (Blossom) servers uploads go to, first choice first: the person's own list, or the hub's. */
