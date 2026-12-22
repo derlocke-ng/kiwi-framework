@@ -375,15 +375,19 @@ function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
   const [, redraw] = useState(0);
   const [mine, setMine] = useState<string | null>(null);
   useEffect(() => kiwi.pq?.onChange?.(() => redraw((n) => n + 1)), [kiwi.pq]);
+  // my signing key comes from the second secret, which can arrive while the page is open: asked again when it does
+  const root = kiwi.pq?.root;
   useEffect(() => {
     let live = true;
-    Promise.resolve(kiwi.pq?.mySigner?.())
-      .then((s: { sid?: string } | null) => live && setMine(s?.sid || null))
-      .catch(() => {});
+    if (!root) setMine(null);
+    else
+      Promise.resolve(kiwi.pq?.mySigner?.())
+        .then((s: { sid?: string } | null) => live && setMine(s?.sid || null))
+        .catch(() => {});
     return () => {
       live = false;
     };
-  }, [kiwi.pq, kiwi.pq?.root]);
+  }, [kiwi.pq, root]);
   if (!kiwi.pq) return null;
   const pins: { pk: string; sid: string; at: number; seals: boolean; changed: boolean }[] = kiwi.pq.pinList?.() || [];
   const nameOf = (pk: string) => friends.find((f) => f.pk === pk)?.name || '';
