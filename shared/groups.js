@@ -57,6 +57,9 @@ import { randomId, store } from './util.js';
 
 export const GROUP_KINDS = [KINDS.GROUP_INFO, KINDS.GROUP_MESSAGE, KINDS.GROUP_JOIN, KINDS.GROUP_LEAVE, KINDS.GROUP_KICK];
 const ROOM_INVITE_DAYS = 1; // a room invitation older than this is forgotten: the room is long empty
+const SEAL_AGAIN = 86_400; // seconds between two tries to replace a group's key that went out in a plain wrap
+/** What `kq` holds for a read key: its id, which says nothing of the key. */
+const kqOf = (k) => (typeof k === 'string' && k ? keyId(hexToBytes(k)) : null);
 const MAX_INVITES = 50;
 export const NAME = 60;
 export const TEXT = 4000;
@@ -746,13 +749,19 @@ export class Groups {
     return Boolean(this.friendCheck?.(pk));
   }
 
-  /** The group's keys to one person, with the invite token so they can pass the link on. */
-  sendKeys(toPk, g) {
+  /**
+   * The group's keys to one person, with the invite token so they can pass the link on. Resolves with how they went
+   * ({ pq }): a key of a group I host that went in a plain wrap is no longer one only envelopes carried (`kq`, tend).
+   */
+  async sendKeys(toPk, g) {
     const st = this.state.get(g.pub);
     // `n`: which key this is by the host's count, so a reader tells a new key from an old one handed over late.
     // No copy for my other devices: they have the keys from the account's settings.
     const n = Number.isInteger(g.kn) ? { n: g.kn } : {};
-    return this.inbox.sendRumor(toPk, KINDS.GROUP_KEYS, { pub: g.pub, w: g.w, k: g.k, host: g.host, name: st?.name || g.name || '', invite: g.invite || '', relays: this.relaysOf(g), ...n }, { self: false });
+    const sent = await this.inbox.sendRumor(toPk, KINDS.GROUP_KEYS, { pub: g.pub, w: g.w, k: g.k, host: g.host, name: st?.name || g.name || '', invite: g.invite || '', relays: this.relaysOf(g), ...n }, { self: false });
+    const now_ = this.entry(g.pub);
+    if (!sent?.pq && now_?.host === this.pk && now_.k === g.k && now_.kq) await this.update(g.pub, { kq: null });
+    return sent;
   }
 
   // ---- actions ----
@@ -760,7 +769,9 @@ export class Groups {
   /** Make a group: its keys, its info, me as the first member. Resolves with its pubkey. */
   async create(name, { myName, open = false } = {}) {
     const w = newKey();
-    const g = { pub: getPublicKey(hexToBytes(w)), w, k: newKey(), keys: [], host: this.pk, name: String(name).trim().slice(0, NAME), invite: randomId(), open, joined: now(), network: this.network, out: {}, outAt: 0, kn: 1, bound: true };
+    const k = newKey();
+    // kq: the present key has gone to nobody yet in a plain wrap (see tend)
+    const g = { pub: getPublicKey(hexToBytes(w)), w, k, keys: [], host: this.pk, name: String(name).trim().slice(0, NAME), invite: randomId(), open, joined: now(), network: this.network, out: {}, outAt: 0, kn: 1, bound: true, kq: kqOf(k) };
     await this.settings.set({ groups: [...this.list(), g] });
     this.state.set(g.pub, { ...this.freshState(g), open });
     await this.publishInfo(g, { name: g.name, open });
@@ -990,6 +1001,25 @@ export class Groups {
       await this.publishInfo(now_, { name: st?.name || now_.name, open: Boolean(st?.open) });
       await this.update(pub, { bound: true });
     }
+    await this.sealKey(pub);
+  }
+
+  /**
+   * A key that went out in a plain wrap (every group's before 0.33, and one handed since to someone who had no
+   * post-quantum key) is as exposed as that wrap: once every member has a key, the others get a new one, sealed in
+   * envelopes, once. Not more than once a day for a group, so a hand-out that falls back to a plain wrap again (a key
+   * not found in time) does not turn into a key a minute. `kq` names the present key when no plain wrap carried it.
+   */
+  async sealKey(pub) {
+    const g = this.entry(pub);
+    const pq = this.inbox?.pq;
+    if (!g || g.host !== this.pk || !pq || g.kq === kqOf(g.k) || this.state.get(pub)?.closed) return;
+    if (now() - (Number(g.kqTry) || 0) < SEAL_AGAIN) return;
+    const others = this.members(pub).filter((m) => !m.me);
+    if (!others.length) return;
+    for (const m of others) if (!(await pq.keyOf(m.pk).catch(() => null))) return; // someone without a key: later
+    await this.update(pub, { kqTry: now() });
+    await this.rekey(pub);
   }
 
   /** Whose leaving the present key is known to have come after: everyone gone by `outAt`, and those in `out`, each by when. */
@@ -1026,9 +1056,11 @@ export class Groups {
     // the key's number: one more than the last (a group from before 0.34.2 starts counting at the keys it has kept)
     const kn = Math.max(Number(g.kn) || 0, (g.keys || []).length + 1) + 1;
     const next = { ...g, k: nextK || this.nextKey(g), keys: [g.k, ...(g.keys || [])].slice(0, 20), out: Object.fromEntries(byTime.filter(([, at]) => at > outAt)), outAt, kn };
-    await this.update(pub, { k: next.k, keys: next.keys, out: next.out, outAt: next.outAt, kn });
+    await this.update(pub, { k: next.k, keys: next.keys, out: next.out, outAt: next.outAt, kn, kq: null });
     this.resettle(pub);
-    for (const m of this.members(pub)) if (!m.me) await this.sendKeys(m.pk, next).catch(() => {});
+    let sealed = true; // every hand-out of the new key in an envelope
+    for (const m of this.members(pub)) if (!m.me) sealed = Boolean((await this.sendKeys(m.pk, next).catch(() => null))?.pq) && sealed;
+    if (sealed && this.entry(pub)?.k === next.k) await this.update(pub, { kq: kqOf(next.k) });
     await this.publishInfo(next, { name: st?.name || g.name, open: Boolean(st?.open) });
   }
 

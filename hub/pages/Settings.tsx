@@ -7,8 +7,9 @@ import { decryptBackup, encryptBackup } from '../../shared/backup.js';
 import { normalizeServer, probe } from '../../shared/blossom.js';
 import { DISTRIBUTION } from '../../shared/distribution.js';
 import { fingerprint, isHex64 } from '../../shared/events.js';
-import { currentLanguage, fmtDateTime, LANGUAGES, tErr } from '../../shared/i18n.js';
+import { currentLanguage, fmtDateTime, LANGUAGES, relTime, tErr } from '../../shared/i18n.js';
 import { CORES_KEY, cores, hardwareCores } from '../../shared/pow.js';
+import { readableKey } from '../../shared/pq.js';
 import { defaultRelays, normalizeRelayUrl, relaysLocked, savedRelays, saveRelays } from '../../shared/relays.js';
 import { SPACES } from '../../shared/spaces.js';
 import { ACCENTS, accent, theme } from '../../shared/theme.js';
@@ -358,7 +359,84 @@ function PeopleCard() {
         )}
       </ul>
       <OneField id="friendForm" name="who" label={t('settings.friendAdd')} button={t('settings.friendSend')} placeholder="npub1…" onSubmit={request} />
+      <PinList friends={friends} />
     </Card>
+  );
+}
+
+/**
+ * Whose post-quantum signing keys are pinned in the account (shared/pq.js, pinList), each with its fingerprint to
+ * compare with that person in person or by phone, and this person's own. A friend's pin is what keeps a forged key
+ * out, so only someone who is no friend any more can be forgotten here.
+ */
+function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
+  const t = useT();
+  const kiwi = useKiwi();
+  const [, redraw] = useState(0);
+  const [mine, setMine] = useState<string | null>(null);
+  useEffect(() => kiwi.pq?.onChange?.(() => redraw((n) => n + 1)), [kiwi.pq]);
+  useEffect(() => {
+    let live = true;
+    Promise.resolve(kiwi.pq?.mySigner?.())
+      .then((s: { sid?: string } | null) => live && setMine(s?.sid || null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [kiwi.pq, kiwi.pq?.root]);
+  if (!kiwi.pq) return null;
+  const pins: { pk: string; sid: string; at: number; seals: boolean; changed: boolean }[] = kiwi.pq.pinList?.() || [];
+  const nameOf = (pk: string) => friends.find((f) => f.pk === pk)?.name || '';
+  const forget = async (pk: string) => {
+    const name = nameOf(pk) || fingerprint(pk);
+    if (await confirmDialog({ title: t('pq.pins.forget'), message: t('pq.pins.forgetText', { name }), confirm: t('pq.pins.forget') })) {
+      kiwi.pq.unpin(pk).catch(fail);
+    }
+  };
+  return (
+    <details className="pin-list" id="pinList">
+      <summary>{t('pq.pins.title', { n: pins.length })}</summary>
+      <p className="muted small">{t('pq.pins.text')}</p>
+      {DISTRIBUTION.policy?.requireSigned ? (
+        <p className="small" id="strictHub">
+          <Icon name="shield-check" /> {t('pq.strict')}
+        </p>
+      ) : null}
+      <p className="small my-sig" id="mySigningKey">
+        {t('pq.pins.mine')} {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted">{t('pq.pins.mineNone')}</span>}
+      </p>
+      <ul className="people-list">
+        {pins.length ? (
+          pins.map((p) => {
+            const friend = friends.some((f) => f.pk === p.pk);
+            return (
+              <li key={p.pk} data-pin={p.pk} data-sid={p.sid}>
+                <Who name={nameOf(p.pk)} pk={p.pk} />
+                <code className="pin-sid">{readableKey(p.sid)}</code>
+                <span className="muted small">
+                  {t('pq.pins.since', { when: relTime(p.at * 1000) })} · {t(p.seals ? 'pq.pins.seals' : 'pq.pins.noSeals')}
+                  {friend ? '' : ` · ${t('pq.pins.notFriend')}`}
+                </span>
+                {p.changed ? (
+                  <span className="key-changed small">
+                    <Icon name="shield-alert" /> {t('pq.keyChangedShort')}
+                  </span>
+                ) : null}
+                {friend ? null : (
+                  <span className="actions">
+                    <button type="button" className="btn btn-sm btn-ghost" data-act="forget-pin" onClick={() => forget(p.pk)}>
+                      {t('pq.pins.forget')}
+                    </button>
+                  </span>
+                )}
+              </li>
+            );
+          })
+        ) : (
+          <li className="muted small">{t('pq.pins.none')}</li>
+        )}
+      </ul>
+    </details>
   );
 }
 

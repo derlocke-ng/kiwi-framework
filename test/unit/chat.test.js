@@ -11,7 +11,7 @@ const { DirectMessages } = await import('../../shared/chat.js');
 const { PostQuantum, buildKeyEvent, signingTags, wrapRumor } = await import('../../shared/pq.js');
 const { announceRoot, newRoot } = await import('../../shared/account.js');
 const { Groups } = await import('../../shared/groups.js');
-const { KINDS } = await import('../../shared/events.js');
+const { KINDS, keyId } = await import('../../shared/events.js');
 const { callLine, changeOf, fold, mergeCall, pinsOf, reactionOf } = await import('../../shared/chatlog.js');
 const { bytesToHex, generateSecretKey, getPublicKey, matchFilters, nip59, hexToBytes } = await import('../../shared/nostr.mjs');
 
@@ -495,6 +495,59 @@ test('the post-quantum envelope: a conversation and a group’s keys travel in i
   await C.dm.send(A.id.pk, 'and back');
   await until(async () => (await A.dm.messages(C.id.pk)).length === 2, 'A reads C');
   for (const d of [A, B, B2, C]) d.stop();
+});
+
+test('a group whose key went out in a plain wrap: once every member has a post-quantum key, the host hands out a new one sealed, once', async () => {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  const r = relay();
+  const A = await device(r, { alias: 'Ada', root: newRoot(), pq: true });
+  const B = await device(r, { alias: 'Bo', root: newRoot(), pq: true });
+  for (const d of [A, B]) {
+    const kem = (await d.pq.myKeys()).publicKey;
+    r.publish(buildKeyEvent(kem, d.id.sk, null, await signingTags(d.id.pk, kem, await d.pq.mySigner())));
+  }
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  const letIn = async (d) => {
+    const { invite } = A.groups.entry(pub);
+    await d.groups.knock({ pub, host: A.id.pk, invite, name: 'Crew', myName: d.id.alias });
+    await until(() => A.groups.allRequests().some((x) => x.pk === d.id.pk), `${d.id.alias} at the door`);
+    await A.groups.admit(pub, d.id.pk);
+    await until(() => A.groups.members(pub).some((m) => m.pk === d.id.pk) && d.groups.entry(pub), `${d.id.alias} is in`);
+  };
+  const kq = () => A.groups.entry(pub).kq;
+  const idOf = (k) => keyId(hexToBytes(k));
+  assert.equal(kq(), idOf(A.groups.entry(pub).k), 'a new group: its key has gone to nobody in a plain wrap');
+  await letIn(B);
+  assert.equal(kq(), idOf(A.groups.entry(pub).k), 'Bo got it in an envelope');
+  await A.groups.sealKey(pub);
+  const k1 = A.groups.entry(pub).k;
+  assert.equal(A.groups.entry(pub).kn, 1, 'nothing to do for a key only envelopes carried');
+  // a group from before 0.33: nothing says its key went only in envelopes
+  await A.groups.update(pub, { kq: null });
+  await A.groups.sealKey(pub);
+  const k2 = A.groups.entry(pub).k;
+  assert.notEqual(k2, k1, 'a new key');
+  assert.equal(A.groups.entry(pub).kn, 2);
+  assert.equal(kq(), idOf(k2), 'carried in envelopes only');
+  await until(() => B.groups.entry(pub)?.k === k2, 'Bo has the new key');
+  await A.groups.update(pub, { kqTry: 0 }); // the day has passed: what stops it now is the key itself
+  await A.groups.sealKey(pub);
+  assert.equal(A.groups.entry(pub).k, k2, 'once is enough');
+  // someone without a post-quantum key comes in: their key goes in a plain wrap, and nothing is done about it while
+  // they have none (another key would go to them the same way)
+  const C = await device(r, { alias: 'Cy' });
+  await letIn(C);
+  assert.equal(kq(), null, 'a plain wrap carried the present key');
+  await A.groups.update(pub, { kqTry: 0 });
+  await A.groups.sealKey(pub);
+  assert.equal(A.groups.entry(pub).k, k2, 'Cy has no key: nothing yet');
+  // and not more than once a day: Cy has a key now (say), but a new key went out a moment ago
+  await A.groups.update(pub, { kqTry: Math.floor(Date.now() / 1000) });
+  A.pq.keyOf = async () => ({ publicKey: new Uint8Array(1216) });
+  await A.groups.sealKey(pub);
+  assert.equal(A.groups.entry(pub).k, k2, 'not again within a day');
+  for (const d of [A, B, C]) d.stop();
 });
 
 test('a group’s keys on a device that has just signed in: the host makes no key for leaves long answered and answers a missed one once, two devices make the same key, a member keeps the newest', async () => {

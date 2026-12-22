@@ -459,7 +459,8 @@ export class Kiwi {
     // the signing keys of friends are pinned in the account (namespace `pq`), so every device holds the same pins
     this.pins = new AccountSettings(id, this.hubNet, 'pq');
     await this.pins.start();
-    this.pq = new PostQuantum(id, this.whole, { peers: this.peers, pins: this.pins });
+    // a hub that reads people who sign only signed (policy.requireSigned, HUB_REQUIRE_SIGNED)
+    this.pq = new PostQuantum(id, this.whole, { peers: this.peers, pins: this.pins, strict: DISTRIBUTION.policy?.requireSigned === true });
     this.pq.onChange(() => this.emit());
     await this.pq.start();
     this.reach = new RelayLists(id, this.whole.pool, { peers: this.peers });

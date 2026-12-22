@@ -43,6 +43,8 @@ export function applyHubConfig(local) {
     if (typeof local.policy.requireHub === 'boolean') policy.requireHub = local.policy.requireHub;
     if (typeof local.policy.userMounts === 'boolean') policy.userMounts = local.policy.userMounts;
     if (typeof local.policy.requireAccount === 'boolean') policy.requireAccount = local.policy.requireAccount;
+    // notes from people who sign are read only when signed (HUB_REQUIRE_SIGNED; shared/pq.js, `strict`)
+    if (typeof local.policy.requireSigned === 'boolean') policy.requireSigned = local.policy.requireSigned;
     // the proof of work (bits) the hub's relay asks of a new account entry, the sign-up of a members' relay
     if (Number.isInteger(local.policy.registerPow) && local.policy.registerPow >= 0 && local.policy.registerPow <= 32) policy.registerPow = local.policy.registerPow;
     applied.policy = DISTRIBUTION.policy = policy;
@@ -159,7 +161,7 @@ export function describeHub(config, { version = '', framework = '' } = {}) {
     relays: [...(config.relays || [])],
     publicRelays: [...(config.publicRelays || [])],
     directoryRelays: [...(config.directoryRelays || [])],
-    policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, ...(config.policy || {}) },
+    policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, requireSigned: false, ...(config.policy || {}) },
     // the spaces as built: their addresses are what another hub names to serve the same space
     spaces: resolveSpaces(config).map((s) => ({ id: s.id, address: s.address, owner: s.owner, owned: s.owned, ...(s.owned ? {} : { hub: s.hub }), name: s.name, description: s.description, relays: [...s.relays], moderators: [...s.moderators], adult: s.adult })),
     mounts: (config.mounts || []).map((m) => ({

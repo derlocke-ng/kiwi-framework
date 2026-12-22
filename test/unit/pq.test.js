@@ -33,6 +33,7 @@ const {
   keyFromEvent,
   openEnvelope,
   predecessor,
+  readableKey,
   sealEnvelope,
   selfSigned,
   sigKeys,
@@ -663,6 +664,77 @@ test('a friend pinned here who has not sealed to me yet writes plain wraps, and 
   await settle();
   assert.equal(pins.data[`seals:${cy.pk}`], undefined);
   for (const d of [B, B2]) d.pq.stop();
+});
+
+test('a strict hub (policy.requireSigned): what comes unsigned from someone who signs is dropped; a first plain note and people who do not sign are read', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const pins = pinStore();
+  const bd = w.device(bea);
+  const B = { pq: new PostQuantum(bea, { db: bd.db, pool: bd.pool }, { pins, strict: true }) };
+  await B.pq.start();
+  B.pq.watch([ada.pk]);
+  const adaKey = await keyEventOf(ada, ada.root);
+  w.relay.push(adaKey);
+  assert.equal(await B.pq.offer(adaKey), true);
+  await settle();
+  const sealedTo = (await kemKeys(bea.root)).publicKey;
+  const refused = (err) => err.code === 'pq.unsigned';
+  // before Ada has sealed to Bea: her plain wrap (she had not found Bea's key) is read and marked
+  const first = await B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'first, plain'), ada.sk, bea.pk));
+  assert.deepEqual({ signed: first.signed, bound: first.bound }, { signed: false, bound: false });
+  // an envelope in her name without her signature: dropped, at once
+  await assert.rejects(B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'unsigned envelope'), ada.sk, bea.pk, sealedTo)), refused);
+  // signed by a key that is not hers: the same
+  await assert.rejects(B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'another key'), ada.sk, bea.pk, sealedTo, { signer: await sigKeys(newRoot()) })), refused);
+  // hers, signed: read; and from then on a plain wrap in her name is dropped too
+  const real = await B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'signed'), ada.sk, bea.pk, sealedTo, { signer: await sigKeys(ada.root) }));
+  assert.equal(real.signed, true);
+  await settle();
+  await assert.rejects(B.pq.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'plain, later'), ada.sk, bea.pk)), refused);
+  // someone who does not sign at all: read as ever
+  const cy = person();
+  const plainCy = await B.pq.unwrap(await wrapRumor(rumorOf(cy, bea.pk, 'hi'), cy.sk, bea.pk));
+  assert.equal(plainCy.signed, null);
+  // the same unsigned envelope on a hub that is not strict: read, and marked
+  const ld = w.device(bea);
+  const L = new PostQuantum(bea, { db: ld.db, pool: ld.pool }, { pins });
+  await L.start();
+  await L.offer(adaKey);
+  assert.equal((await L.unwrap(await wrapRumor(rumorOf(ada, bea.pk, 'unsigned, elsewhere'), ada.sk, bea.pk, sealedTo))).signed, false);
+  for (const d of [B.pq, L]) d.stop();
+});
+
+test('the list of pins: whose key, which, since when, whether they seal to me; a friend’s pin stays, someone else’s can be forgotten', async () => {
+  mem.clear();
+  const w = world();
+  const ada = person();
+  const bea = person();
+  const cy = person();
+  const pins = pinStore();
+  const A = w.device(ada, { pins });
+  await A.pq.start();
+  A.pq.watch([bea.pk]); // Bea is a friend; Cy was one
+  const sb = (await sigKeys(bea.root)).sid;
+  const sc = (await sigKeys(cy.root)).sid;
+  await pins.set({ [`pin:${bea.pk}`]: { s: sb, at: 200 }, [`seals:${bea.pk}`]: { s: sb, at: 210 }, [`pin:${cy.pk}`]: { s: sc, at: 100 }, [`pin:${'x'.repeat(64)}`]: { s: 'nope' } });
+  assert.deepEqual(A.pq.pinList(), [
+    { pk: bea.pk, sid: sb, at: 200, seals: true, changed: false },
+    { pk: cy.pk, sid: sc, at: 100, seals: false, changed: false },
+  ]);
+  assert.equal(readableKey(sb), sb.slice(0, 32).match(/.{4}/g).join(' '), 'eight groups of four, to read aloud');
+  await assert.rejects(A.pq.unpin(bea.pk), (err) => err.code === 'pq.friendPin', 'a friend’s pin is what keeps a forged key out');
+  await A.pq.unpin(cy.pk);
+  assert.equal(pins.data[`pin:${cy.pk}`], undefined);
+  assert.deepEqual(
+    A.pq.pinList().map((p) => p.pk),
+    [bea.pk],
+  );
+  const N = w.device(ada); // a device without the account's pins, or without the second secret, forgets nothing
+  await assert.rejects(N.pq.unpin(cy.pk), (err) => err.code === 'pq.needsSecret');
+  A.pq.stop();
 });
 
 test('a pin from another device of mine: a key this device took before it knew the pin gives way to it', async () => {
