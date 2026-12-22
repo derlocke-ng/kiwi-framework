@@ -368,6 +368,11 @@ export function DiaryPage({ pk, d }: { pk: string; d: string }) {
           <h2 id="diaryTitle">
             {hidden ? (shown.locked ? t(`fd.locked.${shown.label}`) : shown.unread ? t('common.loading') : t('fd.diary.panel')) : diary.title}
           </h2>
+          {diary.signed && !hidden ? (
+            <span className="entry-signed" data-signed="" role="img" aria-label={t('fd.signed')} title={t('fd.signed')}>
+              <Icon name="shield-check" />
+            </span>
+          ) : null}
           <button type="button" className="icon-btn" data-act="diary-menu" aria-label={t('common.more')} onClick={(e) => menu(e.currentTarget)}>
             <Icon name="ellipsis" />
           </button>

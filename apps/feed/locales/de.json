@@ -157,6 +157,7 @@
   "fd.diaries.empty": "Noch keine Tagebücher. Ein Tagebuch ist eine Reihe von Einträgen: ein Grow vom Samen bis zur Ernte, ein Bau, eine Saison.",
   "fd.diaries.noMatch": "Kein Tagebuch passt.",
   "fd.pinned": "Angeheftet",
+  "fd.signed": "Signiert: wirklich von dieser Person",
   "fd.pinProfile": "An mein Profil heften",
   "fd.unpinProfile": "Von meinem Profil lösen",
   "fd.pinnedDone": "An dein Profil geheftet",

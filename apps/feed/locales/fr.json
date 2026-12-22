@@ -160,6 +160,7 @@
   "fd.diaries.empty": "Pas encore de journaux. Un journal est une série d’entrées : une culture de la graine à la récolte, un chantier, une saison.",
   "fd.diaries.noMatch": "Aucun journal ne correspond.",
   "fd.pinned": "Épinglé",
+  "fd.signed": "Signé : vraiment publié par cette personne",
   "fd.pinProfile": "Épingler sur mon profil",
   "fd.unpinProfile": "Retirer de mon profil",
   "fd.pinnedDone": "Épinglé sur votre profil",

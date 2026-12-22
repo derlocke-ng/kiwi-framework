@@ -21,6 +21,7 @@
 // it says). An entry its writer did not mark 18+ or as an ad can be marked by
 // reports and by the space's moderators (shared/social.js, Marks).
 import { addressOf, isHex64, KINDS, makeAddressable, now, OPEN_SMALL, open, seal, sign, stamp } from '../../../shared/events.js';
+import { postMsg } from '../../../shared/pq.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { MARKS, markTags } from '../../../shared/social.js';
 import { fail, randomId, safeDecode } from '../../../shared/util.js';
@@ -129,14 +130,16 @@ export class FeedData {
   /**
    * @param {{ db: any, pool: any, sync: any }} net  the feed's content network (a space's relays, or the mount's)
    * @param {{ sk: string, pk: string, alias?: string | null }} identity
-   * @param {{ space?: any, audiences: () => any }} options
+   * @param {{ space?: any, audiences: () => any, pq?: any }} options
    *   space: the one this feed serves (shared/spaces.js), none for a feed on no space;
-   *   audiences: the runtime's Audiences (a function: the runtime makes a new one when the identity changes)
+   *   audiences: the runtime's Audiences (a function: the runtime makes a new one when the identity changes);
+   *   pq: the runtime's PostQuantum, which signs my entries and diaries and checks others' (0.37); none: neither
    */
-  constructor(net, identity, { space = null, audiences }) {
+  constructor(net, identity, { space = null, audiences, pq = null }) {
     this.net = net;
     this.identity = identity;
     this.space = space;
+    this.pq = pq;
     this.seal = new SpaceSeal(net, identity, { space, audiences }); // the space's key and the audiences' (shared/sealed.js)
     this.cache = new Map(); // event id -> Promise<opened | null>
   }
@@ -162,7 +165,8 @@ export class FeedData {
     if (!p) {
       p = this.readEntry(ev);
       this.cache.set(ev.id, p);
-      p.then((r) => r || this.cache.delete(ev.id)); // a key may arrive later: try again then
+      // a key may arrive later, to open it or to check its writer's signature: try again then
+      p.then((r) => (!r || r.unchecked) && this.cache.delete(ev.id));
     }
     return p;
   }
@@ -173,7 +177,19 @@ export class FeedData {
     if (!opened) return null;
     const { value: v, k, kid, audience } = opened;
     const address = addressOf(ev);
-    const base = { address, d: address.split(':').slice(2).join(':'), pubkey: ev.pubkey, event: ev, id: ev.id, kid, k, audience, created_at: ev.created_at };
+    const d = address.split(':').slice(2).join(':');
+    // the writer's post-quantum signature, inside the seal (0.37): one that does not hold under the key this device
+    // holds for them is not their post; one this device cannot check (no key of theirs here) and none at all say nothing
+    let signed = false;
+    let unchecked = false;
+    if (v && typeof v === 'object' && v.ps && this.pq) {
+      const { ps, ...payload } = v;
+      const held = await this.pq.checkPost(ev.pubkey, postMsg(ev.pubkey, ev.kind, d, JSON.stringify(payload)), ps).catch(() => false);
+      if (held === false) return null;
+      signed = held === true;
+      unchecked = held === null; // no key of theirs here yet: looked at again on the next read
+    }
+    const base = { address, d, pubkey: ev.pubkey, event: ev, id: ev.id, kid, k, audience, created_at: ev.created_at, signed, unchecked };
     if (ev.kind === KINDS.FEED_DIARY) {
       if (v?.del) return { ...base, diaryOf: true, deleted: true, title: '', about: '', name: '', at: ev.created_at * 1000, last: 0 };
       const diary = cleanDiary(v);
@@ -216,6 +232,16 @@ export class FeedData {
 
   // ---- writing ----
 
+  /**
+   * What a post of mine seals: its contents and, with the second secret, my post-quantum signature over them (`ps`,
+   * last, over the JSON without it), so a reader who holds my signing key knows it is mine even when nostr's signature
+   * can be forged one day. 3.3 KB more a post.
+   */
+  async signed(kind, d, payload) {
+    const ps = this.pq ? await this.pq.signPost(postMsg(this.identity.pk, kind, d, JSON.stringify(payload))).catch(() => null) : null;
+    return ps ? { ...payload, ps } : payload;
+  }
+
   /** The key a post to `audience` is sealed with: the space's, or the current key of one of my audiences. */
   sealFor(audience) {
     return this.seal.sealFor(audience);
@@ -237,7 +263,7 @@ export class FeedData {
     const value = cleanEntry({ text, media, tags: hashtags(text), name: this.identity.alias || '', at, label, diary: inDiary?.d, step, pinned });
     if (!value) throw fail('fd.error.empty', 'Write something or add a photo.');
     const { k, kid } = await this.sealFor(inDiary ? inDiary.audience : audience);
-    const ev = makeAddressable(KINDS.FEED_ENTRY, d, await seal(k, { v: 1, ...value }), this.identity.sk, this.tags(kid));
+    const ev = makeAddressable(KINDS.FEED_ENTRY, d, await seal(k, await this.signed(KINDS.FEED_ENTRY, d, { v: 1, ...value })), this.identity.sk, this.tags(kid));
     await this.net.sync.publish(ev);
     // the diary moves up its readers' lists: it was added to now
     if (inDiary && bump && inDiary.title) await this.saveDiary({ ...inDiary, last: Date.now() });
@@ -259,7 +285,7 @@ export class FeedData {
     const value = cleanDiary({ title, about, cover, name: this.identity.alias || '', at, last: last || at, label, done, pinned });
     if (!value) throw fail('fd.error.noTitle', 'A diary needs a title.');
     const { k, kid } = await this.sealFor(audience);
-    const ev = makeAddressable(KINDS.FEED_DIARY, d, await seal(k, { v: 1, ...value }), this.identity.sk, this.tags(kid));
+    const ev = makeAddressable(KINDS.FEED_DIARY, d, await seal(k, await this.signed(KINDS.FEED_DIARY, d, { v: 1, ...value })), this.identity.sk, this.tags(kid));
     await this.net.sync.publish(ev);
     return ev;
   }
@@ -267,7 +293,7 @@ export class FeedData {
   /** Delete an entry (or a diary) everywhere: a tombstone under the same key, so whoever could read it learns it is gone. */
   async remove(entry) {
     const kind = entry.diaryOf ? KINDS.FEED_DIARY : KINDS.FEED_ENTRY;
-    const ev = makeAddressable(kind, entry.d, await seal(entry.k, { del: 1, u: Date.now() }), this.identity.sk, this.tags(entry.kid));
+    const ev = makeAddressable(kind, entry.d, await seal(entry.k, await this.signed(kind, entry.d, { del: 1, u: Date.now() })), this.identity.sk, this.tags(entry.kid));
     await this.net.sync.publish(ev);
   }
 

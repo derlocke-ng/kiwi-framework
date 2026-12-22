@@ -157,6 +157,7 @@
   "fd.diaries.empty": "No diaries yet. A diary is a series of entries: a grow from seed to harvest, a build, a season.",
   "fd.diaries.noMatch": "No diary matches.",
   "fd.pinned": "Pinned",
+  "fd.signed": "Signed: really posted by them",
   "fd.pinProfile": "Pin to my profile",
   "fd.unpinProfile": "Unpin from my profile",
   "fd.pinnedDone": "Pinned to your profile",

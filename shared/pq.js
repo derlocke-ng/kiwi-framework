@@ -83,6 +83,13 @@ const load = () => {
   return lib;
 };
 
+/**
+ * What the signature on a post is over (0.37): who wrote it, its kind, its address and the exact JSON of what is
+ * sealed in it, without the signature. Inside the seal, so relays see no more than before; a reader checks it after
+ * opening, against the signing key this device holds for the author.
+ */
+export const postMsg = (pubkey, kind, d, json) => te.encode(`wjs/pq/post/v1|${pubkey}|${kind}|${d}|${bytesToHex(sha256(te.encode(json)))}`);
+
 /** The first 128 bits of a hex digest, in groups of four, as people read them aloud. */
 export function readableKey(sid) {
   return String(sid || '')
@@ -699,6 +706,38 @@ export class PostQuantum {
     if (!this.root) return Promise.resolve(null);
     this.signer ||= sigKeys(this.root);
     return this.signer;
+  }
+
+  /** My signature over a post of mine (`postMsg`): { s, sig } (base64url), or null without the second secret. */
+  async signPost(message) {
+    const signer = await this.mySigner();
+    if (!signer) return null;
+    const { mldsa65 } = await load();
+    return { s: signer.sid, sig: bytesToB64url(mldsa65.sign(message, signer.secretKey)) };
+  }
+
+  /**
+   * Whether `ps` is `from`'s signature over a post (`postMsg`): true; false when it does not hold under the key it
+   * names, which this device holds for them (not their post: it is dropped); null when this device holds no key of
+   * theirs with that fingerprint, which says nothing. Only keys already here count: reading a post asks no relay.
+   */
+  async checkPost(from, message, ps) {
+    if (!ps || typeof ps.s !== 'string' || typeof ps.sig !== 'string') return null;
+    let publicKey = null;
+    if (from === this.pk) {
+      publicKey = [await this.mySigner(), ...(await this.oldSigners())].find((k) => k?.sid === ps.s)?.publicKey || null;
+    } else {
+      const entry = this.keys.get(from);
+      if (entry?.sid) publicKey = entry.sid === ps.s ? entry.spk : (await this.earlier(entry, ps.s))?.publicKey || null;
+    }
+    if (!publicKey) return null;
+    let signature;
+    try {
+      signature = b64urlToBytes(ps.sig);
+    } catch {
+      return false;
+    }
+    return verifyEnvelope({ signature, message }, publicKey);
   }
 
   /** The signing keys of second secrets this device held before: they sign for the key that took their place. */
