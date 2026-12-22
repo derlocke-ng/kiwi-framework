@@ -12,7 +12,9 @@
 // friends) and not deleted; a like counts when it is the newest reaction of
 // someone other than the writer whom the reader has not blocked. Everything
 // is checked on the reader's device: a listing by someone who does not
-// qualify is not shown to buyers, their moderators see it marked.
+// qualify is not shown to buyers, their moderators see it marked. On a hub
+// that says who counts (shared/standing.js, 0.38) that holds for the seller
+// and for each like: a few new keys no longer make their owner a seller.
 import { KINDS, OPEN_SMALL, open } from './events.js';
 import { keyTag } from './sealed.js';
 import { isModerator, spaceReadKey } from './spaces.js';
@@ -44,9 +46,10 @@ export class Sellers {
   /**
    * @param {{ market: any, feed?: any }} nets  market: the market space's network (where approvals are); feed: the feed space's
    * @param {{ pk: string }} identity
-   * @param {{ space: any, rule: ReturnType<typeof sellerRule>, isBlocked?: (pk: string) => boolean }} options
+   * @param {{ space: any, rule: ReturnType<typeof sellerRule>, isBlocked?: (pk: string) => boolean, standing?: any }} options
    */
-  constructor(nets, identity, { space, rule, isBlocked = () => false }) {
+  constructor(nets, identity, { space, rule, isBlocked = () => false, standing = null }) {
+    this.standing = standing;
     this.market = nets.market;
     this.feed = nets.feed || null;
     this.pk = identity.pk;
@@ -71,6 +74,10 @@ export class Sellers {
 
   /** Listen, then read, then ask the relays (the data layer's order): moderators' decisions on sellers in this space. */
   async start() {
+    this.offStanding = this.standing?.onChange(() => {
+      for (const c of this.counts.values()) c.at = 0; // whose likes count may be another answer now
+      this.changed();
+    });
     if (!this.rule || !this.space) return this;
     const filter = { kinds: [KINDS.LABEL], '#a': [this.space.address] };
     this.offStore = this.market.db.subscribe((ev) => this.receive(ev));
@@ -82,6 +89,7 @@ export class Sellers {
 
   stop() {
     this.offStore?.();
+    this.offStanding?.();
     for (const s of this.subs) s.close();
     this.subs = [];
     this.listeners.clear();
@@ -139,12 +147,14 @@ export class Sellers {
 
   /**
    * Where someone stands: may they sell, and why. `posts` is how many of their posts count (null while it is being
-   * looked at). Asks for their posts and likes when it does not know, or knew a minute ago.
-   * @returns {{ ok: boolean | null, approved: boolean, revoked: boolean, posts: number | null, need: number, likes: number }}
+   * looked at). Asks for their posts and likes when it does not know, or knew a minute ago. `standing`, on a hub that
+   * says who counts: where their account stands (shared/standing.js status).
+   * @returns {{ ok: boolean | null, approved: boolean, revoked: boolean, posts: number | null, need: number, likes: number, banned?: boolean, standing?: any }}
    */
   status(pk) {
     const need = this.rule?.posts || 0;
     const likes = this.rule?.likes || 0;
+    if (this.standing?.banned(pk, this.space)) return { ok: false, approved: false, revoked: false, posts: null, need, likes, banned: true };
     if (!this.rule) return { ok: true, approved: false, revoked: false, posts: null, need, likes };
     const decision = this.decision(pk);
     if (decision === 'approved') return { ok: true, approved: true, revoked: false, posts: this.counts.get(pk)?.posts ?? null, need, likes };
@@ -154,8 +164,10 @@ export class Sellers {
     // a moderator who took the approval back has the last word over the posts
     if (revoked) return { ok: false, approved: false, revoked, posts: count?.posts ?? null, need, likes };
     if (!need) return { ok: false, approved: false, revoked, posts: null, need, likes };
-    if (!count) return { ok: null, approved: false, revoked, posts: null, need, likes };
-    return { ok: count.posts >= need, approved: false, revoked, posts: count.posts, need, likes };
+    const standing = this.standing?.status(pk);
+    const more = standing ? { standing } : {};
+    if (!count) return { ok: null, approved: false, revoked, posts: null, need, likes, ...more };
+    return { ok: count.posts >= need && (!standing || standing.counts), approved: false, revoked, posts: count.posts, need, likes, ...more };
   }
 
   /** Look at someone's posts in the feed space and the likes on them. */
@@ -209,8 +221,10 @@ export class Sellers {
       const cur = last.get(key);
       if (!cur || ev.created_at > cur.created_at || (ev.created_at === cur.created_at && ev.id < cur.id)) last.set(key, ev);
     }
+    const liked = [...last].filter(([, ev]) => ev.content === '+');
+    await this.standing?.settle(liked.map(([, ev]) => ev.pubkey));
     const per = new Map();
-    for (const [key, ev] of last) if (ev.content === '+') per.set(key.split('|')[0], (per.get(key.split('|')[0]) || 0) + 1);
+    for (const [key, ev] of liked) if (!this.standing || this.standing.counts(ev.pubkey, feed)) per.set(key.split('|')[0], (per.get(key.split('|')[0]) || 0) + 1);
     return addresses.filter((a) => (per.get(a) || 0) >= this.rule.likes).length;
   }
 }

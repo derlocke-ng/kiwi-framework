@@ -346,6 +346,7 @@
   "account.signOutOthersDone": "Los otros dispositivos cerrarán sesión cuando vuelvan a conectarse.",
   "account.signOutDevice": "Cerrar sesión",
   "how.spaces": "Cada tablón, feed o mercado de aquí sirve a un espacio: una comunidad con nombre, con reglas, moderadores y, cuando los tiene, relés propios. Las publicaciones nombran su espacio, así que las de un espacio nunca se mezclan con las de otro, y dos hubs que nombran el mismo espacio lo comparten.",
+  "how.standing": "Las cuentas nuevas también pueden dar me gusta y denunciar, pero eso solo cuenta más adelante: un me gusta ayuda a alguien a poder vender, y una denuncia oculta o marca una publicación, cuando viene de alguien que lleva {days} días en {feed} y tiene {posts} publicaciones allí. Los moderadores ven todas las denuncias.",
   "how.audiences": "Las publicaciones para amigos o un círculo se sellan con una clave que solo reciben sus miembros, cada uno en una nota sellada. Cuando alguien sale (le quitas de tus amigos, le bloqueas o le sacas del círculo), las siguientes publicaciones usan una clave nueva que nunca recibe; lo que podía leer antes sigue siendo legible para esa persona. «Solo yo» usa una clave que nadie más recibe nunca.",
   "how.caldav": "El calendario vive en un servidor CalDAV: tu Nextcloud u otro. Tu navegador le pregunta directamente, o a través del hub cuando el hub reenvía a su propio Nextcloud; nada del calendario va a los relés. El acceso se guarda en tus ajustes, cifrado con tu clave. Los recordatorios aparecen mientras una página del calendario está abierta.",
   "gate.account.title": "{app} pide una cuenta",
@@ -493,5 +494,28 @@
   "pq.friendPin": "Primero quítalo de tus amigos.",
   "pq.strict": "Este hub oculta los mensajes que deberían estar firmados y no lo están.",
   "pq.unsigned": "Llegó un mensaje sin firma, así que este hub lo ocultó.",
-  "audience.needsSecret": "Este dispositivo necesita tu segundo secreto antes de poder publicar para estos lectores."
+  "audience.needsSecret": "Este dispositivo necesita tu segundo secreto antes de poder publicar para estos lectores.",
+  "ban.ban": "Expulsar a esta persona…",
+  "ban.lift": "Levantar la expulsión",
+  "ban.title": "¿Expulsar a {name}?",
+  "ban.text": "Lo que {name} escriba en {spaces} quedará oculto para todos, y sus me gusta y denuncias dejarán de contar. Se le avisa de ello. Puedes levantar la expulsión en cualquier momento.",
+  "ban.do": "Expulsar",
+  "ban.done": "Persona expulsada. Lo que escribe aquí queda oculto para todos.",
+  "ban.lifted": "La expulsión se ha levantado.",
+  "ban.status": "Persona expulsada de {space}",
+  "ban.you": "Un moderador te ha expulsado de {space}. Los demás ya no ven lo que escribes aquí.",
+  "ban.ask": "Escribir al moderador",
+  "ban.askText": "Hola, me han expulsado de {space}. ¿Podemos hablarlo?",
+  "ban.list": "Personas expulsadas",
+  "ban.listText": "Lo que escriben en {spaces} queda oculto para todos.",
+  "ban.none": "No hay nadie expulsado.",
+  "ban.since": "Expulsión el {date} por {name}",
+  "ban.me": "ti",
+  "report.pending": {
+    "one": "{n} denuncia te espera",
+    "many": "{n} denuncias te esperan",
+    "other": "{n} denuncias te esperan"
+  },
+  "report.fine": "Está bien así",
+  "report.fineDone": "Hecho. Las denuncias hasta ahora quedan resueltas."
 }

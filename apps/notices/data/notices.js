@@ -167,12 +167,12 @@ export class Notices {
     return s;
   }
 
-  /** Reports on a note by people not blocked; one from a moderator of the space counts as enough to collapse it. */
-  reportCount(address, isBlocked) {
+  /** Reports on a note by people who count and are not blocked; one from a moderator of the space counts as enough to collapse it. */
+  reportCount(address, isBlocked, counts = () => true) {
     const all = this.reports.get(address) || new Map();
     let n = 0;
     for (const reporter of all.keys()) {
-      if (reporter !== this.identity.pk && isBlocked(reporter)) continue;
+      if (reporter !== this.identity.pk && (isBlocked(reporter) || !counts(reporter))) continue;
       n += isModerator(this.space, reporter) ? COLLAPSE_REPORTS : 1;
     }
     return n;
@@ -183,15 +183,23 @@ export class Notices {
     return this.space ? [spaceTag(this.space, this.net.pool.urls?.[0] || null)] : [];
   }
 
+  /** How many people reported a note, however new their accounts, for the space's moderators; none once one of them did. */
+  reportedBy(address, isBlocked) {
+    const by = [...(this.reports.get(address)?.keys() || [])];
+    return by.some((pk) => isModerator(this.space, pk)) ? 0 : by.filter((pk) => !isBlocked(pk)).length;
+  }
+
   myVote(address) {
     return this.votes.get(address)?.get(this.identity.pk)?.v || 0;
   }
 
   /**
-   * Live notes of people not blocked, with their score and why they are collapsed (if they are).
+   * Live notes of people not blocked, with their score and why they are collapsed (if they are). `counts`: whose
+   * reports and downvotes fold a note (shared/standing.js; everyone's on a hub without a rule).
    * @param {(pk: string) => boolean} isBlocked
+   * @param {(pk: string) => boolean} [counts]
    */
-  visible(isBlocked) {
+  visible(isBlocked, counts = () => true) {
     // a note dated ahead is not shown until its time: its writer chose the date, and the lifetime counts from it (until
     // 0.34.3 a note dated five years ahead stayed up for five years); a quarter of an hour covers clocks that differ
     const t = now();
@@ -206,9 +214,10 @@ export class Notices {
     return live.map((p) => {
       const rank = byKey.get(p.pubkey).indexOf(p);
       const s = this.score(p.address, isBlocked);
-      const r = this.reportCount(p.address, isBlocked);
-      const collapsed = rank >= LIMITS.perKey ? 'cap' : r >= COLLAPSE_REPORTS ? 'reports' : s <= COLLAPSE_SCORE ? 'score' : null;
-      return { ...p, score: s, reports: r, collapsed: p.pubkey === this.identity.pk ? null : collapsed };
+      const r = this.reportCount(p.address, isBlocked, counts);
+      const folds = s <= COLLAPSE_SCORE && this.score(p.address, (pk) => isBlocked(pk) || (pk !== this.identity.pk && !counts(pk))) <= COLLAPSE_SCORE;
+      const collapsed = rank >= LIMITS.perKey ? 'cap' : r >= COLLAPSE_REPORTS ? 'reports' : folds ? 'score' : null;
+      return { ...p, score: s, reports: r, reported: this.reportedBy(p.address, isBlocked), collapsed: p.pubkey === this.identity.pk ? null : collapsed };
     });
   }
 

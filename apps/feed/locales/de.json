@@ -65,6 +65,7 @@
   "fd.reportSend": "Meldung senden",
   "fd.reported": "Gemeldet.",
   "fd.reportedMark": "Danke. Es wird markiert, sobald eine weitere Person oder ein Moderator zustimmt.",
+  "fd.reportedNew": "Danke. Ein Moderator schaut es sich an.",
   "fd.foldedModerator": "Eingeklappt: ein Moderator dieses Space hat ihn gemeldet.",
   "fd.foldedReports": "Eingeklappt: mehrere Leute haben ihn gemeldet.",
   "fd.showAnyway": "Trotzdem zeigen",

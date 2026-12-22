@@ -651,7 +651,7 @@ test('a group’s keys on a device that has just signed in: the host makes no ke
     const now = Math.floor(Date.now() / 1000);
     const handOut = async (k, at) => {
       const { w } = A3.groups.entry(pub);
-      const rumor = nip59.createRumor({ kind: KINDS.GROUP_KEYS, created_at: at, tags: [['p', B.id.pk]], content: JSON.stringify({ pub, w, k, host: A.id.pk, name: 'Crew' }) }, hexToBytes(host.sk));
+      const rumor = nip59.createRumor({ kind: KINDS.GROUP_KEYS, created_at: at, tags: [['p', B.id.pk]], content: JSON.stringify({ pub, at: getPublicKey(hexToBytes(w)), w, k, host: A.id.pk, name: 'Crew' }) }, hexToBytes(host.sk));
       r.publish(await wrapRumor(rumor, host.sk, B.id.pk));
     };
     const [older, later] = [bytesToHex(generateSecretKey()), bytesToHex(generateSecretKey())];

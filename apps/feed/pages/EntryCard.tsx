@@ -16,9 +16,10 @@ import { isModerator } from '../../../shared/spaces.js';
 import { rememberReturn } from '../../../ui/AccountGate';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, usePeople, useSpace, useT, useTrusts } from '../../../ui/hooks';
+import { useBlocks, useHidden, useIdentity, useKiwi, usePeople, useSpace, useStanding, useT, useTrusts } from '../../../ui/hooks';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
+import { useBans } from '../../../ui/widgets/Bans';
 import { Markdown } from '../../../ui/widgets/Markdown';
 import { Modal } from '../../../ui/widgets/Modal';
 import { PhotoGrid } from '../../../ui/widgets/PhotoGrid';
@@ -32,6 +33,10 @@ const fail = (err: unknown) => toast(tErr(err), 'error');
 export function ReportDialog({ entry, label, onClose }: { entry: any; label: string; onClose: () => void }) {
   const t = useT();
   const { data } = useFeed();
+  const id = useIdentity();
+  const space = useSpace();
+  const standing = useStanding();
+  const counted = !standing || standing.counts(id.pk, space);
   const [busy, setBusy] = useState(false);
   // asking for a mark comes first: the commonest report in a space where 18+ and ads are allowed, marked
   const reasons = [...MARKS.filter((m) => m !== label), 'spam', 'illegal', 'impersonation', 'nudity', 'other'];
@@ -43,7 +48,8 @@ export function ReportDialog({ entry, label, onClose }: { entry: any; label: str
     try {
       await data.report(entry, REPORT_TYPES.includes(type) || MARKS.includes(type) ? type : 'other', String(f.get('text') || ''));
       onClose();
-      toast(t(MARKS.includes(type) ? 'fd.reportedMark' : 'fd.reported'), 'success');
+      // someone new here: their report waits for a moderator (shared/standing.js)
+      toast(t(!counted ? 'fd.reportedNew' : MARKS.includes(type) ? 'fd.reportedMark' : 'fd.reported'), 'success');
     } catch (err) {
       setBusy(false);
       fail(err);
@@ -112,7 +118,8 @@ export function EntryCard({
   useEffect(() => {
     social.watch([entry.address]);
   }, [social, entry.address]);
-  const isBlocked = (pk: string) => Boolean(blocks?.isBlocked(pk));
+  const isBlocked = useHidden();
+  const bans = useBans();
   const mine = entry.pubkey === id.pk;
   const folded = social.collapsed(entry, isBlocked);
   const hidden = folded && !open;
@@ -183,6 +190,7 @@ export function EntryCard({
             ...modItems,
             ...(social.reportedByMe(entry.address) ? [] : [{ label: t('fd.report'), icon: 'shield', run: () => setReporting(true) }]),
             { label: t('fd.block'), icon: 'x', danger: true, run: () => blocks.block(entry.pubkey).then(() => toast(t('fd.blocked'), 'success'), fail) },
+            ...bans.items(entry.pubkey, name),
           ]),
     ]);
   return (

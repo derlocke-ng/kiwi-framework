@@ -19,6 +19,7 @@ import { currentLanguage, LANGUAGES, shouldAskLanguage } from '../shared/i18n.js
 import { AccountLink, Icon, StatusPill, Toasts, TopBar } from './components';
 import { useIdentity, useKiwi, useKiwiTick, useT } from './hooks';
 import { usePeopleNotices } from './notices';
+import { BanNotice, BannedList } from './widgets/Bans';
 import { HowItWorks } from './widgets/HowItWorks';
 
 /** Asked once, in the browser's own language, when it is not English; nothing at all otherwise. */
@@ -132,6 +133,7 @@ export function AppShell({ children, footer = '', home = '#/', homeLabel, settin
       />
       <LanguageBanner />
       <main id="view" className="view" tabIndex={-1}>
+        <BanNotice />
         <PageBoundary home={home}>{children}</PageBoundary>
       </main>
       <footer className="foot">
@@ -182,6 +184,7 @@ export function AppSettings({ title, children, back = '#/', backLabel, how = [] 
         </a>
       </div>
       {children}
+      <BannedList />
       {how.length ? <HowItWorks items={how} /> : null}
     </section>
   );

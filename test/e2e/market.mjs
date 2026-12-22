@@ -83,6 +83,8 @@ export async function marketSuite(env, { app, chat, settings, space, moderator =
     step('the market asks for approved sellers: the seller is told what it takes, a moderator approves them, the form opens');
     assert.match(await S.textContent('#sellerGate'), /moderator/);
     assert.ok(await S.$('#askModerator'), 'a message to a moderator, one tap away');
+    assert.match(await S.textContent('#sellerGate'), /60 days ago.*new accounts don’t count/s, 'new accounts cannot like someone into it');
+    assert.match(await S.textContent('#sellerDays'), /start shortly after your first post/);
     const pkS = await S.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity')).pk);
     const M0 = await dev('M0', withAccount('mod', moderator));
     await M0.goto(`${app}#/s/${pkS}`);
@@ -222,6 +224,17 @@ export async function marketSuite(env, { app, chat, settings, space, moderator =
         await M.click('#seller [data-act=approve-seller]');
         await until(async () => (await B.$$('.listing-card')).length === 1, 'and back once it is given again', 20000);
       }
+      step('a moderator bans the seller: the listing is gone, approval or not, until the ban is lifted');
+      await M.click('#seller [data-act=ban]');
+      await M.waitForSelector('dialog.modal [data-ok]');
+      await M.click('dialog.modal [data-ok]');
+      await M.waitForSelector('#banStatus', { timeout: 20000 });
+      await until(async () => (await B.$$('.listing-card')).length === 0, 'gone for the buyer', 20000);
+      await S.goto(app);
+      await S.waitForSelector('#banNotice', { timeout: 20000 });
+      await M.click('#seller [data-act=lift-ban]');
+      await until(async () => (await B.$$('.listing-card')).length === 1, 'back once the ban is lifted', 20000);
+      await until(async () => absent(S, '#banNotice'), 'and the seller is told no more', 20000);
     }
     await S.goto(app);
     await S.waitForSelector('#newListing');
@@ -260,8 +273,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
       name: 'Market hub',
       spaces: [
         { id: 'trade', name: 'Trade', moderators: [mod.pk] },
-        { id: 'grow', name: 'Grow' },
+        { id: 'grow', name: 'Grow', moderators: [mod.pk] },
       ],
+      standing: { space: 'grow', days: 60, posts: 1 },
     },
   );
   await run(

@@ -3,12 +3,13 @@
 import { useState } from 'react';
 import { npub } from '../../../shared/account.js';
 import { fingerprint, KINDS } from '../../../shared/events.js';
-import { tErr } from '../../../shared/i18n.js';
+import { fmtDate, tErr } from '../../../shared/i18n.js';
 import { isModerator } from '../../../shared/spaces.js';
 import { Icon } from '../../../ui/components';
 import { useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hooks';
 import { chatMount } from '../../../ui/notify';
 import { toast } from '../../../ui/toast';
+import { BanStatus } from '../../../ui/widgets/Bans';
 import { useListings, useMarket, useNameOf, useSellers } from '../state';
 import { Compose } from './Compose';
 import { ListingCard, ListingView } from './Listing';
@@ -96,7 +97,15 @@ export function SellerPanel({ pk }: { pk: string }) {
                 : t('mk.seller.statusNone')}
           </p>
         ) : null}
-        {moderator && !me && sellers.ruled ? (
+        {sellers.ruled && st.standing?.days ? (
+          <p className="muted small" id="sellerSince">
+            {st.standing.since
+              ? t('mk.seller.statusSeen', { feed: feed.name, date: fmtDate(st.standing.since * 1000) })
+              : t('mk.seller.statusUnseen', { feed: feed.name })}
+          </p>
+        ) : null}
+        {me ? null : <BanStatus pk={pk} name={name} />}
+        {moderator && !me && sellers.ruled && !st.banned ? (
           <div className="form-actions">
             {st.approved ? (
               <button type="button" className="btn btn-sm" data-act="withdraw-seller" onClick={() => decide('revoked')}>

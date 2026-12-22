@@ -10,6 +10,7 @@ import { Icon } from '../../../ui/components';
 import { useAudiences, useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hooks';
 import { chatMount } from '../../../ui/notify';
 import { toast } from '../../../ui/toast';
+import { BanStatus } from '../../../ui/widgets/Bans';
 import { Feed } from '../../../ui/widgets/Feed';
 import { useNameOf } from '../state';
 import { Compose } from './Compose';
@@ -51,6 +52,7 @@ export function PersonPage({ pk }: { pk: string }) {
             {me ? t('fd.thisIsYou') : friend ? t('people.friend') : audiences?.hasKeysFrom(pk) ? t('fd.inTheirAudience') : t('fd.notFriends')}
           </span>
         </p>
+        {me ? null : <BanStatus pk={pk} name={nameOf(pk, written)} />}
         {me ? null : (
           <div className="form-actions">
             {friend ? (

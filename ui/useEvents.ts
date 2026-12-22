@@ -1,7 +1,7 @@
 // Events for a feed, a market or a board, as React state: what this device
 // already holds at once, then what the relays send, newest first. Replaceable
-// and addressable events count once (the newest version). Blocked people's
-// events are left out. loadMore() shows the next page and asks the relays for
+// and addressable events count once (the newest version). The events of people
+// who are blocked, or banned from the page's space, are left out. loadMore() shows the next page and asks the relays for
 // older events when the device has run out.
 //
 //   const feed = useEvents({ filters: [{ kinds: [1], '#t': ['seeds'] }], pageSize: 20 });
@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addressOf, isEphemeralKind, supersedes } from '../shared/events.js';
 import { matchFilters } from '../shared/nostr.mjs';
-import { useBlocks, useKiwi } from './hooks';
+import { useBlocks, useHidden, useKiwi, useSpace, useStanding } from './hooks';
 
 export interface NostrEvent {
   id: string;
@@ -27,7 +27,7 @@ export interface EventsOptions {
   pageSize?: number;
   /** Drop events the app does not want (no proof of work, a tombstone, the wrong space). */
   accept?: (event: NostrEvent) => boolean;
-  /** Leave blocked people's events out (default). */
+  /** Leave the events of blocked and banned people out (default). */
   hideBlocked?: boolean;
 }
 
@@ -43,6 +43,9 @@ const FIRST_ANSWER = 4000; // stop showing "loading" when no relay answers by th
 export function useEvents({ filters, pageSize = 20, accept, hideBlocked = true }: EventsOptions): Events {
   const { net } = useKiwi();
   const blocks = useBlocks();
+  const standing = useStanding();
+  const space = useSpace();
+  const hidden = useHidden();
   const key = JSON.stringify(filters);
   const store = useRef(new Map<string, NostrEvent>());
   const [version, setVersion] = useState(0);
@@ -115,11 +118,12 @@ export function useEvents({ filters, pageSize = 20, accept, hideBlocked = true }
 
   // the block list is one object that changes inside: what it holds is the dependency, so a block hides at once
   const blocked = hideBlocked && blocks ? (blocks.list() as { pubkey: string }[]).map((b) => b.pubkey).join() : '';
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` and `blocked` changes re-read the store
+  const banned = hideBlocked && space && standing ? (standing.bannedFrom(space) as { pk: string }[]).map((b) => b.pk).join() : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version`, `blocked` and `banned` changes re-read the store
   const sorted = useMemo(() => {
-    const list = [...store.current.values()].filter((ev) => !(hideBlocked && blocks?.isBlocked(ev.pubkey)));
+    const list = [...store.current.values()].filter((ev) => !(hideBlocked && hidden(ev.pubkey)));
     return list.sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-  }, [version, blocked, hideBlocked]);
+  }, [version, blocked, banned, hideBlocked]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `filters`
   const loadMore = useCallback(() => {

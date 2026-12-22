@@ -16,7 +16,7 @@ import { MARKS } from '../../../shared/social.js';
 import { isModerator } from '../../../shared/spaces.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, useSpace, useT, useTrusts } from '../../../ui/hooks';
+import { useBlocks, useHidden, useIdentity, useKiwi, useSpace, useT, useTrusts } from '../../../ui/hooks';
 import { goBack } from '../../../ui/route';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
@@ -75,8 +75,7 @@ export const useDiaries = () => useContext(DiaryContext);
 function useShown(item: any) {
   const id = useIdentity();
   const social = useSocial();
-  const blocks = useBlocks();
-  const isBlocked = (pk: string) => Boolean(blocks?.isBlocked(pk));
+  const isBlocked = useHidden();
   const mine = item.pubkey === id.pk;
   const marked = item.label ? { mark: item.label, by: 'author' } : social.marked(item.address, isBlocked);
   const label: string = marked?.mark || '';

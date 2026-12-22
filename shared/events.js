@@ -39,13 +39,14 @@ export const KINDS = {
   GROUP_JOIN: 7821, // chat group: a member announcing themselves (with their name)
   GROUP_LEAVE: 7822, // chat group: a member leaving
   GROUP_KICK: 7823, // chat group: the host puts a member out (host-signed inside)
+  GROUP_MOVE: 7827, // chat group: at its new address, the host's word on the old one: who is in, which of its events are real (host-signed inside)
   GIFT_WRAP: 1059, // NIP-59: a sealed rumor for one recipient (friend requests, shares)
   SEAL: 13,
   // Rumor kinds inside a gift wrap; relays never see them as such.
   CHAT_MESSAGE: 14, // NIP-17: a private message, wrapped once for each reader and once for the writer's other devices
   CHAT_FILE: 15, // NIP-17: a file message, the file encrypted on a media server, its key in the rumor (shared/files.js)
   GROUP_KNOCK: 7824, // to a group's host: someone with the invite link asks in ({ pub, invite, name })
-  GROUP_KEYS: 7825, // to one person: a group's keys ({ pub, w, k, host, name }), from the host or a member who invited them
+  GROUP_KEYS: 7825, // to one person: a group's keys ({ pub, at?, w, k, host, name }), from the host or a member who invited them
   ROOM_INVITE: 7826, // to one person: come to a live room ({ secret, name }); accepted in the chat, never a link
   CHAT_EDIT: 7830, // in a conversation or a group: the writer's new text for a message (["e", <message>]), shared/chatlog.js
   CHAT_PIN: 7831, // in a conversation or a group: a message pinned or unpinned (["e", <message>], "pin" | "unpin")

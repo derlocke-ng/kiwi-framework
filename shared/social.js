@@ -14,8 +14,12 @@
 // longer count, so a moderator can also lift a fold that reports caused. What
 // a mark does is the page's: the feed shows a marked post to people with an
 // account only.
-import { addressOf, KINDS, supersedes } from './events.js';
-import { isModerator } from './spaces.js';
+//
+// Whose reports mark and fold is the hub's to say (shared/standing.js, 0.38):
+// accounts a moderator has long seen and that have posted, not whatever key
+// was made a minute ago. The moderators see everyone's (`pending`).
+import { addressOf, KINDS, now, sign, supersedes } from './events.js';
+import { isModerator, spaceTag } from './spaces.js';
 
 const KINDS_SOCIAL = [KINDS.REACTION, KINDS.REPORT, KINDS.FEED_COMMENT, KINDS.LABEL];
 const CHUNK = 100;
@@ -46,14 +50,16 @@ export class Social {
   /**
    * @param {{ db: any, pool: any }} net  the feed's content network
    * @param {{ pk: string }} identity
-   * @param {{ space?: any, kind?: number }} [options]  space: its moderators' reports count as enough on their own (the
+   * @param {{ space?: any, kind?: number, standing?: any }} [options]  space: its moderators' reports count as enough on their own (the
    *   space, or a function that gives it as it is now: an owned space's newest definition names its moderators, and one
    *   it no longer names moderates nothing from then on, 0.35); kind: the posts' kind, which a like names in its `k`
-   *   tag (the feed's entries by default)
+   *   tag (the feed's entries by default); standing: whose reports count, and who is banned (everyone's do without it)
    */
-  constructor(net, identity, { space = null, kind = KINDS.FEED_ENTRY } = {}) {
+  constructor(net, identity, { space = null, kind = KINDS.FEED_ENTRY, standing = null } = {}) {
+    this.standing = standing;
     this.net = net;
     this.pk = identity.pk;
+    this.identity = identity;
     this.liveSpace = typeof space === 'function' ? space : () => space;
     this.kind = kind;
     this.addresses = new Set();
@@ -76,11 +82,13 @@ export class Social {
 
   start() {
     this.offStore = this.net.db.subscribe((ev) => this.receive(ev)); // anything stored from now on: the relays' and this device's own
+    this.offStanding = this.standing?.onChange(() => this.changed());
     return this;
   }
 
   stop() {
     this.offStore?.();
+    this.offStanding?.();
     for (const s of this.subs) s.close();
     this.subs = [];
     clearTimeout(this.timer);
@@ -220,9 +228,15 @@ export class Social {
     return best;
   }
 
+  /** Does what someone reports count here (shared/standing.js)? */
+  counts(pk) {
+    return !this.standing || this.standing.counts(pk, this.space);
+  }
+
   /**
    * What an entry is marked as beyond what its writer set, and by whom: the newest review by a moderator
-   * ('none' clears), else two reports by people I have not blocked asking for the same mark (18+ first).
+   * ('none' clears), else two reports asking for the same mark (18+ first), by people who count and whom I have not
+   * blocked.
    * @param {string} address
    * @param {(pk: string) => boolean} [isBlocked]
    * @returns {{ mark: string, by: 'moderator' | 'reports' } | null}
@@ -232,15 +246,15 @@ export class Social {
     if (review) return review.mark === 'none' ? null : { mark: review.mark, by: 'moderator' };
     /** @type {Record<string, number>} */
     const count = { adult: 0, ad: 0 };
-    for (const [pk, m] of this.markReports.get(address) || []) if (!isBlocked(pk) && m.mark in count) count[m.mark]++;
+    for (const [pk, m] of this.markReports.get(address) || []) if (m.mark in count && !isBlocked(pk) && this.counts(pk)) count[m.mark]++;
     const mark = MARKS.find((x) => count[x] >= MARK_REPORTS);
     return mark ? { mark, by: 'reports' } : null;
   }
 
   /**
    * Why an entry is folded away, or null: a report by one of the space's moderators is enough on its own,
-   * else three reports by people I have not blocked made after a moderator last reviewed it. My own
-   * entries are never folded for me.
+   * else three reports by people who count and whom I have not blocked (and my own), made after a moderator last
+   * reviewed it. My own entries are never folded for me.
    * @param {{ pubkey: string, address: string }} entry
    * @param {(pk: string) => boolean} [isBlocked]
    */
@@ -253,24 +267,34 @@ export class Social {
     for (const [pk, at] of all) {
       if (pk !== this.pk && isBlocked(pk)) continue;
       if (isModerator(this.space, pk)) return 'moderator';
-      if (at > since) n++;
+      if (at > since && (pk === this.pk || this.counts(pk))) n++;
     }
     return n >= COLLAPSE_REPORTS ? 'reports' : null;
   }
 
   /**
    * For a moderator: how many reports on an entry wait for a review (made after a moderator last reviewed
-   * it, by people who are not moderators); none once a moderator reported it.
+   * it, by people who are not moderators, however new their account, but not by someone banned); none once a
+   * moderator reported it.
    * @param {string} address
    */
   pending(address) {
     const reports = this.reports.get(address);
     if (reports && [...reports.keys()].some((pk) => isModerator(this.space, pk))) return 0;
     const since = this.review(address)?.at ?? -1;
+    const heard = (pk) => !isModerator(this.space, pk) && !this.standing?.banned(pk, this.space);
     let n = 0;
-    for (const [pk, at] of reports || []) if (!isModerator(this.space, pk) && at > since) n++;
-    for (const [pk, m] of this.markReports.get(address) || []) if (!isModerator(this.space, pk) && m.at > since) n++;
+    for (const [pk, at] of reports || []) if (at > since && heard(pk)) n++;
+    for (const [pk, m] of this.markReports.get(address) || []) if (m.at > since && heard(pk)) n++;
     return n;
+  }
+
+  /** A moderator finds an entry fine: the reports on it so far no longer wait, fold or mark (the feed's own marks: FeedData.mark). */
+  async settle(entry) {
+    const { address, pubkey } = entry;
+    const at = Math.max(now(), this.lastAt(address) + 1);
+    const tags = [...markTags('none'), ['a', address], ['p', pubkey], ['k', String(this.kind)], spaceTag(this.space, null)];
+    await this.net.sync.publish(sign({ kind: KINDS.LABEL, created_at: at, tags, content: '' }, this.identity.sk), { wait: 'one' });
   }
 
   /** The newest report or mark on an entry: a moderator's mark is stamped after it, so it reviews everything seen. */

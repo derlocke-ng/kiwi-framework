@@ -65,6 +65,7 @@
   "fd.reportSend": "Wyślij zgłoszenie",
   "fd.reported": "Zgłoszono.",
   "fd.reportedMark": "Dzięki. Zostanie oznaczone, gdy zgodzi się jeszcze jedna osoba lub moderator.",
+  "fd.reportedNew": "Dzięki. Moderator się temu przyjrzy.",
   "fd.foldedModerator": "Zwinięte: zgłosił to moderator tej przestrzeni.",
   "fd.foldedReports": "Zwinięte: zgłosiło to kilka osób.",
   "fd.showAnyway": "Pokaż mimo to",

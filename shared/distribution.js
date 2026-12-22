@@ -57,6 +57,7 @@ export const DISTRIBUTION = {
   caldav: '',
   policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, requireSigned: false },
   spaces: [],
+  standing: null,
   apps: [],
   mounts: [],
 };

@@ -6,7 +6,7 @@ A market on nostr: listings with photos for the community a mount serves, found 
 
 - A **listing** is a kind 30830 addressable event: `d` a random id, `a` the space, `key` the id of the key it is sealed with (the space's, or one of the seller's audiences for a listing to friends or a circle), `expiration` (NIP-40, 30 to 90 days), and for a listing to the space its search labels; content sealed to `{ v: 1, title, text, category, price, from, ships: [<country>|"EU"|"WW"…], pickup, media: [<media object>…], contact, status: "open"|"reserved"|"sold", name, at }`. Editing, renewing and marking it reserved or sold republish it under the same `d`; deleting publishes `{ del: 1 }` under the same key.
 - **Search labels** are NIP-32 `l` tags in the namespace `wjs/label`: for each of `cat:<category>`, `from:<country>`, `to:<destination>`, `cat:<category>|to:<destination>`, `pickup:<country>`, `cat:<category>|pickup:<country>`, the first 16 hex characters of HKDF-SHA-256 under the space key with info `wjs/label/v1|<word>` (`shared/sealed.js`). A buyer in Austria looking for seeds asks for the labels of `cat:seeds|to:AT`, `…|to:EU` and `…|to:WW`. The relays match codes; anyone who knows the space computes them too.
-- **Reports**: NIP-56 with the listing's `a`, `e` and `["k", "30830"]`. One by a moderator of the space folds a listing away on its own, three by anyone else do.
+- **Reports**: NIP-56 with the listing's `a`, `e` and `["k", "30830"]`. One by a moderator of the space folds a listing away on its own, three by others do (new accounts' only reach the moderators, on a hub that says whose reports count).
 
 ## Files
 

@@ -15,6 +15,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { KINDS, now, seal, sign } from '../../shared/events.js';
+import { hexToBytes } from '../../shared/nostr.mjs';
 import { absent, device, run, sleep, startBoard, testHub, until } from './env.mjs';
 
 const step = (s) => console.log(`• ${s}`);
@@ -403,6 +405,8 @@ export async function chatSuite(env, { app, settings, boards }) {
   await until(async () => (await A.textContent('#groupMembers')).includes('Sam'), 'Sam is listed', 20000);
   A.removeAllListeners('dialog');
   A.on('dialog', (d) => d.dismiss());
+  // what a changed copy of the app would keep of the group on Sam's device
+  const kept = await S.evaluate((pub) => ({ ...window.kiwi.groups.entry(pub), sk: JSON.parse(localStorage.getItem('wjs.identity')).sk }), link.match(/#\/group\/([0-9a-f]{64})/)[1]);
   await A.click(`#groupMembers [data-remove="${pkS}"]`);
   await A.waitForSelector('dialog.modal [data-ok]');
   await A.click('dialog.modal [data-ok]');
@@ -412,6 +416,34 @@ export async function chatSuite(env, { app, settings, boards }) {
   await say(A, 'after the rekey', '#groupComposer');
   await until(async () => (await groupMessages(B)).includes('after the rekey'), 'B reads with the new key', 40000);
   await until(async () => (await groupMessages(A2)).includes('after the rekey'), 'so does A’s other device', 40000);
+
+  step('Sam kept the group’s keys: a message dated before the removal, and a flood, reach nobody; a device that signs in later has the history without them');
+  const forged = (content, at) => sign({ kind: KINDS.GROUP_MESSAGE, content, tags: [['h', kept.pub]], created_at: at }, kept.sk);
+  const slip = async (content, at) => env.relayPublish(sign({ kind: KINDS.GROUP_MESSAGE, content: await seal(hexToBytes(kept.k), forged(content, at)), tags: [], created_at: at }, kept.w));
+  await slip('I never agreed to this', now() - 3600);
+  for (let i = 0; i < 20; i++) await slip(`flood ${i}`, now() - 30);
+  await say(B, 'just us again', '#groupComposer');
+  await until(async () => (await groupMessages(A)).includes('just us again') && (await groupMessages(A2)).includes('just us again'), 'the group goes on', 30000);
+  for (const p of [A, B, A2]) {
+    await p.reload();
+    await p.waitForSelector('#groupComposer textarea');
+    await until(async () => (await groupMessages(p)).includes('just us again'), 'the group after a reload', 30000);
+    const there = await groupMessages(p);
+    assert.ok(there.includes('hello crew') && there.includes('hi all'), 'what was said stays, also Sam’s');
+    assert.ok(!there.some((x) => x.startsWith('flood') || x.startsWith('I never')), `nothing slipped in: ${there.join('|')}`);
+    assert.equal((await p.textContent('#groupMembers')).split(':')[0].trim().startsWith('2'), true, 'two in it');
+  }
+  const N = await dev('N');
+  await N.goto(SETTINGS);
+  await N.evaluate((id) => localStorage.setItem('wjs.identity', id), await B.evaluate(() => localStorage.getItem('wjs.identity')));
+  await open(N, '#/groups');
+  await until(async () => (await texts(N, '#groupList .conv-name')).includes('Crew'), 'the group on B’s new device', 40000);
+  await N.click('#groupList .conv');
+  await until(async () => (await groupMessages(N)).filter((x) => ['hello crew', 'hi all', 'just us again'].includes(x)).length === 3, 'the old messages too, by the host’s list', 40000);
+  await sleep(1500);
+  const onNew = await groupMessages(N);
+  assert.ok(!onNew.some((x) => x.startsWith('flood') || x.startsWith('I never')), 'and nothing slipped in');
+  await N.ctx.close();
 
   step('files: A sends B a photo while B is away, sealed on A’s media server; B sees and saves it later; a file in the group too');
   const groupA = await A.evaluate(() => location.hash);

@@ -185,6 +185,25 @@ export function useBlocks(): any {
   return blocks;
 }
 
+/** Whose likes and reports count here, and who is banned (shared/standing.js), re-rendering when that changes. */
+export function useStanding(): any {
+  const kiwi = useKiwi();
+  useKiwiTick();
+  const standing = kiwi.standing;
+  const sub = useCallback((cb: () => void) => (standing ? standing.onChange(cb) : () => {}), [standing]);
+  useTick(sub);
+  return standing;
+}
+
+/** Is someone hidden on this page: blocked by this person, or banned from the page's space? Never the person themselves. */
+export function useHidden(): (pk: string) => boolean {
+  const me = useIdentity()?.pk;
+  const blocks = useBlocks();
+  const standing = useStanding();
+  const space = useSpace();
+  return (pk: string) => pk !== me && Boolean(blocks?.isBlocked(pk) || standing?.banned(pk, space));
+}
+
 /** A value kept in React state and mirrored to a setter when it changes (controlled inputs over plain functions). */
 export function useLocal<T>(initial: () => T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(initial);

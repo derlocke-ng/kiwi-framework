@@ -1,5 +1,7 @@
 // The framework's widgets: what an app builds its screens from.
 
+export type { Bans } from './Bans';
+export { BanNotice, BannedList, BanStatus, useBans } from './Bans';
 export type { CollectionProps } from './Collection';
 export { Collection } from './Collection';
 export type { FeedProps } from './Feed';

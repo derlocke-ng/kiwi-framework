@@ -337,6 +337,7 @@
   "account.signOutOthersDone": "The other devices sign out when they next connect.",
   "account.signOutDevice": "Sign out",
   "how.spaces": "Every board, feed or market here serves one space: a named community with rules, moderators and, when it has them, relays of its own. Posts name their space, so one space’s posts never mix with another’s, and two hubs that name the same space share it.",
+  "how.standing": "New accounts can like and report too, but it only starts to count later: a like helps someone become a seller, and a report hides or marks a post, when it comes from someone who has been in {feed} for {days} days and has {posts} posts there. Moderators see every report.",
   "how.audiences": "Posts for friends or a circle are sealed with a key only its members are given, each in a sealed note. When someone leaves (you unfriend or block them, or take them out of the circle), the next posts use a new key they never get; what they could read before stays readable to them. “Only me” uses a key no one else is ever given.",
   "how.caldav": "The calendar lives on a CalDAV server: your Nextcloud or another. Your browser asks it directly, or through the hub when the hub forwards to its own Nextcloud; nothing of the calendar goes to relays. The login is kept in your settings, encrypted to your key. Reminders show while a page of the calendar is open.",
   "gate.account.title": "{app} asks for an account",
@@ -481,5 +482,27 @@
   "pq.friendPin": "Remove them as a friend first.",
   "pq.strict": "This hub hides messages that should be signed but aren’t.",
   "pq.unsigned": "A message arrived without a signature, so this hub hid it.",
-  "audience.needsSecret": "This device needs your second secret before it can post to these readers."
+  "audience.needsSecret": "This device needs your second secret before it can post to these readers.",
+  "ban.ban": "Ban this person…",
+  "ban.lift": "Lift the ban",
+  "ban.title": "Ban {name}?",
+  "ban.text": "What {name} writes in {spaces} will be hidden for everyone, and their likes and reports stop counting. They are told about it. You can lift the ban at any time.",
+  "ban.do": "Ban",
+  "ban.done": "Banned. What they write here is hidden for everyone.",
+  "ban.lifted": "The ban is lifted.",
+  "ban.status": "Banned from {space}",
+  "ban.you": "A moderator has banned you from {space}. Others no longer see what you write here.",
+  "ban.ask": "Write to the moderator",
+  "ban.askText": "Hello, I am banned from {space}. Can we talk about it?",
+  "ban.list": "Banned people",
+  "ban.listText": "What they write is hidden for everyone in {spaces}.",
+  "ban.none": "Nobody is banned.",
+  "ban.since": "Banned on {date} by {name}",
+  "ban.me": "you",
+  "report.pending": {
+    "one": "{n} report waits for you",
+    "other": "{n} reports wait for you"
+  },
+  "report.fine": "Fine as it is",
+  "report.fineDone": "Done. The reports so far are settled."
 }

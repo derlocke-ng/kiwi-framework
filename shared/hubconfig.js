@@ -164,6 +164,7 @@ export function describeHub(config, { version = '', framework = '' } = {}) {
     policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, requireSigned: false, ...(config.policy || {}) },
     // the spaces as built: their addresses are what another hub names to serve the same space
     spaces: resolveSpaces(config).map((s) => ({ id: s.id, address: s.address, owner: s.owner, owned: s.owned, ...(s.owned ? {} : { hub: s.hub }), name: s.name, description: s.description, relays: [...s.relays], moderators: [...s.moderators], adult: s.adult })),
+    ...(config.standing ? { standing: { space: config.standing.space || null, days: Number(config.standing.days) || 0, posts: Number(config.standing.posts) || 0 } } : {}),
     mounts: (config.mounts || []).map((m) => ({
       id: m.id,
       app: m.app,

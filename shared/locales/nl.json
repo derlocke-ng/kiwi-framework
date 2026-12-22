@@ -337,6 +337,7 @@
   "account.signOutOthersDone": "De andere apparaten melden zich af bij hun volgende verbinding.",
   "account.signOutDevice": "Afmelden",
   "how.spaces": "Elk bord, elke feed en elke markt hier dient één space: een benoemde gemeenschap met regels, moderatoren en, als ze die heeft, eigen relays. Berichten noemen hun space, dus de berichten van één space raken nooit vermengd met die van een andere, en twee hubs die dezelfde space noemen, delen hem.",
+  "how.standing": "Nieuwe accounts kunnen ook liken en melden, maar het telt pas later: een like helpt iemand om verkoper te worden, en een melding verbergt of markeert een bericht, als die komt van iemand die al {days} dagen in {feed} zit en daar {posts} berichten heeft. Moderatoren zien elke melding.",
   "how.audiences": "Berichten voor vrienden of een kring worden verzegeld met een sleutel die alleen de leden krijgen, elk in een verzegeld bericht. Als iemand vertrekt (je ontvriendt of blokkeert diegene, of haalt diegene uit de kring), gebruiken de volgende berichten een nieuwe sleutel die diegene nooit krijgt; wat diegene eerder kon lezen, blijft leesbaar. “Alleen ik” gebruikt een sleutel die niemand anders ooit krijgt.",
   "how.caldav": "De agenda staat op een CalDAV-server: je Nextcloud of een andere. Je browser vraagt hem rechtstreeks, of via de hub als de hub doorstuurt naar zijn eigen Nextcloud; niets van de agenda gaat naar relays. De aanmelding staat in je instellingen, versleuteld met je sleutel. Herinneringen verschijnen zolang een pagina van de agenda open is.",
   "gate.account.title": "{app} vraagt om een account",
@@ -481,5 +482,27 @@
   "pq.friendPin": "Verwijder deze persoon eerst als vriend.",
   "pq.strict": "Deze hub verbergt berichten die ondertekend hadden moeten zijn, maar dat niet zijn.",
   "pq.unsigned": "Er kwam een bericht zonder handtekening binnen, dus deze hub heeft het verborgen.",
-  "audience.needsSecret": "Dit apparaat heeft je tweede geheim nodig voordat het voor deze lezers kan plaatsen."
+  "audience.needsSecret": "Dit apparaat heeft je tweede geheim nodig voordat het voor deze lezers kan plaatsen.",
+  "ban.ban": "Deze persoon verbannen…",
+  "ban.lift": "Ban opheffen",
+  "ban.title": "{name} verbannen?",
+  "ban.text": "Wat {name} schrijft in {spaces} wordt voor iedereen verborgen, en likes en meldingen van deze persoon tellen niet meer. De persoon krijgt dit te zien. Je kunt de ban altijd opheffen.",
+  "ban.do": "Verbannen",
+  "ban.done": "Verbannen. Wat deze persoon hier schrijft, is voor iedereen verborgen.",
+  "ban.lifted": "De ban is opgeheven.",
+  "ban.status": "Verbannen uit {space}",
+  "ban.you": "Een moderator heeft je verbannen uit {space}. Anderen zien niet meer wat je hier schrijft.",
+  "ban.ask": "De moderator een bericht sturen",
+  "ban.askText": "Hallo, ik ben verbannen uit {space}. Kunnen we erover praten?",
+  "ban.list": "Verbannen mensen",
+  "ban.listText": "Wat zij schrijven in {spaces} is voor iedereen verborgen.",
+  "ban.none": "Niemand is verbannen.",
+  "ban.since": "Verbannen op {date} door {name}",
+  "ban.me": "jou",
+  "report.pending": {
+    "one": "{n} melding wacht op je",
+    "other": "{n} meldingen wachten op je"
+  },
+  "report.fine": "Prima zo",
+  "report.fineDone": "Klaar. De meldingen tot nu toe zijn afgehandeld."
 }

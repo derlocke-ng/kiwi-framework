@@ -18,8 +18,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { FeedData } from '../../apps/feed/data/feed.js';
+import { KINDS, now, sign } from '../../shared/events.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
-import { spaceAddress, spaceKey } from '../../shared/spaces.js';
+import { markTags } from '../../shared/social.js';
+import { resolveSpaces, spaceAddress, spaceKey } from '../../shared/spaces.js';
 import { absent, device, run, sleep, testHub, until } from './env.mjs';
 
 const step = (s) => console.log(`• ${s}`);
@@ -31,11 +34,11 @@ const keypair = () => {
 
 /**
  * @param {any} env  from env.mjs (run)
- * @param {{ app: string, settings: string, space: string, moderator?: { sk: string, pk: string } | null, club?: string | null }} where
- *   app: the feed on the space; space: its address; moderator: a key the space names as one (its report is checked);
+ * @param {{ app: string, settings: string, space: string, theSpace?: any, moderator?: { sk: string, pk: string } | null, club?: string | null }} where
+ *   app: the feed on the space; space: its address; theSpace: the same as resolveSpaces() gives it (with a moderator); moderator: a key the space names as one (its report is checked);
  *   club: a mount of the feed that asks for an account (the gate is checked)
  */
-export async function feedSuite(env, { app, settings, space, moderator = null, club = null }) {
+export async function feedSuite(env, { app, settings, space, moderator = null, theSpace = null, club = null }) {
   // a key of its own per device, set once (an account made later must survive the next page)
   const init = ({ relay, identity }) => {
     localStorage.setItem('wjs.relays', JSON.stringify([relay]));
@@ -452,8 +455,9 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   await A.click('dialog.modal [data-ok]');
   await until(async () => !(await A.$('#panel')) && (await diaryCard(A, 'Balcony tomatoes').count()) === 0, 'gone on A', 20000);
   await open(D);
+  // what is there first: “gone” alone is also true of a list that has not been drawn yet
+  await until(async () => (await diaryCard(D, 'Autoflower run #1').locator('[data-done]').count()) === 1, 'the other shows as finished on D', 20000);
   await until(async () => (await diaryCard(D, 'Balcony tomatoes').count()) === 0, 'gone on D', 20000);
-  assert.equal(await diaryCard(D, 'Autoflower run #1').locator('[data-done]').count(), 1, 'the other shows as finished');
   await tab(D, 'friends');
   await tab(A, 'space');
 
@@ -487,7 +491,7 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
     await C.selectOption('#reportForm [name=type]', 'ad');
     await C.click('#reportForm .btn-danger');
     await until(async () => !(await C.$('#reportForm')), 'report sent', 20000);
-    assert.match(await C.textContent('.toast-success'), /once another person or a moderator agrees/);
+    assert.match(await C.textContent('.toast-success'), /once another person or a moderator agrees|A moderator will take a look/);
     assert.ok(await absent(C, '.entry-locked[data-label=ad]'), 'one report does not mark it');
     await open(M);
     await tab(M, 'review');
@@ -546,6 +550,65 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
     await until(async () => (await C.$$('.diary-card[data-label=ad][data-title="Clone shop diary"]')).length === 1, 'an ad on C', 20000);
     assert.match(await diaryCard(C, 'Clone shop diary').locator('.diary-title').textContent(), /shown to people with an account/);
     await tab(C, 'space');
+
+    step('four keys made a moment ago report an entry as an ad: nothing happens to it, and the moderator is told');
+    await open(A);
+    await post(A, 'Harvest photos tomorrow', 'space');
+    const newest = async () => (await env.relayEvents([{ kinds: [KINDS.FEED_ENTRY], authors: [pkA] }])).sort((a, b) => b.created_at - a.created_at)[0];
+    await until(async () => Boolean(await newest()), 'the entry on the relay');
+    const target = await newest();
+    const address = `${target.kind}:${pkA}:${target.tags.find((t) => t[0] === 'd')[1]}`;
+    const fakes = Array.from({ length: 4 }, keypair);
+    const about = [['p', pkA, 'other'], ['e', target.id, 'other'], ['a', address], ['k', String(target.kind)], ['a', space]];
+    for (const f of fakes) await env.relayPublish(sign({ kind: KINDS.REPORT, created_at: now(), tags: [...about, ...markTags('ad')], content: '' }, f.sk));
+    await open(M);
+    await tab(M, 'review');
+    await until(async () => (await entryTexts(M)).includes('Harvest photos tomorrow'), 'under Reported on M', 20000);
+    await until(async () => /4 reports wait for your review/.test((await texts(M, '.entry-review')).join()), 'the moderator sees all four', 20000);
+    await open(C);
+    await until(async () => (await entryTexts(C)).includes('Harvest photos tomorrow'), 'open for everyone else', 20000);
+    await sleep(1500);
+    assert.ok((await entryTexts(C)).includes('Harvest photos tomorrow'), 'four new keys neither mark it nor fold it');
+    step('two of them have been around for two months and posted: now their reports count');
+    for (const f of fakes.slice(0, 2)) {
+      const net = { db: {}, pool: { urls: [env.nostrUrl] }, sync: { publish: (ev) => env.relayPublish(ev) } };
+      const theirs = new FeedData(net, f, { space: { ...theSpace, address: space }, audiences: () => ({}) });
+      for (let i = 0; i < 3; i++) await theirs.post({ text: `quiet words ${i}`, audience: 'space' });
+    }
+    // what a moderator's device said when it first saw them
+    const seen = [['L', 'wjs/standing'], ['l', 'seen', 'wjs/standing'], ['a', space], ...fakes.slice(0, 2).map((f) => ['p', f.pk])];
+    await env.relayPublish(sign({ kind: KINDS.LABEL, created_at: now() - 61 * 86_400, tags: seen, content: '' }, moderator.sk));
+    await until(async () => (await C.$$(`.entry[data-address="${address}"] .entry-locked[data-label=ad]`)).length === 1, 'an ad on C, by two reports that count', 20000);
+
+    step('the moderator bans the writer: gone for everyone else, told on their own page, listed and lifted in the settings');
+    await tab(M, 'space');
+    await until(async () => (await entryTexts(M)).includes('Harvest photos tomorrow'), 'in the space on M', 20000);
+    await menu(M, 'Harvest photos', 'Ban this person…');
+    await M.waitForSelector('dialog.modal [data-ok]');
+    assert.match(await M.textContent('dialog.modal .modal-text'), /hidden for everyone/);
+    await M.click('dialog.modal [data-ok]');
+    await until(async () => (await M.$$(`.entry a[href="#/p/${pkA}"]`)).length === 0, 'A’s entries gone on M', 20000);
+    await until(async () => (await C.$$(`.entry a[href="#/p/${pkA}"]`)).length === 0, 'and on C, without a reload', 20000);
+    await open(A);
+    await A.waitForSelector('#banNotice', { timeout: 20000 });
+    await until(async () => (await entryTexts(A)).includes('Harvest photos tomorrow'), 'the writer still sees their own', 20000);
+    await open(C);
+    // other people's entries first: an empty list would say “gone” too
+    await until(async () => (await C.$$('.entry')).length > 0, 'the space on C after a reload', 20000);
+    await sleep(500);
+    assert.equal((await C.$$(`.entry a[href="#/p/${pkA}"]`)).length, 0, 'still gone after a reload');
+    assert.ok(await absent(C, '#banNotice'));
+    await C.goto(`${app}#/settings`);
+    await C.waitForSelector('#how');
+    assert.ok(await absent(C, '#bannedPeople'), 'the list is for moderators');
+    assert.match(await C.textContent('#how [data-how=standing]'), /60 days/);
+    await M.goto(`${app}#/settings`);
+    await M.waitForSelector(`#bannedPeople [data-banned="${pkA}"]`);
+    await M.click(`#bannedPeople [data-banned="${pkA}"] [data-act=lift-ban]`);
+    await until(async () => (await M.$$('#bannedPeople [data-banned]')).length === 0, 'lifted', 20000);
+    await until(async () => absent(A, '#banNotice'), 'A is told no more', 20000);
+    await open(C);
+    await until(async () => (await C.$$(`.entry a[href="#/p/${pkA}"]`)).length > 0, 'A’s entries are back on C', 20000);
     await M.ctx.close();
   }
 
@@ -553,7 +616,7 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   await open(C);
   await until(async () => (await entryTexts(C)).includes('Week 2: first true leaves #grow'), 'A’s entry on C');
   await menu(C, 'Week 2', 'Block this person');
-  await until(async () => (await entryTexts(C)).length === 0, 'A’s entries gone on C', 15000);
+  await until(async () => (await C.$$(`.entry a[href="#/p/${pkA}"]`)).length === 0, 'A’s entries gone on C', 15000);
 
   if (club) {
     step('a mount that asks for an account: a key alone gets the gate, registers, and comes back');
@@ -588,11 +651,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
       { app: 'feed', id: 'outpost', name: 'Outpost', icon: 'sprout', space: 'grow' },
       { app: 'feed', id: 'club', name: 'Club', icon: 'newspaper', requireAccount: true },
     ],
-    { id: hubId, name: 'Feed hub', spaces: [{ id: 'grow', name: 'Grow reports', moderators: [mod.pk] }] },
+    { id: hubId, name: 'Feed hub', spaces: [{ id: 'grow', name: 'Grow reports', moderators: [mod.pk] }], standing: { space: 'grow', days: 60, posts: 2 } },
   );
   await run(
     'feed',
-    (env) => feedSuite(env, { app: `${env.base}outpost/`, settings: `${env.base}settings.html`, space: address, moderator: mod, club: `${env.base}club/` }),
+    (env) => feedSuite(env, { app: `${env.base}outpost/`, settings: `${env.base}settings.html`, space: address, theSpace: resolveSpaces({ id: hubId, spaces: [{ id: 'grow' }] })[0], moderator: mod, club: `${env.base}club/` }),
     { webRoot: site },
   );
 }

@@ -337,6 +337,7 @@
   "account.signOutOthersDone": "Die anderen Geräte melden sich bei ihrer nächsten Verbindung ab.",
   "account.signOutDevice": "Abmelden",
   "how.spaces": "Jedes Brett, jeder Feed und jeder Markt hier dient einem Space: einer benannten Gemeinschaft mit Regeln, Moderatoren und, wenn sie welche hat, eigenen Relays. Beiträge nennen ihren Space, darum vermischen sich die Beiträge eines Space nie mit denen eines anderen, und zwei Hubs, die denselben Space nennen, teilen ihn.",
+  "how.standing": "Auch neue Konten können liken und melden, aber es zählt erst später: Ein Like hilft jemandem, Verkäufer zu werden, und eine Meldung blendet einen Beitrag aus oder markiert ihn, wenn sie von jemandem kommt, der seit {days} Tagen in {feed} dabei ist und dort {posts} Beiträge hat. Moderatoren sehen jede Meldung.",
   "how.audiences": "Beiträge für Freunde oder einen Kreis sind mit einem Schlüssel versiegelt, den nur dessen Mitglieder bekommen, jeweils in einer versiegelten Nachricht. Wenn jemand geht (du entfreundest oder blockierst die Person oder nimmst sie aus dem Kreis), nutzen die nächsten Beiträge einen neuen Schlüssel, den sie nie bekommt; was sie vorher lesen konnte, bleibt für sie lesbar. „Nur ich“ nutzt einen Schlüssel, den niemand sonst je bekommt.",
   "how.caldav": "Der Kalender liegt auf einem CalDAV-Server: deiner Nextcloud oder einem anderen. Dein Browser fragt ihn direkt, oder über den Hub, wenn der Hub an seine eigene Nextcloud weiterreicht; nichts vom Kalender geht an Relays. Die Anmeldung liegt in deinen Einstellungen, verschlüsselt mit deinem Schlüssel. Erinnerungen erscheinen, solange eine Seite des Kalenders offen ist.",
   "gate.account.title": "{app} braucht ein Konto",
@@ -481,5 +482,27 @@
   "pq.friendPin": "Entferne die Person zuerst als Freund.",
   "pq.strict": "Dieser Hub blendet Nachrichten aus, die signiert sein sollten, es aber nicht sind.",
   "pq.unsigned": "Eine Nachricht kam ohne Signatur an, daher hat dieser Hub sie ausgeblendet.",
-  "audience.needsSecret": "Dieses Gerät braucht dein zweites Geheimnis, bevor es für diese Leser posten kann."
+  "audience.needsSecret": "Dieses Gerät braucht dein zweites Geheimnis, bevor es für diese Leser posten kann.",
+  "ban.ban": "Diese Person sperren …",
+  "ban.lift": "Sperre aufheben",
+  "ban.title": "{name} sperren?",
+  "ban.text": "Was {name} in {spaces} schreibt, wird für alle ausgeblendet, und Likes und Meldungen dieser Person zählen nicht mehr. Sie erfährt davon. Du kannst die Sperre jederzeit aufheben.",
+  "ban.do": "Sperren",
+  "ban.done": "Gesperrt. Was die Person hier schreibt, ist für alle ausgeblendet.",
+  "ban.lifted": "Die Sperre ist aufgehoben.",
+  "ban.status": "In {space} gesperrt",
+  "ban.you": "Ein Moderator hat dich in {space} gesperrt. Andere sehen nicht mehr, was du hier schreibst.",
+  "ban.ask": "Dem Moderator schreiben",
+  "ban.askText": "Hallo, ich bin in {space} gesperrt. Können wir darüber reden?",
+  "ban.list": "Gesperrte Leute",
+  "ban.listText": "Was sie schreiben, ist in {spaces} für alle ausgeblendet.",
+  "ban.none": "Niemand ist gesperrt.",
+  "ban.since": "Gesperrt am {date} von {name}",
+  "ban.me": "dir",
+  "report.pending": {
+    "one": "{n} Meldung wartet auf dich",
+    "other": "{n} Meldungen warten auf dich"
+  },
+  "report.fine": "In Ordnung so",
+  "report.fineDone": "Erledigt. Die bisherigen Meldungen sind abgehakt."
 }

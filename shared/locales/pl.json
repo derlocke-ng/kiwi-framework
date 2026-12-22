@@ -355,6 +355,7 @@
   "account.signOutOthersDone": "Inne urządzenia wylogują się przy następnym połączeniu.",
   "account.signOutDevice": "Wyloguj",
   "how.spaces": "Każda tablica, kanał czy rynek tutaj obsługuje jedną przestrzeń: nazwaną społeczność z zasadami, moderatorami i, gdy je ma, własnymi przekaźnikami. Wpisy wskazują swoją przestrzeń, więc wpisy jednej przestrzeni nigdy nie mieszają się z wpisami innej, a dwa huby wskazujące tę samą przestrzeń dzielą ją.",
+  "how.standing": "Nowe konta też mogą lubić i zgłaszać, ale liczy się to dopiero później: polubienie pomaga komuś zostać sprzedawcą, a zgłoszenie ukrywa lub oznacza wpis, gdy pochodzi od osoby, która jest w {feed} od {days} dni i ma tam wpisy (co najmniej {posts}). Moderatorzy widzą każde zgłoszenie.",
   "how.audiences": "Wpisy dla znajomych lub kręgu są pieczętowane kluczem, który dostają tylko jego członkowie, każdy w zapieczętowanej wiadomości. Gdy ktoś odchodzi (usuwasz go ze znajomych, blokujesz albo wyjmujesz z kręgu), kolejne wpisy używają nowego klucza, którego nigdy nie dostanie; to, co mógł przeczytać wcześniej, pozostaje dla niego czytelne. „Tylko ja” używa klucza, którego nikt inny nigdy nie dostaje.",
   "how.caldav": "Kalendarz znajduje się na serwerze CalDAV: twoim Nextcloud lub innym. Przeglądarka pyta go bezpośrednio albo przez hub, gdy hub przekazuje do własnego Nextcloud; nic z kalendarza nie trafia do przekaźników. Logowanie jest w twoich ustawieniach, zaszyfrowane twoim kluczem. Przypomnienia pojawiają się, gdy strona kalendarza jest otwarta.",
   "gate.account.title": "{app} wymaga konta",
@@ -505,5 +506,29 @@
   "pq.friendPin": "Najpierw usuń tę osobę ze znajomych.",
   "pq.strict": "Ten hub ukrywa wiadomości, które powinny być podpisane, a nie są.",
   "pq.unsigned": "Przyszła wiadomość bez podpisu, więc ten hub ją ukrył.",
-  "audience.needsSecret": "To urządzenie potrzebuje Twojego drugiego sekretu, zanim będzie mogło publikować dla tych czytelników."
+  "audience.needsSecret": "To urządzenie potrzebuje Twojego drugiego sekretu, zanim będzie mogło publikować dla tych czytelników.",
+  "ban.ban": "Zbanuj tę osobę…",
+  "ban.lift": "Cofnij ban",
+  "ban.title": "Zbanować: {name}?",
+  "ban.text": "To, co {name} pisze w {spaces}, zostanie ukryte dla wszystkich, a polubienia i zgłoszenia tej osoby przestaną się liczyć. Ta osoba się o tym dowie. Ban możesz cofnąć w każdej chwili.",
+  "ban.do": "Zbanuj",
+  "ban.done": "Zbanowano. To, co ta osoba tu pisze, jest ukryte dla wszystkich.",
+  "ban.lifted": "Ban został cofnięty.",
+  "ban.status": "Ban w {space}",
+  "ban.you": "Moderator nałożył na ciebie ban w {space}. Inni nie widzą już tego, co tu piszesz.",
+  "ban.ask": "Napisz do moderatora",
+  "ban.askText": "Cześć, mam ban w {space}. Czy możemy o tym porozmawiać?",
+  "ban.list": "Zbanowane osoby",
+  "ban.listText": "To, co piszą w {spaces}, jest ukryte dla wszystkich.",
+  "ban.none": "Nikt nie jest zbanowany.",
+  "ban.since": "Ban od {date}, nałożony przez: {name}",
+  "ban.me": "ciebie",
+  "report.pending": {
+    "one": "{n} zgłoszenie czeka na ciebie",
+    "few": "{n} zgłoszenia czekają na ciebie",
+    "many": "{n} zgłoszeń czeka na ciebie",
+    "other": "{n} zgłoszenia czeka na ciebie"
+  },
+  "report.fine": "Jest w porządku",
+  "report.fineDone": "Gotowe. Dotychczasowe zgłoszenia są załatwione."
 }

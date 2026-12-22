@@ -7,12 +7,14 @@ import { type FormEvent, useState } from 'react';
 import { npub } from '../../../shared/account.js';
 import { relTime, tErr } from '../../../shared/i18n.js';
 import { REPORT_TYPES } from '../../../shared/moderation.js';
+import { isModerator } from '../../../shared/spaces.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
-import { useBlocks, useIdentity, useKiwi, usePeople, useT, useTrusts } from '../../../ui/hooks';
+import { useBlocks, useHidden, useIdentity, useKiwi, usePeople, useSpace, useT, useTrusts } from '../../../ui/hooks';
 import { chatMount } from '../../../ui/notify';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
+import { useBans } from '../../../ui/widgets/Bans';
 import { Markdown } from '../../../ui/widgets/Markdown';
 import { MediaImage } from '../../../ui/widgets/MediaImage';
 import { Modal } from '../../../ui/widgets/Modal';
@@ -22,14 +24,22 @@ import { useMarket, useNameOf, usePlaceName, usePrefs, useSellers, useSocial } f
 
 const fail = (err: unknown) => toast(tErr(err), 'error');
 
+/** Reports on a listing that wait for a moderator, for a moderator; nobody else is told. */
+function useWaiting(listing: any): number {
+  const id = useIdentity();
+  const space = useSpace();
+  const social = useSocial();
+  return listing.pubkey !== id.pk && isModerator(space, id.pk) ? social.pending(listing.address) : 0;
+}
+
 /** A listing in the grid: its first photo, title, price, where it is; reserved or sold on it. */
 export function ListingCard({ listing }: { listing: any }) {
   const t = useT();
   const trusts = useTrusts();
   const placeName = usePlaceName();
   const social = useSocial();
-  const blocks = useBlocks();
-  const folded = social.collapsed(listing, (pk: string) => Boolean(blocks?.isBlocked(pk)));
+  const folded = social.collapsed(listing, useHidden());
+  const waiting = useWaiting(listing);
   // shown only to its seller and the moderators while the seller may not sell here
   const sellers = useSellers();
   const pending = sellers.ruled && sellers.status(listing.pubkey).ok !== true;
@@ -61,6 +71,7 @@ export function ListingCard({ listing }: { listing: any }) {
           {listing.expired ? ` · ${t('mk.expired')}` : ''}
         </span>
         {pending ? <span className="listing-pending">{t('mk.seller.pending')}</span> : null}
+        {waiting ? <span className="listing-pending">{t('report.pending', { n: waiting })}</span> : null}
       </span>
     </a>
   );
@@ -132,7 +143,9 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
   const [reporting, setReporting] = useState(false);
   const [open, setOpen] = useState(false);
   const mine = listing.pubkey === id.pk;
-  const folded = social.collapsed(listing, (pk: string) => Boolean(blocks?.isBlocked(pk)));
+  const folded = social.collapsed(listing, useHidden());
+  const waiting = useWaiting(listing);
+  const bans = useBans();
   const name = nameOf(listing.pubkey, listing.name);
   const saved: string[] = prefs.get('saved', []) || [];
   const isSaved = saved.includes(listing.address);
@@ -180,8 +193,19 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
                         .catch(fail),
                   },
                 ]),
+            ...(waiting
+              ? [
+                  {
+                    label: t('report.fine'),
+                    icon: 'check',
+                    act: 'report-fine',
+                    run: () => social.settle(listing).then(() => toast(t('report.fineDone'), 'success'), fail),
+                  },
+                ]
+              : []),
             ...(social.reportedByMe(listing.address) ? [] : [{ label: t('mk.report'), icon: 'shield', run: () => setReporting(true) }]),
             { label: t('mk.block'), icon: 'x', danger: true, run: () => blocks.block(listing.pubkey).then(() => toast(t('mk.blocked'), 'success'), fail) },
+            ...bans.items(listing.pubkey, name),
           ]),
     ]);
   if (folded && !open) {
@@ -207,6 +231,11 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
           <Icon name="ellipsis" />
         </button>
       </header>
+      {waiting ? (
+        <p className="report-pending" data-pending={waiting}>
+          <Icon name="shield" /> {t('report.pending', { n: waiting })}
+        </p>
+      ) : null}
       <p className="listing-badges">
         <span className="badge">{t(`mk.cat.${listing.category}`)}</span>
         {listing.status !== 'open' ? <span className={`badge listing-status ${listing.status}`}>{t(`mk.status.${listing.status}`)}</span> : null}

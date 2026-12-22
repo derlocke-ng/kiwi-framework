@@ -1075,3 +1075,40 @@ select {
   vertical-align: -0.15rem;
   color: var(--accent-strong);
 }
+
+/* reports waiting for a moderator, and bans (ui/widgets/Bans.tsx) */
+.report-pending,
+.ban-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.5rem;
+  color: var(--danger);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.ban-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ban-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.ban-who {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ban-list .btn {
+  flex: none;
+}

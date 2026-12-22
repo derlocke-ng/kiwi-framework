@@ -3,9 +3,9 @@
 For the kiwi-server session (kiwi-modules), which forwarded both scan lists again on 22 December, and for anyone who
 asks later. The owner gave this session both scan bundles on 20 December (kiwi-framework at 36570bf, Armory at
 cbcb78a). Every finding was checked against the code first, by hand or with a failing test, before anything was
-changed. Everything below that says *released* is in a published kiwi-framework release, and Armory serves it
-(0.35.1 since 22 December, image `ghcr.io/derlocke-ng/armory:latest` built from that commit). Nothing open is
-described here beyond what the released docs already say.
+changed. Every version named below is a published kiwi-framework release, and Armory serves the newest one
+(`https://derlocke-ng.github.io/armory/hub.json` says which; the image `ghcr.io/derlocke-ng/armory:latest` is built
+from the same commit). Nothing open is described here beyond what the released docs already say.
 
 ## kiwi-framework
 
@@ -14,7 +14,7 @@ described here beyond what the released docs already say.
 | 1 | offline password guessing on account entries | confirmed (the docs said the entry could not be found; it can, by the author's npub) | 0.35.0: a password needs 50 bits by `shared/strength.js` and must not contain the username, a sign-in with a weaker one is told so, and the docs say how the entry is found. A server-assisted login (augmented PAKE) is not built: it needs a server, which a community hub does not have; noted for a company hub's own option (`docs/architecture.md`, account recovery) |
 | 2 | a pinned contact accepted in a classical wrap | confirmed | 0.34.3: such a message is read and marked; an unsigned change, friend removal or share from a pinned friend is refused. 0.34.4: that refusal waits until the friend has sealed and signed to this account once (pinning is one-sided). 0.36.0: a hub may refuse all of it, `HUB_REQUIRE_SIGNED` |
 | 3 | group events moved between groups | confirmed | 0.35.0: every inner event names its group (`h`); once a host's tagged info or kick is seen, untagged ones are refused |
-| 4 | removed members keep write authority | confirmed | 0.35.0: a kick names the next key (`after`); what a removed member writes after the kick is dropped. Not done: a removed member dating a message before the kick, or flooding, needs a group key that moves (a new address); written down as such |
+| 4 | removed members keep write authority | confirmed | 0.35.0: a kick names the next key (`after`); what a removed member writes after the kick is dropped. 0.38.0: the group moves to a new address with every new key, so a removed member can no longer post messages dated before the removal, or flood the group |
 | 5 | a future-dated join survives a kick | confirmed | 0.35.0: a join after a kick counts only when sealed with the key made after it; inner events dated more than ten minutes ahead wait |
 | 6 | a decoy entry blocks a login | confirmed | 0.34.3: the lookup stops only on an entry that opens and is its author's |
 | 7 | removed moderators keep authority | confirmed | 0.35.0: moderators read live from the space at every decision; a seller's approvals kept per moderator |
@@ -43,8 +43,8 @@ described here beyond what the released docs already say.
 | 2 | images from tags and dispatches | confirmed | the image is built and pushed from main pushes only; the tag trigger is gone; `packages: write` only on the job. No signed-tag check: Armory publishes no tags |
 | 3 | space owner keys derived from public ids | confirmed, and worse than stated: kiwi-framework counted that derived key as a moderator | 0.34.3: the derived key moderates nothing, and a definition under it changes neither name nor moderators (the hub's configuration decides). Forks name Armory's spaces by `{ id, hub: 'armory' }` |
 | 4 | blossom.band as an unencrypted fallback | refuted | nothing uploads unencrypted without the person agreeing to it after no server took the encrypted file; the misleading comment is corrected |
-| 5 | sellers by likes from any key | the owner's rule | options offered (approval only, or likes from keys with earlier posts); the owner leans towards a moderator's approval and put it off, so unchanged |
-| 6 | two reports mark a post | the owner's rule | options offered (moderators only, or reporters with earlier posts); the owner put it off, so unchanged |
+| 5 | sellers by likes from any key | the owner's rule | 0.38.0, the owner's rule: only likes by accounts that a moderator first saw 60 days ago and that have posted count, and the seller's own account has to be that old; or a moderator approves. Moderators can ban |
+| 6 | two reports mark a post | the owner's rule | 0.38.0, the owner's rule: only reports by such accounts mark or fold; the others go to the moderators |
 
 ## Short-lived TURN logins (kiwi-framework 0.35.1)
 

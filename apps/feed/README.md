@@ -19,7 +19,7 @@ The audience keys are derived, so every device of the writer has them: until 0.3
 - A **diary** (0.32) is a kind 30821 addressable event sealed like an entry: `{ v: 1, title, about, cover?, name, at, last, label?, done?, pinned? }`. An entry in it carries `diary` (the diary's `d`) and `step` inside its own seal and is sealed with the diary's key; relays see no link between them. A new entry republishes the diary with a later `last`; deleting a diary leaves its entries.
 - **Pins**: `pinned` inside an entry or a diary puts it at the top of its writer's page; the diaries a reader pins in the Diaries tab are in their settings (`feed`, `pinnedDiaries`).
 - A **comment** is a kind 30822 addressable event with the entry's address in an `a` tag and the entry's `key`, sealed with the entry's key: `{ text, name, at }`.
-- **Likes** are NIP-25 reactions (`+`, an empty content takes one back) with the entry's `a` and `["k", "30820"]`; **reports** NIP-56 with the entry's `a`, `e` and `k`. A report by one of the space's moderators folds an entry away on its own, three by anyone else do.
+- **Likes** are NIP-25 reactions (`+`, an empty content takes one back) with the entry's `a` and `["k", "30820"]`; **reports** NIP-56 with the entry's `a`, `e` and `k`. A report by one of the space's moderators folds an entry away on its own, three by others do. On a hub that says whose likes and reports count (`standing`, `docs/protocol.md` §12), new accounts' reports go to the moderators and fold or mark nothing.
 
 ## Files
 

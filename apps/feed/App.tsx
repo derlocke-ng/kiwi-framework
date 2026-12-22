@@ -40,7 +40,7 @@ export function FeedApp() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the identity
   useEffect(() => {
     const data = new FeedData(kiwi.net, identity, { space: kiwi.mountSpace, audiences: () => kiwi.audiences, pq: kiwi.pq }); // signs and checks posts (0.37)
-    const social = new Social(kiwi.net, identity, { space: () => kiwi.space() }).start(); // its moderators as the space's newest definition names them
+    const social = new Social(kiwi.net, identity, { space: () => kiwi.space(), standing: kiwi.standing }).start(); // its moderators as the space's newest definition names them
     const prefs = new AccountSettings(identity, kiwi.hubNet, NAMESPACE);
     let live = true;
     prefs
