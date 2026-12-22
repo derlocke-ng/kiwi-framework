@@ -160,6 +160,7 @@
   "fd.diaries.empty": "Ainda não há diários. Um diário é uma série de entradas: um cultivo da semente à colheita, uma obra, uma estação.",
   "fd.diaries.noMatch": "Nenhum diário corresponde.",
   "fd.pinned": "Fixado",
+  "fd.signed": "Assinado: publicado mesmo por esta pessoa",
   "fd.pinProfile": "Fixar no meu perfil",
   "fd.unpinProfile": "Desafixar do meu perfil",
   "fd.pinnedDone": "Fixado no seu perfil",

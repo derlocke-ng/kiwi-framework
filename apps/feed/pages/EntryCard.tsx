@@ -199,6 +199,12 @@ export function EntryCard({
           <a className="entry-author" href={`#/p/${entry.pubkey}`} title={npub(entry.pubkey)}>
             <span className="entry-name">{name}</span>
           </a>
+          {/* the writer's post-quantum signature held (shared/pq.js checkPost): it is theirs, even should nostr's signatures fall */}
+          {entry.signed ? (
+            <span className="entry-signed" data-signed="" role="img" aria-label={t('fd.signed')} title={t('fd.signed')}>
+              <Icon name="shield-check" />
+            </span>
+          ) : null}
           <span className="entry-meta muted small">
             <a href={entryHash(entry)} className="entry-when">
               {relTime(entry.at)}

@@ -103,6 +103,53 @@ test('an entry for the space opens with the space key for anyone; the relay sees
   assert.equal(await nowhere.openEntry(ev), null, 'nor does a feed on no space');
 });
 
+test('entries and diaries carry their writer’s post-quantum signature; one that does not hold is no post of theirs', async () => {
+  const { PostQuantum, postMsg, sigKeys } = await import('../../shared/pq.js');
+  const { newRoot } = await import('../../shared/account.js');
+  const { makeAddressable, seal } = await import('../../shared/events.js');
+  const n = net();
+  const ada = { ...person('ada'), root: newRoot() };
+  const bea = { ...person('bea'), root: newRoot() };
+  // PostQuantum as far as posts need it: the writer's signing key, and the reader's copy of hers (a friend's, pinned)
+  const quiet = () => ({
+    db: { query: async () => [], subscribe: () => () => {}, getMeta: async () => null, setMeta: async () => {}, put: async () => {} },
+    pool: { fetch: async () => [], subscribe: () => ({ close() {} }) },
+  });
+  const apq = new PostQuantum(ada, quiet());
+  const bpq = new PostQuantum(bea, quiet());
+  const hers = await sigKeys(ada.root);
+  bpq.keys.set(ada.pk, { sid: hers.sid, spk: hers.publicKey, event: { id: 'her-key-event', tags: [] } });
+  const feed = new FeedData(n, ada, { space, audiences: () => audiencesOf(ada), pq: apq });
+  const reader = new FeedData(n, bea, { space, audiences: () => audiencesOf(bea), pq: bpq });
+  const ev = await feed.post({ text: 'signed, in the space', audience: 'space' });
+  const got = await reader.openEntry(ev);
+  assert.equal(got.text, 'signed, in the space');
+  assert.equal(got.signed, true, 'her signature holds under the key Bea holds for her');
+  const diary = await feed.saveDiary({ title: 'Balcony', audience: 'space' });
+  assert.equal((await reader.openEntry(diary)).signed, true, 'a diary too');
+  assert.ok((await feed.openEntry(ev)).signed, 'and her own device knows its signature');
+  // someone who holds no key of hers reads it as before, without the mark
+  const cid = person('cid');
+  const stranger = new FeedData(n, cid, { space, audiences: () => audiencesOf(cid), pq: new PostQuantum(cid, quiet()) });
+  const seen = await stranger.openEntry(ev);
+  assert.equal(seen.text, 'signed, in the space');
+  assert.equal(seen.signed, false);
+  // an entry from before 0.37 (no signature): read as ever, without the mark
+  const old = await new FeedData(n, ada, { space, audiences: () => audiencesOf(ada) }).post({ text: 'from before', audience: 'space' });
+  assert.equal((await reader.openEntry(old)).signed, false);
+  // her signature over other words, put into a post in her name (whoever can forge nostr's signature one day): not hers
+  const { k, kid } = await feed.sealFor('space');
+  const what = { v: 1, text: 'what she never wrote', media: [], tags: [], name: 'ada', at: Date.now() };
+  const ps = await apq.signPost(postMsg(ada.pk, KINDS.FEED_ENTRY, 'forged1', JSON.stringify({ ...what, text: 'what she wrote' })));
+  const forged = makeAddressable(KINDS.FEED_ENTRY, 'forged1', await seal(k, { ...what, ps }), ada.sk, feed.tags(kid));
+  assert.equal(await reader.openEntry(forged), null, 'dropped where her key is held');
+  assert.equal((await stranger.openEntry(forged)).signed, false, 'unmarked where it is not');
+  // nor does a signature move to another address of hers: right words, signed for 'forged1', put at 'other-d'
+  const exact = await apq.signPost(postMsg(ada.pk, KINDS.FEED_ENTRY, 'forged1', JSON.stringify(what)));
+  const moved = makeAddressable(KINDS.FEED_ENTRY, 'other-d', await seal(k, { ...what, ps: exact }), ada.sk, feed.tags(kid));
+  assert.equal(await reader.openEntry(moved), null);
+});
+
 test('an entry for friends opens only with their key; edits keep the first time; a deletion is a sealed tombstone', async () => {
   const n = net();
   const ada = person('ada');

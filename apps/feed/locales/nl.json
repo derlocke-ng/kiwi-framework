@@ -157,6 +157,7 @@
   "fd.diaries.empty": "Nog geen dagboeken. Een dagboek is een reeks berichten: een kweek van zaad tot oogst, een verbouwing, een seizoen.",
   "fd.diaries.noMatch": "Geen dagboek past.",
   "fd.pinned": "Vastgezet",
+  "fd.signed": "Ondertekend: echt van deze persoon",
   "fd.pinProfile": "Vastzetten op mijn profiel",
   "fd.unpinProfile": "Losmaken van mijn profiel",
   "fd.pinnedDone": "Vastgezet op je profiel",

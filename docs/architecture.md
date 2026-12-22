@@ -384,7 +384,8 @@ The library is `@noble/post-quantum` (vendored as `shared/pq-lib.mjs`, loaded wh
 **Later, and what of it came in 0.36.**
 
 - *Done in 0.36:* a hub may refuse unsigned notes from people who sign (`policy.requireSigned`, `HUB_REQUIRE_SIGNED`). A hub turns it on once its people's devices have all updated; making it the rule everywhere waits for every hub. A group whose key went out in a plain wrap is re-keyed once all its members have a key (`kq`). The pins are shown in Settings, People as security codes, one per friend, made from both people's signing keys so both see the same code. Comparing it in person or by phone shows that nobody's key sits in between. A first form showed "your key" and "their key" side by side, and the owner found two keys with one name confusing. A pin of someone who is no friend any more can be forgotten there.
-- *Still later:* ML-DSA signatures on public events, kind by kind, entries and diaries first.
+- *Done in 0.37:* ML-DSA signatures on entries and diaries (and their deletions), inside the seal, so relays see no change. A reader who holds the writer's signing key (a friend's, pinned, or anyone's it took) drops a post whose signature does not hold, and shows a small shield on one whose signature does. Posts without a signature, all those from before, are shown as ever.
+- *Still later:* the same for other kinds where it is worth 3.3 KB each: notices, listings, comments. Never for reactions and votes, which are a few hundred bytes.
 
 ### Account recovery on a company's hub (an idea of December 2026; not designed, not decided)
 

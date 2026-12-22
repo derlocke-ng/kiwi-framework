@@ -573,3 +573,17 @@ body {
   color: var(--muted);
   font-weight: 500;
 }
+
+/* a post whose writer's post-quantum signature held (0.37): a small shield beside the name */
+.entry-signed {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.25rem;
+  color: var(--accent-strong);
+  vertical-align: middle;
+}
+
+.entry-signed .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}

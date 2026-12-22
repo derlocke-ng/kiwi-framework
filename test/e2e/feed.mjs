@@ -181,6 +181,8 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   await until(async () => (await entryTexts(B)).some((x) => x.startsWith('Only for my friends')), 'B reads the friends entry (its key reached B)', 40000);
   const friendsEntry = entryOn(B, 'Only for my friends');
   assert.equal(await friendsEntry.getAttribute('data-audience'), 'shared');
+  // A signs what A posts with A's post-quantum key, and B holds that key (a friend's, pinned): the entry is marked as A's
+  await until(async () => (await friendsEntry.locator('[data-signed]').count()) === 1, 'the entry marked as signed by A', 30000);
   assert.ok(!JSON.stringify(await env.relayEvents([{ kinds: [30820, 1059] }])).includes('nutrient'), 'nowhere in clear on the relay');
   await open(C);
   await sleep(1500);
