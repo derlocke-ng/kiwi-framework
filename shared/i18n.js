@@ -136,6 +136,9 @@ export const fmtDateTime = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'm
 /** A day, in the chosen language's form. */
 export const fmtDate = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(ts);
 
+/** Names in a row, as the chosen language writes them: “a, b and c”. */
+export const fmtList = (names) => new Intl.ListFormat(lang, { type: 'conjunction' }).format(names);
+
 const UNITS = [
   ['year', 31536e6],
   ['month', 2592e6],

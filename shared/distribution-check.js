@@ -74,7 +74,7 @@ export function checkDistribution(config) {
     if (!r || typeof r !== 'object' || !count(r.posts) || !count(r.likes)) problems.push(`mount "${m.id}": sellers is { space, posts, likes }, posts and likes whole numbers from 0 to 100`);
     else if (r.posts && !ids.has(String(r.space))) problems.push(`mount "${m.id}": sellers.space names a space the distribution does not define`);
   }
-  if (config.standing !== undefined) {
+  if (config.standing != null) {
     const r = config.standing;
     const whole = (v, max) => v === undefined || (Number.isInteger(v) && v >= 0 && v <= max);
     if (!r || typeof r !== 'object' || !whole(r.days, 3650) || !whole(r.posts, 100)) problems.push('standing is { space, days, posts }: days 0 to 3650, posts 0 to 100');

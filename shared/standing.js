@@ -40,6 +40,9 @@ const PAGES = 5;
 const POSTS_AGAIN = 600_000; // ms after which someone's posts are counted again, when there were too few
 const AUTHORS = 10; // people asked about in one go
 const AHEAD = 600; // seconds a label may be dated after this device's clock
+const MANY = 50; // labels of one kind from which on a relay may be holding older ones back
+const OLDER_PAGE = 500; // labels asked for at once then
+const OLDER_PAGES = 50;
 
 /**
  * The hub's rule, cleaned: null when there is none (then everyone counts).
@@ -58,6 +61,8 @@ const labelTags = (namespace, value) => [
   ['L', namespace],
   ['l', value, namespace],
 ];
+/** What moderators said, a filter each: a relay answers each with so many events at most. */
+const labelsBy = (authors) => [BAN_NAMESPACE, STANDING_NAMESPACE].map((ns) => ({ kinds: [KINDS.LABEL], authors, '#L': [ns] }));
 const moderatorsOf = (space) => [...(space.owned ? [space.owner] : []), ...(space.moderators || [])];
 
 export class Standing {
@@ -140,27 +145,59 @@ export class Standing {
     this.key = key;
     this.mods = new Set(nets.flatMap(([, mods]) => mods));
     this.offStore ||= this.net.db.subscribe((ev) => this.receive(ev));
-    // (a filter each: relays answer each with so many events at most)
-    const filters = (authors) => [BAN_NAMESPACE, STANDING_NAMESPACE].map((ns) => ({ kinds: [KINDS.LABEL], authors, '#L': [ns] }));
-    if (this.mods.size) for (const ev of await this.net.db.query(filters([...this.mods]))) this.receive(ev);
+    if (this.mods.size) for (const ev of await this.net.db.query(labelsBy([...this.mods]))) this.receive(ev);
     if (this.stopped || key !== this.key) return;
     for (const s of this.subs) s.close();
     this.subs = nets.map(([network, authors]) => {
       const arriving = [];
-      const answered = () =>
-        Promise.all(arriving).then(() => {
-          if (network !== (this.rule?.space.network || 'hub')) return;
-          this.heard = true;
-          this.lookAfter();
-        });
+      const answered = (url) =>
+        Promise.all(arriving)
+          .then(() => this.older(url, network, authors))
+          .catch(() => {}) // the relay went away: asked again on the next page
+          .then(() => {
+            if (network !== (this.rule?.space.network || 'hub')) return;
+            this.heard = true;
+            this.lookAfter();
+          });
       const { pool } = this.net;
-      return pool.subscribe(filters(authors), {
+      return pool.subscribe(labelsBy(authors), {
         network,
         onevent: (ev) => void arriving.push(Promise.resolve(this.net.db.put(ev, network)).catch(() => {})),
         ...(pool.answers ? { onanswer: answered } : { oneose: answered }),
       });
     });
     this.changed();
+  }
+
+  /**
+   * A relay answers one question with its newest few hundred events and does not say that there are more: on a device
+   * that has just come, the oldest bans would be missing, and the day someone was first seen. So where there are many
+   * labels each relay is asked for the older ones, page by page; once a day, back to the last time.
+   */
+  async older(url, network, authors) {
+    const { db, pool } = this.net;
+    if (!url || !pool.fetchFrom) return;
+    for (const filter of labelsBy(authors)) {
+      if ((await db.query([filter])).length < MANY) continue;
+      const key = `labels:${url}|${filter['#L'][0]}|${authors.map((pk) => pk.slice(0, 8)).join('')}`;
+      const last = Number(await db.getMeta?.(key)) || 0;
+      const started = now();
+      if (started - last < DAY) continue;
+      const had = new Set();
+      let until = 0;
+      for (let i = 0; i < OLDER_PAGES && !this.stopped; i++) {
+        const got = await pool.fetchFrom(url, [{ ...filter, limit: OLDER_PAGE, ...(until ? { until } : {}) }]);
+        const more = got.filter((ev) => !had.has(ev.id));
+        for (const ev of more) {
+          had.add(ev.id);
+          await Promise.resolve(db.put(ev, network)).catch(() => {});
+        }
+        if (!more.length) break;
+        until = Math.min(...more.map((ev) => ev.created_at));
+        if (until < last) break;
+      }
+      if (had.size && !this.stopped) await db.setMeta?.(key, started);
+    }
   }
 
   receive(ev) {

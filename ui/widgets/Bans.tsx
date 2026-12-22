@@ -8,7 +8,7 @@
 //   openMenu(el, [ …, ...bans.items(entry.pubkey, name) ]);
 import { npub } from '../../shared/account.js';
 import { fingerprint } from '../../shared/events.js';
-import { fmtDate, tErr } from '../../shared/i18n.js';
+import { fmtDate, fmtList, tErr } from '../../shared/i18n.js';
 import { isModerator } from '../../shared/spaces.js';
 import { Icon } from '../components';
 import { confirmDialog, type MenuItem } from '../dialogs';
@@ -32,7 +32,7 @@ const fail = (err: unknown) => toast(tErr(err), 'error');
 const useModerated = () => {
   const id = useIdentity();
   const standing = useStanding();
-  return (): string => (standing?.moderated(id.pk) || []).map((s: { name: string }) => s.name).join(', ');
+  return (): string => fmtList((standing?.moderated(id.pk) || []).map((s: { name: string }) => s.name));
 };
 
 export function useBans(): Bans {

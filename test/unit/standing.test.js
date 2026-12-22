@@ -30,8 +30,8 @@ const spacesOf = (list = all) => ({ spaces: list, get: (id) => list.find((s) => 
 const RULE = standingRule({ space: 'grow', days: 60, posts: 3 }, byId);
 const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 
-/** A relay everyone shares and a device's store on it; what is asked for is noted. */
-function relay() {
+/** A relay everyone shares and a device's store on it; what is asked for is noted. `most`: events in one answer, the newest. */
+function relay(most = Infinity) {
   const events = [];
   const subs = new Set();
   const asked = [];
@@ -40,8 +40,10 @@ function relay() {
     events.push(ev);
     for (const s of subs) if (matchFilters(s.filters, ev)) s.onevent(ev);
   };
+  const answer = (f) => events.filter((e) => matchFilters([f], e)).sort((a, b) => b.created_at - a.created_at).slice(0, Math.min(most, f.limit ?? Infinity));
   const device = () => {
     const mine = [];
+    const meta = new Map();
     const listeners = new Set();
     const db = {
       put: async (ev) => {
@@ -51,6 +53,8 @@ function relay() {
       },
       query: async (filters) => mine.filter((e) => matchFilters(Array.isArray(filters) ? filters : [filters], e)),
       subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),
+      getMeta: async (k) => meta.get(k) ?? null,
+      setMeta: async (k, v) => void meta.set(k, v),
     };
     const pool = {
       urls: ['wss://r.example'],
@@ -58,11 +62,12 @@ function relay() {
         asked.push(...filters);
         const s = { filters, onevent: h.onevent };
         subs.add(s);
-        for (const ev of events) if (matchFilters(filters, ev)) h.onevent(ev);
+        for (const f of filters) for (const ev of answer(f)) h.onevent(ev);
         setTimeout(() => h.oneose?.('wss://r.example'), 2);
         return { close: () => subs.delete(s) };
       },
       fetch: async (filters) => (asked.push(...filters), events.filter((e) => matchFilters(filters, e))),
+      fetchFrom: async (_url, filters) => (asked.push(...filters), filters.flatMap(answer)),
     };
     return { db, pool, sync: { publish: async (ev) => (await db.put(ev), put(ev)) } };
   };
@@ -103,6 +108,7 @@ test('the rule, cleaned and checked; without one everyone counts', async () => {
   const config = { id: 'x', name: 'X', relays: ['wss://r.example'], spaces: [{ id: 'grow' }], mounts: [] };
   const about = (standing) => checkDistribution({ ...config, standing }, []).filter((p) => p.startsWith('standing'));
   assert.deepEqual(about({ space: 'grow', days: 60, posts: 3 }), []);
+  assert.deepEqual(about(null), [], 'no rule, as the framework’s own distribution says it');
   assert.equal(about({ space: 'elsewhere', days: 60 }).length, 1);
   assert.equal(about({ space: 'grow', days: -1 }).length, 1);
   assert.deepEqual(describeHub({ ...config, standing: { space: 'grow', days: 60, posts: 3 } }).standing, { space: 'grow', days: 60, posts: 3 });
@@ -265,4 +271,33 @@ test('a ban counts in every space its moderator moderates, only from a moderator
   await tick();
   assert.equal(s.banned(mod2.pk, grow), false);
   for (const x of [s, forged, m, n]) x.stop();
+});
+
+test('a relay that answers with its newest labels only: a new device hears of the oldest ban and of who was seen first all the same', async () => {
+  const r = relay(60);
+  const [first, member] = [person(), person()];
+  const label = (value, pk, at) =>
+    sign({ kind: KINDS.LABEL, created_at: at, tags: [['L', 'wjs/ban'], ['l', value, 'wjs/ban'], ['p', pk], ['a', grow.address]], content: '' }, mod.sk);
+  r.put(label('banned', first.pk, now() - 200 * DAY));
+  r.put(seen(mod, [member.pk], now() - 200 * DAY));
+  for (let i = 0; i < 150; i++) {
+    r.put(label('banned', person().pk, now() - 100 * DAY + i));
+    r.put(seen(mod, [person().pk], now() - 100 * DAY + i));
+  }
+  await posts(r, member, 3);
+  const s = await standingFor(r);
+  for (let i = 0; i < 100 && !(s.banned(first.pk, grow) && s.since(member.pk)); i++) await tick(20);
+  assert.equal(s.banned(first.pk, grow), true, 'the oldest ban');
+  assert.equal(s.bannedFrom(grow).length, 151);
+  await s.settle([member.pk]);
+  assert.equal(s.counts(member.pk), true, 'seen 200 days ago, before everyone the relay named by itself');
+  // the next page of this device: everything is in its store, and the relay is not asked for it all again
+  await tick(50);
+  r.asked.length = 0;
+  const again = await new Standing(s.net, { spaces: spacesOf(), identity: person, rule: RULE }).start();
+  await tick(80);
+  assert.equal(again.banned(first.pk, grow), true);
+  assert.equal(r.asked.filter((f) => f.limit === 500).length, 0);
+  s.stop();
+  again.stop();
 });
