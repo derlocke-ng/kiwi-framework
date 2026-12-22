@@ -222,7 +222,9 @@ export class Sellers {
       if (!cur || ev.created_at > cur.created_at || (ev.created_at === cur.created_at && ev.id < cur.id)) last.set(key, ev);
     }
     const liked = [...last].filter(([, ev]) => ev.content === '+');
-    await this.standing?.settle(liked.map(([, ev]) => ev.pubkey));
+    // (the seller's own standing too: until 0.38.1 it was looked up a moment later, and somebody who may sell was shown
+    // as somebody who may not until then)
+    await this.standing?.settle([pk, ...liked.map(([, ev]) => ev.pubkey)]);
     const per = new Map();
     for (const [key, ev] of liked) if (!this.standing || this.standing.counts(ev.pubkey, feed)) per.set(key.split('|')[0], (per.get(key.split('|')[0]) || 0) + 1);
     return addresses.filter((a) => (per.get(a) || 0) >= this.rule.likes).length;
