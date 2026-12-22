@@ -43,8 +43,8 @@ described here beyond what the released docs already say.
 | 2 | images from tags and dispatches | confirmed | the image is built and pushed from main pushes only; the tag trigger is gone; `packages: write` only on the job. No signed-tag check: Armory publishes no tags |
 | 3 | space owner keys derived from public ids | confirmed, and worse than stated: kiwi-framework counted that derived key as a moderator | 0.34.3: the derived key moderates nothing, and a definition under it changes neither name nor moderators (the hub's configuration decides). Forks name Armory's spaces by `{ id, hub: 'armory' }` |
 | 4 | blossom.band as an unencrypted fallback | refuted | nothing uploads unencrypted without the person agreeing to it after no server took the encrypted file; the misleading comment is corrected |
-| 5 | sellers by likes from any key | the owner's rule | options offered (approval only, or likes from keys with earlier posts); unchanged by the owner's decision |
-| 6 | two reports mark a post | the owner's rule | options offered (moderators only, or reporters with earlier posts); unchanged |
+| 5 | sellers by likes from any key | the owner's rule | options offered (approval only, or likes from keys with earlier posts); the owner has not answered yet, so unchanged |
+| 6 | two reports mark a post | the owner's rule | options offered (moderators only, or reporters with earlier posts); the owner has not answered yet, so unchanged |
 
 ## Short-lived TURN logins (kiwi-framework 0.35.1)
 
