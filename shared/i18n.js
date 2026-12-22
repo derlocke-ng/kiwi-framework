@@ -125,6 +125,11 @@ export function t(key, params = {}) {
   return String(value).replace(/\{(\w+)\}/g, (m, k) => (params[k] == null ? m : String(params[k])));
 }
 
+/** A time there is: Intl throws on any other, and one date in a post must not take the page down (it did until 0.38.1). */
+const isTime = (ts) => Math.abs(Number(ts)) <= 8.64e15;
+/** For a `<time>`: the moment as machines write it, or nothing. */
+export const isoTime = (ts) => (isTime(ts) ? new Date(ts).toISOString() : undefined);
+
 /** Message for an error: translated by its `code` when there is one. */
 export function tErr(err) {
   if (err?.code && has(err.code)) return t(err.code, err.params || {});
@@ -132,9 +137,9 @@ export function tErr(err) {
 }
 
 export const fmtNumber = (n) => new Intl.NumberFormat(lang).format(n);
-export const fmtDateTime = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(ts);
+export const fmtDateTime = (ts) => (isTime(ts) ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(ts) : '');
 /** A day, in the chosen language's form. */
-export const fmtDate = (ts) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(ts);
+export const fmtDate = (ts) => (isTime(ts) ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(ts) : '');
 
 /** Names in a row, as the chosen language writes them: “a, b and c”. */
 export const fmtList = (names) => new Intl.ListFormat(lang, { type: 'conjunction' }).format(names);
@@ -150,7 +155,7 @@ const UNITS = [
 
 /** "3 days ago", "in 2 hours", "just now" in the active language. */
 export function relTime(ts, now = Date.now()) {
-  if (!ts) return '';
+  if (!ts || !isTime(ts)) return '';
   const diff = ts - now;
   for (const [unit, ms] of UNITS) {
     if (Math.abs(diff) >= ms) return relative.format(Math.round(diff / ms), unit);

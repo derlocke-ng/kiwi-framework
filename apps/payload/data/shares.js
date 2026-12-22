@@ -15,7 +15,7 @@ import { removeBlob, upload } from '../../../shared/blossom.js';
 import { cleanFile, encryptFile, MAX_FILE, openFile, uploadFile } from '../../../shared/files.js';
 import { bytesToHex, hexToBytes } from '../../../shared/nostr.mjs';
 import { b64url, fromB64url } from '../../../shared/p2p.js';
-import { fail } from '../../../shared/util.js';
+import { fail, readJson, writtenAt } from '../../../shared/util.js';
 
 /** Files in one link, and how big each may be (media servers refuse bigger ones). */
 export const MAX_FILES = 20;
@@ -82,14 +82,14 @@ export async function openShare(ref) {
   try {
     // a list of files: a few kilobytes (a link's maker chooses what it says, so no more is read)
     const bytes = await openFile({ url: `${ref.server}/${ref.x}`, x: ref.x, key: ref.key, nonce: ref.nonce }, { max: 1024 * 1024 });
-    manifest = JSON.parse(td.decode(bytes));
+    manifest = readJson(td.decode(bytes));
   } catch (err) {
     if (err?.code === 'media.error.notFound') throw fail('pl.error.gone', 'These files are not there any more: the sender deleted them, or the server let them go.');
     throw fail('pl.error.badLink', 'This link does not open: it was copied incompletely, or it is not a Payload link.');
   }
   const files = (Array.isArray(manifest?.files) ? manifest.files : []).map(cleanFile).filter(Boolean).slice(0, MAX_FILES);
   if (!files.length) throw fail('pl.error.badLink', 'This link does not open: it was copied incompletely, or it is not a Payload link.');
-  return { from: String(manifest.from || '').slice(0, 60), at: Number(manifest.at) || 0, files };
+  return { from: String(manifest.from || '').slice(0, 60), at: writtenAt(manifest.at), files };
 }
 
 /** Where a blob is: the origin of its URL. */

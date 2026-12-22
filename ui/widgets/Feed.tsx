@@ -3,6 +3,7 @@
 // more. Items are the caller's; useEvents() gives them from the relays.
 import { type ReactNode, useEffect, useRef } from 'react';
 import { useT } from '../hooks';
+import { Guard } from './Guard';
 import '../../shared/widgets.css';
 
 export interface FeedProps<T> {
@@ -36,7 +37,7 @@ export function Feed<T>({ items, keyOf, renderItem, hasMore, loading = false, on
         <ul className="feed-list">
           {items.map((item) => (
             <li key={keyOf(item)} className="feed-item">
-              {renderItem(item)}
+              <Guard of={item}>{renderItem(item)}</Guard>
             </li>
           ))}
         </ul>

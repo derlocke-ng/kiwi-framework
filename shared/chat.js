@@ -46,10 +46,11 @@ import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
 import { hexToBytes, nip59 } from './nostr.mjs';
 import { unwrapRumor, wrapRumor } from './pq.js';
-import { store } from './util.js';
+import { readJson, store } from './util.js';
 
 const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back; this is how far an inbox looks
 export const TEXT = 4000;
+const WAITING_MAX = 1000; // wraps kept in hand until they can be judged (they stay in the store too)
 const SEEN_MAX = 4000;
 const NAME = 40; // a writer's name inside a message, as long as an alias
 const PEOPLE_KINDS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE]; // People unwraps these itself
@@ -80,6 +81,7 @@ export class DirectMessages {
     this.listeners = new Set();
     this.messageListeners = new Set();
     this.callListeners = new Set();
+    this.waiting = new Map(); // wrap id -> { ev, network }: read, and not judged for good yet (pq.unwrap's `waits`)
     this.rumorHandlers = new Map(); // kind -> Set(fn): other modules' rumors (groups' knocks and keys)
     this.queue = Promise.resolve();
     this.ready = false; // true once what the device already held is unwrapped: later messages are news
@@ -99,6 +101,7 @@ export class DirectMessages {
     if (!held.length && !this.seen.size && store.get(this.readKey, null) === null) store.set(this.readKey, { '*': Date.now() - FRESH_UNREAD_MS });
     for (const ev of held) this.receive(ev);
     this.offChat = db.subscribeChat(() => this.emit());
+    this.offJudge = this.pq?.onJudge?.(() => this.again());
     this.sub = pool.subscribe([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk], since: now() - INBOX_DAYS * 86_400 }], { onevent: (ev, url) => db.put(ev, pool.networkOf?.(url) || 'hub') });
     await this.queue;
     this.ready = true;
@@ -123,7 +126,21 @@ export class DirectMessages {
     this.sub?.close();
     this.offStore?.();
     this.offChat?.();
+    this.offJudge?.();
     if (this.purger) clearInterval(this.purger);
+  }
+
+  /** A wrap that cannot be judged for good yet: looked at again when a key or the pins arrive, or on the next page (it is not marked as seen). */
+  hold(ev, network) {
+    this.waiting.set(ev.id, { ev, network });
+    if (this.waiting.size > WAITING_MAX) this.waiting.delete(this.waiting.keys().next().value);
+  }
+
+  /** What waited is read again. */
+  again() {
+    const held = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const { ev, network } of held) this.receive(ev, network);
   }
 
   /** A wrap for this key: unwrapped once, in order. `network`: where it arrived, when known. */
@@ -139,13 +156,19 @@ export class DirectMessages {
     let sealed = false; // it came in a post-quantum envelope
     let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
     let bound = false; // a friend pinned here who has sealed and signed to me before: nothing unsigned from them acts by itself
+    let waits = false; // not the last word: the writer's key, or the account's pins, are not here yet
     try {
       // verifies the seal and that the rumor is the sealer's, in or out of an envelope, and an envelope's signature
-      ({ rumor, pq: sealed, signed = null, bound = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, pq: sealed, signed = null, bound = false, waits = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
+      if (err?.code === 'pq.waits') return this.hold(ev, network);
+      if (err?.rumor) await baseStore(this.net.db).judgeMessage?.(err.rumor, ev.id, null); // shown while its writer's key was not here
       return this.markSeen(ev.id);
     }
+    // a message that cannot be judged yet is shown as it stands and looked at again; a change waits for the verdict
+    if (waits) this.hold(ev, network);
+    if (waits && (CHANGE_KINDS.includes(rumor.kind) || rumor.kind === KINDS.CHAT_TIMER)) return;
     // from a friend who signs to me (pq.unwrap's `bound`), without that signature: a message is kept and marked; a
     // change to the conversation is not taken (it could be from whoever has their nostr key, rewriting what they signed)
     if (signed === false && bound && (CHANGE_KINDS.includes(rumor.kind) || rumor.kind === KINDS.CHAT_TIMER)) return this.markSeen(ev.id);
@@ -179,6 +202,7 @@ export class DirectMessages {
     const reply = replyOf(rumor);
     const expires = expiryOf(rumor);
     if (expires && expires <= now()) return this.markSeen(ev.id);
+    const marks = { ...(sealed ? { pq: signed === true ? 2 : 1 } : {}), ...(signed === false ? { nosig: 1, ...(sealed ? {} : { plain: 1 }) } : {}) };
     const message = {
       id: rumor.id,
       conv: other,
@@ -191,16 +215,15 @@ export class DirectMessages {
       ...(file ? { file } : {}),
       ...(reply ? { reply } : {}),
       ...(expires ? { expires } : {}),
-      ...(sealed ? { pq: signed === true ? 2 : 1 } : {}),
-      ...(signed === false ? { nosig: 1, ...(sealed ? {} : { plain: 1 }) } : {}),
+      ...marks,
       wrap: ev.id,
     };
     if (!(await this.net.db.hasMessage(message.id))) {
       await this.net.db.putMessage(message);
       // announced when it is news: not what a relay hands a device that has just signed in, or a page opened after a week
       if (this.ready && from !== this.pk && isNews(message.at)) for (const fn of this.messageListeners) fn(message);
-    }
-    this.markSeen(ev.id);
+    } else await baseStore(this.net.db).judgeMessage?.(message.id, ev.id, marks); // read before its writer's key was here
+    if (!waits) this.markSeen(ev.id);
   }
 
   /** A reaction, an edit, a pin, a deletion or a timer in a conversation (shared/chatlog.js). */
@@ -215,7 +238,7 @@ export class DirectMessages {
       // the conversation's timer: the newest setting wins, on both sides; a line in the conversation says who set it
       let seconds = 0;
       try {
-        seconds = cleanTimer(JSON.parse(rumor.content || '{}').seconds);
+        seconds = cleanTimer(readJson(rumor.content || '{}').seconds);
       } catch {}
       const key = `timer:${other}`;
       const cur = await this.net.db.getMeta(key);
@@ -238,7 +261,7 @@ export class DirectMessages {
     if (!isHex64(from) || !isHex64(other) || this.isBlocked(other)) return this.markSeen(ev.id);
     let body = null;
     try {
-      body = JSON.parse(rumor.content || '{}');
+      body = readJson(rumor.content || '{}');
     } catch {}
     const line = callLine(body, { conv: other, from, expires: expiryOf(rumor) });
     if (line && !(line.expires && line.expires <= now())) this.callArrived(await baseStore(this.net.db).putCall(line));

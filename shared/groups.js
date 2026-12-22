@@ -71,7 +71,7 @@ import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, verifyEvent } 
 import { baseStore, whole } from './peers.js';
 import { hintQuery, hintsAllowed, readHints } from './relaylists.js';
 import { AccountSettings } from './settings.js';
-import { randomId, store } from './util.js';
+import { randomId, readJson, store } from './util.js';
 
 export const GROUP_KINDS = [KINDS.GROUP_INFO, KINDS.GROUP_MESSAGE, KINDS.GROUP_JOIN, KINDS.GROUP_LEAVE, KINDS.GROUP_KICK, KINDS.GROUP_MOVE, KINDS.GROUP_PAST];
 const ROOM_INVITE_DAYS = 1; // a room invitation older than this is forgotten: the room is long empty
@@ -368,7 +368,7 @@ export class Groups {
       // first (whoever holds the group's secret chooses the outer events' times, and so the order by time). The
       // addresses it has left come after, the last one first: the host's list for each is at the one after it
       for (const address of [addrOf(g), ...(g.past || []).filter((a) => a !== addrOf(g))])
-        for (const ev of inOrder(await db.query([{ kinds: GROUP_KINDS, authors: [address] }], g.network || 'hub'))) await this.handle(ev, { replay: true });
+        for (const ev of inOrder(await db.query([{ kinds: GROUP_KINDS, authors: [address] }], g.network || 'hub'))) await this.handle(ev, { replay: true }).catch(() => {}); // one event that cannot be handled keeps no other from being
     }
     // one subscription per network: a group's events are asked for, and healed, on its own network alone
     const byNetwork = new Map();
@@ -1692,7 +1692,7 @@ export class Groups {
 
 function parse(json) {
   try {
-    return JSON.parse(json || '{}') || {};
+    return readJson(json || '{}') || {};
   } catch {
     return {};
   }

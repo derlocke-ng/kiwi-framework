@@ -49,6 +49,7 @@ import { onRoot, previousRoots, rootKey } from './account.js';
 import { deriveKey, isHex64, KINDS, keyId } from './events.js';
 import { bytesToHex, hexToBytes } from './nostr.mjs';
 import { AccountSettings } from './settings.js';
+import { readJson } from './util.js';
 
 export const AUDIENCE = /^(me|friends|c:[A-Za-z0-9_-]{1,32})$/;
 const LABEL = 'wjs/audience/v1';
@@ -378,7 +379,7 @@ export class Audiences {
     if (!isHex64(from) || from === this.pk || this.isBlocked(from)) return; // my own copy, or someone I blocked
     let body;
     try {
-      body = JSON.parse(rumor.content || '{}');
+      body = readJson(rumor.content || '{}');
     } catch {
       return;
     }

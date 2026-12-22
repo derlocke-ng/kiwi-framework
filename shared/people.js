@@ -25,7 +25,7 @@ import { unwrapRumor, wrapRumor } from './pq.js';
 import { baseStore, whole } from './peers.js';
 import { myRelays, relaysTag } from './relaylists.js';
 import { AccountSettings } from './settings.js';
-import { randomId, fail, store } from './util.js';
+import { randomId, fail, readJson, store } from './util.js';
 
 const INBOX_DAYS = 30; // gift wraps carry a date randomised up to two days back; this is how far an inbox looks
 const MAX_SEEN = 500;
@@ -59,6 +59,7 @@ export class People {
     this.settings = new AccountSettings(identity, net, 'people');
     this.listeners = new Set();
     this.shareListeners = new Map(); // app -> Set(fn)
+    this.waiting = new Map(); // wrap id -> { ev, network }: a note that cannot be judged yet (pq.unwrap's `waits`)
     this.queue = Promise.resolve();
   }
 
@@ -77,6 +78,7 @@ export class People {
     this.offStore = db.subscribe((ev, network) => forMe(ev) && this.receive(ev, network));
     for (const ev of (await db.query([{ kinds: [KINDS.GIFT_WRAP], '#p': [this.pk] }])).reverse()) this.receive(ev);
     this.sub = pool.subscribe([this.filter], { onevent: (ev, url) => db.put(ev, pool.networkOf?.(url) || 'hub') });
+    this.offJudge = this.pq?.onJudge?.(() => this.again());
     // not waited for: the wraps are read once the relays have answered about the settings (receive), and a page
     // that starts offline must not wait for that
     this.settings.heard.then(() => this.tidy()).catch(() => {});
@@ -97,6 +99,7 @@ export class People {
   stop() {
     this.sub?.close();
     this.offStore?.();
+    this.offJudge?.();
     this.settings.stop();
   }
 
@@ -265,6 +268,18 @@ export class People {
     this.reach?.deliver(toPk, network, wrap).catch(() => {});
   }
 
+  /** A note that cannot be judged yet: looked at again when a key or the pins arrive, or on the next page. */
+  hold(ev, network) {
+    this.waiting.set(ev.id, { ev, network });
+    if (this.waiting.size > MAX_SEEN) this.waiting.delete(this.waiting.keys().next().value);
+  }
+
+  again() {
+    const held = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const { ev, network } of held) this.receive(ev, network);
+  }
+
   /** `network`: where the wrap arrived, when known. */
   receive(ev, network = null) {
     // once the relays have answered about the settings: who is a friend, who asked, which wraps were read already
@@ -281,15 +296,19 @@ export class People {
     let rumor;
     let signed = null;
     let bound = false;
+    let waits = false;
     try {
       // verifies the seal's signature and that the rumor is the sealer's, in or out of a post-quantum envelope
-      ({ rumor, signed = null, bound = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
+      ({ rumor, signed = null, bound = false, waits = false } = await (this.pq ? this.pq.unwrap(ev) : unwrapRumor(ev, this.sk, this.pk)));
     } catch (err) {
       if (err?.code === 'pq.needsSecret') return; // for the second secret this device does not have yet: read once it is here
+      if (err?.code === 'pq.waits') return this.hold(ev, network);
       return this.markSeen(ev.id);
     }
     const OURS = [KINDS.FRIEND_REQUEST, KINDS.FRIEND_ACCEPT, KINDS.FRIEND_REMOVE, KINDS.SHARE];
     if (!OURS.includes(rumor.kind)) return this.skipNext(ev.id); // another module's rumor (a chat message): not handled, not marked seen
+    // on a device that has just signed in, before the pins or a friend's key are here: a "removed" or a share waits for the verdict
+    if (waits && (rumor.kind === KINDS.FRIEND_REMOVE || rumor.kind === KINDS.SHARE)) return this.hold(ev, network);
     // from a friend who signs to me (pq.unwrap's `bound`: pinned, and they have sealed and signed to me before), but
     // without that signature: a "removed" taking the friend away or a share of some board could be from whoever has
     // their nostr key, so not taken (a request or an accept from them changes nothing: they are a friend already).
@@ -302,7 +321,7 @@ export class People {
     if (!isHex64(from) || from === this.pk || this.isBlocked(from)) return this.markSeen(ev.id);
     let body = {};
     try {
-      body = JSON.parse(rumor.content || '{}') || {};
+      body = readJson(rumor.content || '{}') || {};
     } catch {
       body = {};
     }

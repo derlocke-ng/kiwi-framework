@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FeedData } from '../../apps/feed/data/feed.js';
-import { KINDS, now, sign } from '../../shared/events.js';
+import { KINDS, now, seal, sign } from '../../shared/events.js';
 import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
 import { markTags } from '../../shared/social.js';
 import { resolveSpaces, spaceAddress, spaceKey } from '../../shared/spaces.js';
@@ -610,6 +610,36 @@ export async function feedSuite(env, { app, settings, space, moderator = null, t
     await open(C);
     await until(async () => (await C.$$(`.entry a[href="#/p/${pkA}"]`)).length > 0, 'A’s entries are back on C', 20000);
     await M.ctx.close();
+  }
+
+  if (theSpace) {
+    step('posts made to break the page: the feed, the diaries and an entry’s comments open all the same, and what follows is there');
+    const maker = keypair();
+    const made = [];
+    const net = { db: {}, pool: { urls: [env.nostrUrl] }, sync: { publish: async (ev) => void made.push(ev) } };
+    const theirs = new FeedData(net, maker, { space: { ...theSpace, address: space }, audiences: () => ({}) });
+    await theirs.post({ text: 'an entry like any other', audience: 'space' });
+    await theirs.saveDiary({ title: 'A diary like any other', audience: 'space' });
+    const [entry, diary] = made;
+    // the same events with other contents, sealed to the space as anyone can
+    const bad = async (ev, d, value) => {
+      const { k } = await theirs.openEntry(ev);
+      await env.relayPublish(sign({ kind: ev.kind, created_at: now(), tags: ev.tags.map((x) => (x[0] === 'd' ? ['d', d] : x)), content: await seal(k, value) }, maker.sk));
+    };
+    await bad(entry, 'bad-date', { text: 'a date that is none', at: 'Infinity' });
+    await bad(entry, 'bad-ahead', { text: 'a date in three thousand years', at: Date.now() + 9e13 });
+    await bad(entry, 'bad-text', { text: { toString: 1 }, tags: [{ toString: 1 }] });
+    await bad(entry, 'bad-quote', { text: `${'>'.repeat(5000)} deep` });
+    await bad(diary, 'bad-diary', { title: 'a diary from never', at: 'Infinity', last: 'Infinity' });
+    await env.relayPublish(entry);
+    await open(C);
+    await until(async () => (await entryTexts(C)).includes('an entry like any other'), 'the honest entry on C', 20000);
+    await until(async () => (await entryTexts(C)).includes('a date that is none'), 'the one with a strange date reads as any other', 20000);
+    assert.ok(await absent(C, '#pageError'), 'no error page');
+    await tab(C, 'diaries');
+    await until(async () => (await texts(C, '.collection')).join().includes('a diary from never'), 'the diaries open', 20000);
+    assert.ok(await absent(C, '#pageError'), 'no error page');
+    await tab(C, 'space');
   }
 
   step('blocking a writer hides their entries');

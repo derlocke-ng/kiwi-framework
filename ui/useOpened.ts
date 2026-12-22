@@ -39,7 +39,11 @@ export function useOpened<T>(events: { id: string }[], open: (ev: any) => Promis
       turn.current += 1;
       const mine = turn.current;
       // the answer is kept whenever it comes, as long as the page is there: a render in between must not lose it
-      open(ev).then((r) => {
+      // (an event that cannot even be read is one that does not open: left without an answer, the list waited for it for good)
+      const answer = Promise.resolve()
+        .then(() => open(ev))
+        .catch(() => null);
+      answer.then((r) => {
         if (!mounted.current || (answered.current.get(ev.id) || 0) > mine) return;
         answered.current.set(ev.id, mine);
         setOpened((m) => {

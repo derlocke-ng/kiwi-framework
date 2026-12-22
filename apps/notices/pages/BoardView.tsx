@@ -14,6 +14,7 @@ import { useBlocks, useHidden, useIdentity, useKiwi, usePeople, useSpace, useSta
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
 import { useBans } from '../../../ui/widgets/Bans';
+import { Guard } from '../../../ui/widgets/Guard';
 import { Modal } from '../../../ui/widgets/Modal';
 import { DURATIONS, LIMITS, type Notices, noteHash } from '../data/notices.js';
 import { defaults, usePrefs } from '../state';
@@ -530,16 +531,17 @@ export function BoardView({
       <div className="board" id="board">
         {items.length ? (
           items.map((p: Post) => (
-            <NoteCard
-              key={p.address}
-              notices={notices}
-              post={p}
-              revealed={revealed.has(p.address)}
-              focused={p.address === focus}
-              onReveal={() => setRevealed((r) => new Set(r).add(p.address))}
-              onMenu={(el) => menu(el, p)}
-              onContact={() => setContact(p)}
-            />
+            <Guard key={p.address} of={p.id}>
+              <NoteCard
+                notices={notices}
+                post={p}
+                revealed={revealed.has(p.address)}
+                focused={p.address === focus}
+                onReveal={() => setRevealed((r) => new Set(r).add(p.address))}
+                onMenu={(el) => menu(el, p)}
+                onContact={() => setContact(p)}
+              />
+            </Guard>
           ))
         ) : (
           <p className="empty">{all.length ? t('db.emptyFilter') : t('db.empty')}</p>

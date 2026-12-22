@@ -42,6 +42,21 @@ const MAX_OBJECT = 1024 * 1024; // bytes of one event's data: longer is no event
 const MAX_CALENDARS = 50;
 const AT_ONCE = 4; // calendars read at the same time
 const MAX_PER_SERIES = 1000; // occurrences of one series in a range
+const MAX_STEPS = 100_000; // dates tried for one event, repeats and time zones together: 270 years of days
+const MAX_LOOK_MS = 4000; // all events of one range together: a calendar full of slow ones shows what it has by then
+
+/**
+ * ical.js looks for a rule's next date until it finds one, and "every day, in February, on the 30th" has none: one
+ * such event in a shared calendar, or an invitation, held the page for good (until 0.38.1). Every date it tries goes
+ * through this check, so the tries are counted here; past the limit it stops with an error, and the event shows what
+ * was found by then.
+ */
+let left = null; // tries left while occurrences() works; null: not counted
+const tryDate = ICAL.RecurIterator.prototype.check_contracting_rules;
+ICAL.RecurIterator.prototype.check_contracting_rules = function () {
+  if (left !== null && left-- <= 0) throw new Error('A repeat with too many dates to try.');
+  return tryDate.call(this);
+};
 const MAX_PER_RANGE = 5000; // occurrences in a range, all calendars together
 const FETCH_MS = 30_000;
 
@@ -214,12 +229,19 @@ export class CalDav {
    */
   async range(calendars, start, end) {
     const timeRange = { start: start.toISOString(), end: end.toISOString() };
+    let looked = 0; // ms spent on working out occurrences
     const lists = await inTurns(calendars.slice(0, MAX_CALENDARS), AT_ONCE, async (cal) => {
       try {
         const objects = await fetchCalendarObjects({ calendar: { url: cal.url }, headers: this.headers, fetch: this.fetch, timeRange });
         return objects
           .filter((o) => o.data && o.data.length <= MAX_OBJECT)
-          .flatMap((o) => occurrences({ url: o.url, etag: o.etag || null, data: o.data, calendar: cal.url }, start, end));
+          .flatMap((o) => {
+            if (looked > MAX_LOOK_MS) return [];
+            const from = Date.now();
+            const list = occurrences({ url: o.url, etag: o.etag || null, data: o.data, calendar: cal.url }, start, end);
+            looked += Date.now() - from;
+            return list;
+          });
       } catch (err) {
         throw explain(err);
       }
@@ -443,23 +465,31 @@ function repeatOf(vevent) {
 /**
  * The occurrences of an object's events in [start, end): one for a single event, one per repeat for a series
  * (a changed occurrence as changed, a removed one not at all).
+ * Never throws: an event that cannot be read gives what was found by then, one with a rule ical.js refuses its first time.
  * @param {CalObject} object
  * @param {Date} start
  * @param {Date} end
  * @returns {Occurrence[]}
  */
 export function occurrences(object, start, end) {
-  let cal;
+  const out = [];
+  left = MAX_STEPS;
   try {
-    cal = new ICAL.Component(ICAL.parse(object.data));
-  } catch {
-    return [];
+    expand(object, start, end, out);
+  } catch (err) {
+    console.warn('An event of the calendar could not be read to the end:', err?.message);
+  } finally {
+    left = null;
   }
+  return out;
+}
+
+function expand(object, start, end, out) {
+  const cal = new ICAL.Component(ICAL.parse(object.data));
   registerZones(cal);
   const vevents = cal.getAllSubcomponents('vevent');
   const masters = vevents.filter((v) => !v.hasProperty('recurrence-id'));
   const overlaps = (s, e) => s < end && (e > start || (+s === +e && s >= start));
-  const out = [];
   // moved occurrences of a series kept elsewhere: each on its own
   for (const master of masters.length ? masters.slice(0, 1) : vevents) {
     const event = new ICAL.Event(master);
@@ -487,11 +517,18 @@ export function occurrences(object, start, end) {
     // a series that repeats every minute or second is no calendar entry a person keeps: its first time stands for it
     const freq = String(master.getFirstPropertyValue('rrule')?.freq || '').toUpperCase();
     const tooOften = freq === 'SECONDLY' || freq === 'MINUTELY';
-    if (!masters.length || !event.isRecurring() || tooOften) {
+    let it = null;
+    if (masters.length && event.isRecurring() && !tooOften) {
+      try {
+        it = event.iterator();
+      } catch {
+        it = null; // a rule that is none
+      }
+    }
+    if (!it) {
       if (overlaps(seriesStart, seriesEnd)) out.push({ ...base, ...details(master, seriesStart), id: `${object.url}|`, start: seriesStart, end: seriesEnd, recurrenceId: null });
       continue;
     }
-    const it = event.iterator();
     for (let i = 0, next = it.next(); next && i < MAX_ITER; i++, next = it.next()) {
       if (toDate(next, tzid) >= end) break;
       const d = event.getOccurrenceDetails(next);
@@ -503,7 +540,6 @@ export function occurrences(object, start, end) {
       if (out.length >= MAX_PER_SERIES) break;
     }
   }
-  return out;
 }
 
 // ——— writing ———————————————————————————————————————————————————————————————

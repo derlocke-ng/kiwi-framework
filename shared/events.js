@@ -3,7 +3,7 @@
 // event content.
 
 import { finalizeEvent, hexToBytes, bytesToHex, sha256, hkdf, isAddressableKind, isReplaceableKind, isEphemeralKind } from './nostr.mjs';
-import { bytesToB64url, b64urlToBytes } from './util.js';
+import { bytesToB64url, b64urlToBytes, readJson } from './util.js';
 
 export const KINDS = {
   // Addressable (30000–39999): relays keep the newest event per author and d tag.
@@ -228,7 +228,7 @@ export async function open(keyBytes, payload, { max = OPEN_MAX } = {}) {
   let plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8.subarray(1, 13), additionalData: new Uint8Array([version]) }, await aesKey(keyBytes, 'decrypt'), u8.subarray(13)));
   if (version === 2) plain = await inflate(plain, max);
   else if (plain.length > max) throw tooLarge();
-  return JSON.parse(td.decode(plain));
+  return readJson(td.decode(plain)); // sealed by whoever holds the key: read as data (shared/util.js)
 }
 
 /** A 32-byte key derived from a secret (hex) for one purpose. */

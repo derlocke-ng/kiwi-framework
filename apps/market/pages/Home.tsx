@@ -10,6 +10,7 @@ import { isModerator } from '../../../shared/spaces.js';
 import { store } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useIdentity, useKiwi, useSpace, useT } from '../../../ui/hooks';
+import { Guard } from '../../../ui/widgets/Guard';
 import { CATEGORIES } from '../data/market.js';
 import { useListings, useMarket, usePrefs, useSellers } from '../state';
 import { Compose } from './Compose';
@@ -33,7 +34,9 @@ function Grid({ filters, query, empty }: { filters: Record<string, unknown>[]; q
         <ul className="listing-grid" id="listings">
           {shown.map((l: any) => (
             <li key={l.address}>
-              <ListingCard listing={l} />
+              <Guard of={l}>
+                <ListingCard listing={l} />
+              </Guard>
             </li>
           ))}
         </ul>
