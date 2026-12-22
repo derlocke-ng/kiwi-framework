@@ -469,6 +469,19 @@ export class LocalStore {
     });
   }
 
+  /**
+   * Forget one message (by its id) or one change (`x:<conv>:<id>`) when this device took it at `since` (ms) or later:
+   * one in a group that its host does not vouch for (shared/groups.js).
+   */
+  async dropChat(id, since = 0) {
+    const tx = this.db.transaction('chat', 'readwrite');
+    const done = committed(tx);
+    const os = tx.objectStore('chat');
+    if (((await req(os.get(id)))?.seq || 0) >= since) await req(os.delete(id));
+    await done;
+    for (const fn of this.chatListeners || []) fn(null);
+  }
+
   async removeConversation(conv) {
     const os = this.tx('chat', 'readwrite');
     const keys = await req(os.index('conv').getAllKeys(conv));
