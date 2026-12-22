@@ -207,8 +207,17 @@ await run(
     await until(async () => (await notes()).length === 10, 'the second page', 15000);
     await W.click(`${F} [data-act=more]`);
     await until(async () => (await notes()).length === 12, 'the rest', 15000);
-    await W.click(`${F} [data-act=more]`);
-    await W.waitForSelector(`${F} .feed-end`, { timeout: 15000 });
+    // the page that showed the rest also asked the relay for older notes: when that answer (none) is already in, the end
+    // shows without another tap, and a step that taps "more" regardless waits for a button rightly gone (it did once)
+    await until(
+      async () => {
+        if (await W.$(`${F} .feed-end`)) return true;
+        await W.click(`${F} [data-act=more]`, { timeout: 2000 }).catch(() => {});
+        return false;
+      },
+      'the end of the feed',
+      15000,
+    );
     assert.equal((await notes()).at(-1), 'note 1');
 
     step('feed: a new note shows up live, at the top');

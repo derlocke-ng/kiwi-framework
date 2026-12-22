@@ -230,3 +230,68 @@ function* fields(buf) {
     /* a truncated buffer: what was read stands */
   }
 }
+
+/** One protocol-buffer field: a whole number (wire type 0) or bytes (wire type 2). */
+function protoField(field, value) {
+  const varint = (n) => {
+    const out = [];
+    let v = n;
+    do {
+      out.push((v % 128) | (v >= 128 ? 128 : 0));
+      v = Math.floor(v / 128);
+    } while (v > 0);
+    return out;
+  };
+  if (typeof value === 'number') return Uint8Array.from([...varint(field * 8), ...varint(value)]);
+  return Uint8Array.from([...varint(field * 8 + 2), ...varint(value.length), ...value]);
+}
+
+const joined = (parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+
+const MIGRATION_ALGORITHM = { SHA1: 1, SHA256: 2, SHA512: 3 };
+
+/**
+ * Google Authenticator's transfer codes for these entries (the reverse of parseMigration): otpauth-migration URIs
+ * of `per` accounts each, one per QR code, which Google Authenticator, Aegis, 2FAS, Ente Auth and Bitwarden
+ * Authenticator read to take every account at once. The format has no period and knows 6 or 8 digits only: an
+ * account with another period or 7 digits goes in `left`, to be moved with its own QR code (otpauthOf).
+ * @param {{ issuer: string, account: string, secret: string, algorithm: string, digits: number, period: number }[]} entries
+ * @param {number} [per]
+ * @returns {{ uris: string[], left: any[] }}
+ */
+export function migrationUris(entries, per = 10) {
+  const fit = [];
+  const left = [];
+  for (const e of entries) (e.period === 30 && (e.digits === 6 || e.digits === 8) && MIGRATION_ALGORITHM[e.algorithm] ? fit : left).push(e);
+  const batches = Math.ceil(fit.length / per);
+  const batchId = crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff;
+  const enc = new TextEncoder();
+  const uris = [];
+  for (let b = 0; b < batches; b++) {
+    const parts = fit.slice(b * per, (b + 1) * per).map((e) =>
+      protoField(
+        1,
+        joined([
+          protoField(1, base32Decode(e.secret)),
+          protoField(2, enc.encode(e.account || e.issuer || 'account')),
+          protoField(3, enc.encode(e.issuer || '')),
+          protoField(4, MIGRATION_ALGORITHM[e.algorithm]),
+          protoField(5, e.digits === 8 ? 2 : 1),
+          protoField(6, 2), // TOTP
+        ]),
+      ),
+    );
+    parts.push(protoField(2, 1), protoField(3, batches), protoField(4, b), protoField(5, batchId));
+    const data = btoa(String.fromCharCode(...joined(parts)));
+    uris.push(`otpauth-migration://offline?data=${encodeURIComponent(data)}`);
+  }
+  return { uris, left };
+}

@@ -54,7 +54,10 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
     await until(async () => (await page.$eval('#sync', (el) => el.dataset.state)) === 'on', 'connected', 15000);
   }
   async function tab(page, which) {
-    await page.check(`input[name=tab][value=${which}]`, { force: true });
+    // the tab's label, as a person taps it: Playwright waits until nothing lies over it (a panel sliding in caught a
+    // forced click on the radio under load, and the tab stayed as it was), and the tab is then the one chosen
+    await page.click(`.seg label:has(input[name=tab][value=${which}])`);
+    await until(() => page.$eval(`input[name=tab][value=${which}]`, (el) => el.checked), `the ${which} tab`);
   }
   async function post(page, text, audience, photo = null, label = '') {
     await page.click('#newEntry');
@@ -364,6 +367,8 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   assert.equal(await diaryCard(C, 'Autoflower run #1').count(), 0, 'the stranger does not see the diary');
   await C.goto(`${app}#/d/${pkA}/${diaryD}`);
   await C.waitForSelector('#panel #notForYou', { timeout: 20000 });
+  await C.click('#panel [data-act=panel-back]');
+  await until(async () => !(await C.$('#panel')), 'the panel closed on C', 10000);
   await tab(C, 'space');
 
   step('a second diary, for the space; a reader pins the first to the top of the Diaries tab, and it stays pinned');

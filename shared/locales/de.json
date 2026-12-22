@@ -468,5 +468,18 @@
   "pq.plain": "Nicht mit dem Post-Quanten-Schlüssel dieser Person versiegelt, obwohl sie einen hat. So sendet eine andere Nostr-App von ihr; so könnte auch jemand senden, der ihren Nostr-Schlüssel gestohlen hat.",
   "pq.changed": "Der Schlüssel dieser Person hat sich geändert, und du hast den neuen noch nicht angenommen. Deshalb wurde nichts gesendet. Öffne die Unterhaltung mit ihr, um zu entscheiden.",
   "pq.noKey": "Der Schlüssel dieser Person ist auf den Relays gerade nicht zu finden, und unversiegelt geht nichts an sie. Versuch es gleich noch einmal.",
+  "pq.pins.title": "Sicherheitscodes ({n})",
+  "pq.pins.text": "So stellst du sicher, dass deine Nachrichten bei den richtigen Menschen ankommen: Vergleiche den Code neben jedem Freund mit ihm, persönlich oder am Telefon. Seht ihr beide denselben Code, liest niemand dazwischen mit.",
+  "pq.pins.code": "Sicherheitscode",
+  "pq.pins.codeNone": "Gib auf diesem Gerät dein Passwort ein, um die Codes zu sehen.",
+  "pq.pins.unnamed": "Ohne Namen",
+  "pq.pins.since": "hinzugefügt {when}",
+  "pq.pins.notFriend": "kein Freund mehr",
+  "pq.pins.none": "Noch keine Codes. Sie erscheinen, wenn du Freunde hinzufügst.",
+  "pq.pins.forget": "Vergessen",
+  "pq.pins.forgetText": "{name} ist nicht mehr dein Freund. Den Code vergessen? Werdet ihr wieder Freunde, bekommt ihr einen neuen Code zum Vergleichen.",
+  "pq.friendPin": "Entferne die Person zuerst als Freund.",
+  "pq.strict": "Dieser Hub blendet Nachrichten aus, die signiert sein sollten, es aber nicht sind.",
+  "pq.unsigned": "Eine Nachricht kam ohne Signatur an, daher hat dieser Hub sie ausgeblendet.",
   "audience.needsSecret": "Dieses Gerät braucht dein zweites Geheimnis, bevor es für diese Leser posten kann."
 }

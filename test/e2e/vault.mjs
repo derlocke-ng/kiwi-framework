@@ -222,6 +222,15 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   const exported = fs.readFileSync(await download.path(), 'utf8');
   assert.match(exported, /login_password/);
   assert.match(exported, /g1t-Pa55word-long/);
+  // everything, for Bitwarden: the card too, which the CSV leaves out
+  await A.click('#exportBitwarden');
+  const [bwDownload] = await Promise.all([A.waitForEvent('download'), A.click('[data-ok]')]);
+  const bw = JSON.parse(fs.readFileSync(await bwDownload.path(), 'utf8'));
+  assert.equal(bw.encrypted, false);
+  assert.ok(bw.items.some((i) => i.type === 1 && i.login.password === 'g1t-Pa55word-long'), 'the imported login with its password');
+  assert.ok(bw.items.some((i) => i.type === 1 && /^otpauth:\/\/totp\//.test(i.login.totp || '')), 'a login with its 2FA code');
+  assert.ok(bw.items.some((i) => i.type === 3), 'the card');
+  assert.ok(bw.items.some((i) => i.type === 2), 'the note');
   await A.goto(`${app}#/`);
 
   step('a second device of the key opens the vault; an edit there shows here');

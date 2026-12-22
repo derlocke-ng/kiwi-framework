@@ -23,6 +23,7 @@ The site is built once, with the relays and policy its `distribution.js` names. 
 | `HUB_USER_MOUNTS` | `true`: a person may follow a space the hub does not ship |
 | `HUB_ACCOUNT_MOUNTS` | the mounts that ask for an account (username and password), by id: `tradingpost`; someone on a key alone is told why and sent to sign in or register |
 | `HUB_REQUIRE_ACCOUNT` | `true`: every mount asks for an account |
+| `HUB_REQUIRE_SIGNED` | `true`: a note from someone who signs with their post-quantum key is read only when it comes signed. An unsigned one is dropped instead of shown with a mark, so a stolen nostr key alone can write nothing in a friend's name. Turn it on once the people of the hub have all updated (kiwi-framework 0.34 or later on every device) |
 | `HUB_SPACE_RELAYS` | a space's own relays, per space id, spaces separated by `;`: `jobs=wss://relay.sh3.home;gems=wss://a,wss://b`; an id with an empty list puts that space on its mount's network |
 | `HUB_MODERATORS` | npubs (or hex keys) who moderate every space the hub defines, besides those it ships with: a company hub's managers |
 | `HUB_REGISTER_POW` | bits of proof of work on a new account entry: what the hub's members relay (kiwi-modules' `nostr-relay` with `members`) asks of a sign-up, its `register_pow`; kiwi-modules' `hub` module passes it on |

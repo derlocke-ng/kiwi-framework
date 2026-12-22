@@ -130,6 +130,11 @@ test('short-lived TURN logins: not without the njs module, a TURN server or a pl
   assert.equal(JSON.parse(bare.json).iceLogin, undefined, 'calls go with the servers alone');
 });
 
+test('HUB_REQUIRE_SIGNED: the hub reads people who sign only signed', () => {
+  assert.equal(JSON.parse(run({ HUB_REQUIRE_SIGNED: 'true' }).json).policy.requireSigned, true);
+  assert.equal(JSON.parse(run({ HUB_REQUIRE_SIGNED: 'no', HUB_RELAYS: 'wss://relay.example' }).json).policy.requireSigned, false);
+});
+
 test('a TURN login goes to the page, its password not to the log', () => {
   const r = runAll({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_USERNAME: 'hub', HUB_ICE_CREDENTIAL: 's3cret-pass' });
   assert.ok(r.json.includes('"credential": "s3cret-pass"'), 'the page needs it');

@@ -468,5 +468,18 @@
   "pq.plain": "Not sealed with their post-quantum key, though they have one. Another nostr app of theirs sends messages like this; so could someone who has stolen their nostr key.",
   "pq.changed": "Their key changed and you have not accepted the new one, so nothing was sent. Open the conversation with them to decide.",
   "pq.noKey": "Their key could not be found on the relays right now, and nothing goes to them unsealed. Try again in a moment.",
+  "pq.pins.title": "Security codes ({n})",
+  "pq.pins.text": "Make sure your messages reach the right people: compare the code next to each friend with them, in person or on the phone. If you both see the same code, no one is listening in between.",
+  "pq.pins.code": "Security code",
+  "pq.pins.codeNone": "To see the codes, enter your password on this device.",
+  "pq.pins.unnamed": "No name",
+  "pq.pins.since": "added {when}",
+  "pq.pins.notFriend": "no longer a friend",
+  "pq.pins.none": "No codes yet. They appear when you add friends.",
+  "pq.pins.forget": "Forget",
+  "pq.pins.forgetText": "{name} is no longer your friend. Forget their code? If you become friends again, you get a new code to compare.",
+  "pq.friendPin": "Remove them as a friend first.",
+  "pq.strict": "This hub hides messages that should be signed but aren’t.",
+  "pq.unsigned": "A message arrived without a signature, so this hub hid it.",
   "audience.needsSecret": "This device needs your second secret before it can post to these readers."
 }

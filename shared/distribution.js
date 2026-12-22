@@ -28,6 +28,9 @@
 //            requireAccount: true: every mount asks for an account (username and password), not only a key
 //            registerPow: bits of proof of work on a new account entry, which a members' relay takes as the
 //            sign-up (usually set where the hub runs: hub.local.json, HUB_REGISTER_POW); 0: none
+//            requireSigned: true: a note from someone who signs (shared/pq.js) is read only when it comes signed:
+//            an unsigned envelope, or a plain wrap from a friend who has signed to this account before, is dropped
+//            instead of marked. For a hub whose people's devices have all updated (HUB_REQUIRE_SIGNED)
 //   caldav   the calendar server the calendar app offers (shared/caldav.js): a path on this hub that its
 //            container forwards to a Nextcloud (/remote.php/dav/, set with HUB_CALDAV), or an address of
 //            a server that allows the hub's origin; '' offers none
@@ -52,7 +55,7 @@ export const DISTRIBUTION = {
   /** @type {string[] | null} */
   how: null,
   caldav: '',
-  policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0 },
+  policy: { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, requireSigned: false },
   spaces: [],
   apps: [],
   mounts: [],

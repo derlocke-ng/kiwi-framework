@@ -480,5 +480,18 @@
   "pq.plain": "Pas scellé avec sa clé post-quantique, alors qu’elle en a une. C’est ainsi qu’envoie une autre app nostr de cette personne ; quelqu’un qui lui aurait volé sa clé nostr le pourrait aussi.",
   "pq.changed": "Sa clé a changé et vous n’avez pas accepté la nouvelle : rien n’a été envoyé. Ouvrez la conversation avec cette personne pour décider.",
   "pq.noKey": "Sa clé est introuvable sur les relais pour le moment, et rien ne lui est envoyé sans être scellé. Réessayez dans un instant.",
+  "pq.pins.title": "Codes de sécurité ({n})",
+  "pq.pins.text": "Vérifiez que vos messages arrivent aux bonnes personnes : comparez le code à côté de chaque ami avec lui, de vive voix ou au téléphone. Si vous voyez tous les deux le même code, personne n’écoute entre vous.",
+  "pq.pins.code": "Code de sécurité",
+  "pq.pins.codeNone": "Pour voir les codes, saisissez votre mot de passe sur cet appareil.",
+  "pq.pins.unnamed": "Sans nom",
+  "pq.pins.since": "ajouté {when}",
+  "pq.pins.notFriend": "n’est plus votre ami",
+  "pq.pins.none": "Pas encore de code. Ils apparaissent quand vous ajoutez des amis.",
+  "pq.pins.forget": "Oublier",
+  "pq.pins.forgetText": "{name} n’est plus votre ami. Oublier son code ? Si vous redevenez amis, vous aurez un nouveau code à comparer.",
+  "pq.friendPin": "Retirez d’abord cette personne de vos amis.",
+  "pq.strict": "Ce hub masque les messages qui devraient être signés mais ne le sont pas.",
+  "pq.unsigned": "Un message est arrivé sans signature, ce hub l’a donc masqué.",
   "audience.needsSecret": "Cet appareil a besoin de votre second secret avant de pouvoir publier pour ces lecteurs."
 }

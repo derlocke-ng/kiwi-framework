@@ -64,7 +64,7 @@ test('hub.json describes the hub as built, its spaces with their addresses', () 
   const d = describeHub({ id: 'x', name: 'X', relays: ['wss://a'], mounts: [{ id: 'chat', app: 'chat', network: 'public' }, { id: 'boards', app: 'boards' }] }, { version: '1.0.0', framework: '0.15.0' });
   assert.equal(d.version, '1.0.0');
   assert.equal(d.framework, '0.15.0');
-  assert.deepEqual(d.policy, { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0 });
+  assert.deepEqual(d.policy, { userMounts: false, relays: 'open', requireHub: false, requireAccount: false, registerPow: 0, requireSigned: false });
   assert.deepEqual(
     d.mounts.map((m) => m.network),
     ['public', 'hub'],
@@ -79,6 +79,17 @@ test('the servers calls use: STUN and TURN addresses with a TURN server’s logi
   ]);
   assert.equal(iceList('stun:x'), null);
   assert.deepEqual(iceList([{ urls: ['http://not-ice'] }]), []);
+});
+
+test('a hub reads people who sign only signed when its host says so', () => {
+  const before = DISTRIBUTION.policy;
+  try {
+    assert.equal(applyHubConfig({ policy: { requireSigned: true } }).policy.requireSigned, true);
+    assert.equal(applyHubConfig({ policy: { requireSigned: 'yes' } }).policy.requireSigned, true, 'a malformed value changes nothing');
+    assert.equal(applyHubConfig({ policy: { requireSigned: false } }).policy.requireSigned, false);
+  } finally {
+    DISTRIBUTION.policy = before;
+  }
 });
 
 test('short-lived TURN logins: where to ask is a path beside hub.local.json; what comes back is taken only with a login', async () => {

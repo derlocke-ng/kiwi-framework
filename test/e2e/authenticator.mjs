@@ -227,6 +227,45 @@ export async function authenticatorSuite(env, { app }) {
   await B.click('#unlockBtn');
   await until(async () => (await entries(B)).join() === 'Mail,Shop EU', 'B opens the new vault', 20000);
 
+  step('every account to another app: after a warning, transfer codes another authenticator reads whole; a Bitwarden file with every code');
+  await A.goto(`${app}#/settings`);
+  await A.click('#transferAll');
+  await A.click('[data-ok]');
+  await A.waitForSelector('#transferSheet .qr-box svg');
+  assert.equal(await A.getAttribute('#transferSheet .qr-box', 'data-codes'), '1', 'two accounts: one code');
+  const transferPng = await A.locator('#transferSheet .qr-box svg').screenshot();
+  await A.click('#transferSheet [data-close]');
+  // another person's authenticator (a key of its own, a vault of its own) scans it as Google Authenticator's transfer
+  const otherSk = bytesToHex(generateSecretKey());
+  const other = { sk: otherSk, pk: getPublicKey(hexToBytes(otherSk)), alias: null, created: Date.now(), root: bytesToHex(generateSecretKey()) };
+  const O = await device(env, 'C', init, { relay: env.nostrUrl, identity: other }, { permissions: ['clipboard-read', 'clipboard-write'] });
+  await O.goto(app);
+  await O.waitForSelector('#setupForm');
+  await O.fill('#setupForm [name=pass]', PASS);
+  await O.fill('#setupForm [name=pass2]', PASS);
+  await O.click('#setupBtn');
+  await O.waitForSelector('#codesEmpty', { timeout: 20000 });
+  await O.click('#addBtn');
+  await O.waitForSelector('#picture', { state: 'attached' });
+  await O.setInputFiles('#picture', { name: 'transfer.png', mimeType: 'image/png', buffer: transferPng });
+  await O.waitForSelector('#found', { timeout: 20000 });
+  await O.click('#addFound');
+  await until(async () => (await entries(O)).join() === 'Mail,Shop EU', 'both accounts on the other authenticator');
+  await expectCode(O, 'Shop EU', SHOP);
+  await expectCode(O, 'Mail', MAIL);
+  await O.ctx.close();
+  // the same codes as a Bitwarden file: logins with their codes, nothing else of the vault's
+  await A.click('#bitwardenExport');
+  const [bw] = await Promise.all([A.waitForEvent('download'), A.click('[data-ok]')]);
+  const bwJson = JSON.parse(fs.readFileSync(await bw.path(), 'utf8'));
+  assert.equal(bwJson.encrypted, false);
+  assert.deepEqual(bwJson.items.map((i) => [i.type, i.name]).sort(), [
+    [1, 'Mail'],
+    [1, 'Shop EU'],
+  ]);
+  assert.ok(bwJson.items.find((i) => i.name === 'Shop EU').login.totp.includes(SHOP.secret));
+  await A.goto(`${app}#/`);
+
   step('0.26: codes kept in the authenticator\'s own vault move into the vault on the first unlock, with that passphrase');
   const sk2 = bytesToHex(generateSecretKey());
   const old = await createVault('the old passphrase', [{ id: 'o1', ...cleanEntry(SHOP) }]);

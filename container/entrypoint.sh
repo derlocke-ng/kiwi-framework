@@ -17,6 +17,8 @@
 #                       jobs=wss://relay.sh3.home;gems=wss://a,wss://b (an empty list: the mount's network)
 #   HUB_MODERATORS      npubs (or hex keys) who moderate every space the hub defines, with those it ships with:
 #                       a company hub's managers
+#   HUB_REQUIRE_SIGNED  true: a note from someone who signs is read only when it comes signed (an unsigned one is
+#                       dropped, not marked); for a hub whose people's devices have all updated to 0.34 or later
 #   HUB_REGISTER_POW    bits of proof of work on a new account entry: what the hub's members relay asks of a sign-up
 #                       (kiwi-modules' nostr-relay `register_pow`, the same number)
 #   HUB_CALDAV          a Nextcloud for the calendar app, e.g. https://cloud.sh3.home: nginx forwards
@@ -84,7 +86,7 @@ case "${HUB_CALDAV:-}" in
     *) echo "HUB_CALDAV must be an http(s) address, e.g. https://cloud.sh3.home; ignored" >&2; rm -f "$dav" ;;
 esac
 
-if [ -z "${HUB_RELAYS:-}${HUB_PUBLIC_RELAYS:-}${HUB_DIRECTORY_RELAYS:-}${HUB_RELAYS_LOCKED:-}${HUB_REQUIRE_HUB:-}${HUB_PUBLIC_MOUNTS:-}${HUB_USER_MOUNTS:-}${HUB_SPACE_RELAYS:-}${HUB_ACCOUNT_MOUNTS:-}${HUB_REQUIRE_ACCOUNT:-}${HUB_MODERATORS:-}${HUB_REGISTER_POW:-}${HUB_CALDAV:-}${HUB_ICE:-}" ]; then
+if [ -z "${HUB_RELAYS:-}${HUB_PUBLIC_RELAYS:-}${HUB_DIRECTORY_RELAYS:-}${HUB_RELAYS_LOCKED:-}${HUB_REQUIRE_HUB:-}${HUB_PUBLIC_MOUNTS:-}${HUB_USER_MOUNTS:-}${HUB_SPACE_RELAYS:-}${HUB_ACCOUNT_MOUNTS:-}${HUB_REQUIRE_ACCOUNT:-}${HUB_REQUIRE_SIGNED:-}${HUB_MODERATORS:-}${HUB_REGISTER_POW:-}${HUB_CALDAV:-}${HUB_ICE:-}" ]; then
     rm -f "$out"
     exit 0
 fi
@@ -218,6 +220,7 @@ fi
     if [ -n "${HUB_REQUIRE_HUB:-}" ]; then policy="$policy$psep\"requireHub\": $(bool "$HUB_REQUIRE_HUB")"; psep=', '; fi
     if [ -n "${HUB_USER_MOUNTS:-}" ]; then policy="$policy$psep\"userMounts\": $(bool "$HUB_USER_MOUNTS")"; psep=', '; fi
     if [ -n "${HUB_REQUIRE_ACCOUNT:-}" ]; then policy="$policy$psep\"requireAccount\": $(bool "$HUB_REQUIRE_ACCOUNT")"; psep=', '; fi
+    if [ -n "${HUB_REQUIRE_SIGNED:-}" ]; then policy="$policy$psep\"requireSigned\": $(bool "$HUB_REQUIRE_SIGNED")"; psep=', '; fi
     case "${HUB_REGISTER_POW:-}" in
         ''|*[!0-9]*) ;;
         *) policy="$policy$psep\"registerPow\": $((HUB_REGISTER_POW + 0))"; psep=', ' ;;

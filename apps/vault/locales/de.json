@@ -132,6 +132,7 @@
   "pw.settings.importText": "Importieren nimmt eine Tresor-Sicherung (mit ihrer Passphrase), einen unverschlüsselten Export von Bitwarden (JSON oder CSV), KeePass (XML) oder KeePassXC, die CSV-Datei von Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane oder Proton Pass oder eine Liste von otpauth://-Links. Was schon hier ist, wird übersprungen.",
   "pw.settings.exportJson": "Als JSON exportieren",
   "pw.settings.exportCsv": "Als CSV exportieren",
+  "pw.settings.exportBitwarden": "Für Bitwarden exportieren (alles)",
   "pw.import.encrypted": "Dieser Export ist verschlüsselt: Exportiere aus Bitwarden als unverschlüsseltes JSON.",
   "pw.how.1": "Jeder Eintrag ist ein eigenes Event auf deinen Relays, versiegelt mit dem Schlüssel des Tresors; Relays sehen, wie viele Einträge du hast und wann sie sich ändern, sonst nichts.",
   "pw.how.2": "Eine Webseite kann die Formulare anderer Seiten nicht ausfüllen (dafür braucht es eine Browser-Erweiterung): Kopiere Benutzername und Passwort oder öffne die Seite aus dem Eintrag.",

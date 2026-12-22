@@ -468,5 +468,18 @@
   "pq.plain": "Niet verzegeld met de post-kwantumsleutel van deze persoon, hoewel die er een heeft. Zo verstuurt een andere nostr-app van deze persoon berichten; zo zou ook iemand kunnen versturen die de nostr-sleutel heeft gestolen.",
   "pq.changed": "De sleutel van deze persoon is veranderd en je hebt de nieuwe niet aanvaard, dus er is niets verstuurd. Open het gesprek met deze persoon om te beslissen.",
   "pq.noKey": "De sleutel van deze persoon is nu niet te vinden op de relays, en onverzegeld gaat er niets naartoe. Probeer het zo opnieuw.",
+  "pq.pins.title": "Beveiligingscodes ({n})",
+  "pq.pins.text": "Controleer of je berichten bij de juiste mensen aankomen: vergelijk de code naast elke vriend met die persoon, in het echt of aan de telefoon. Zien jullie allebei dezelfde code, dan luistert er niemand tussen jullie mee.",
+  "pq.pins.code": "Beveiligingscode",
+  "pq.pins.codeNone": "Voer op dit apparaat je wachtwoord in om de codes te zien.",
+  "pq.pins.unnamed": "Zonder naam",
+  "pq.pins.since": "toegevoegd {when}",
+  "pq.pins.notFriend": "geen vriend meer",
+  "pq.pins.none": "Nog geen codes. Ze verschijnen als je vrienden toevoegt.",
+  "pq.pins.forget": "Vergeten",
+  "pq.pins.forgetText": "{name} is geen vriend meer. De code vergeten? Als jullie weer vrienden worden, krijgen jullie een nieuwe code om te vergelijken.",
+  "pq.friendPin": "Verwijder deze persoon eerst als vriend.",
+  "pq.strict": "Deze hub verbergt berichten die ondertekend hadden moeten zijn, maar dat niet zijn.",
+  "pq.unsigned": "Er kwam een bericht zonder handtekening binnen, dus deze hub heeft het verborgen.",
   "audience.needsSecret": "Dit apparaat heeft je tweede geheim nodig voordat het voor deze lezers kan plaatsen."
 }

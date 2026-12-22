@@ -12,8 +12,12 @@ the next one when it is about to go; a tap copies it. On every device the person
 - **Adding** an account: its QR code through the camera or from a picture (the browser's barcode reader, else
   jsQR, vendored in `shared/qrscan.mjs`), or its `otpauth://` link or bare secret pasted; a Google
   Authenticator export brings all its accounts. What was read is shown with its code before it is added.
-- **Going out**: an account's QR code, a list of `otpauth://` links (with a warning), or a backup of the
-  whole vault, still sealed with its passphrase. A backup or a list comes back in from the settings.
+- **Going out**: an account's QR code; every account at once as Google Authenticator's transfer codes, ten accounts
+  a code, which Google Authenticator, Aegis, 2FAS, Ente Auth and Bitwarden Authenticator scan (an account with
+  another period or seven digits is named, to go with its own QR code; `migrationUris` in `shared/totp.js`); a
+  Bitwarden file (JSON) with every code as a login; a list of `otpauth://` links; or a backup of the whole vault,
+  still sealed with its passphrase. All but the backup show a warning first. A backup or a list comes back in from
+  the settings.
 - **A lost passphrase** cannot be recovered: the settings remove the vault so the person can start again.
 
 Routes: `#/` the codes (or the setup, or the lock), `#/settings`. Strings: `au.*` in `locales/`. Codes and

@@ -248,6 +248,16 @@ export async function quantumSuite(env, { chat, boards, settings }) {
   assert.equal(await pinOf(dee.pk), (await sigKeys(dee.root)).sid, 'the fingerprint of D’s signing key');
   await until(async () => Boolean((await settingsOf(acct.pk))['pq/2']), 'the pin is in the account’s settings, under the second secret', 30000);
   await D.waitForSelector(`#friendList [data-key-pinned="${acct.pk}"]`, { timeout: 30000 });
+  // the pinned keys: one code per friend, made from both keys; A and D read the same code on their screens
+  const shown = async (page, sel) => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
+  await A.click('#pinList summary');
+  await A.waitForSelector(`#pinList [data-pin="${dee.pk}"] .pin-code`);
+  await D.click('#pinList summary');
+  await D.waitForSelector(`#pinList [data-pin="${acct.pk}"] .pin-code`);
+  assert.equal(await shown(A, `#pinList [data-pin="${dee.pk}"] .pin-code`), await shown(D, `#pinList [data-pin="${acct.pk}"] .pin-code`), 'the same code on both');
+  assert.match(await shown(D, `#pinList [data-pin="${acct.pk}"] .pin-code`), /^([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
+  assert.equal(await A.getAttribute(`#pinList [data-pin="${dee.pk}"]`, 'data-sid'), (await sigKeys(dee.root)).sid);
+  assert.ok(await absent(A, `#pinList [data-pin="${dee.pk}"] [data-act=forget-pin]`), 'a friend’s pin is not forgotten from here');
   await D.ctx.close();
   // a key event in D's name (D's nostr signature, which a quantum computer forges one day) with keys of someone else
   const theirs = newRoot();

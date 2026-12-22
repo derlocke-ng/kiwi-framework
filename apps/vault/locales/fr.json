@@ -140,6 +140,7 @@
   "pw.settings.importText": "L’import prend une sauvegarde du coffre (avec sa phrase secrète), un export non chiffré de Bitwarden (JSON ou CSV), KeePass (XML) ou KeePassXC, le CSV de Chrome, Edge, Firefox, Safari, 1Password, LastPass, Dashlane ou Proton Pass, ou une liste de liens otpauth://. Ce qui est déjà là est ignoré.",
   "pw.settings.exportJson": "Exporter en JSON",
   "pw.settings.exportCsv": "Exporter en CSV",
+  "pw.settings.exportBitwarden": "Exporter pour Bitwarden (tout)",
   "pw.import.encrypted": "Cet export est chiffré : exporte-le depuis Bitwarden en JSON non chiffré.",
   "pw.how.1": "Chaque entrée est un événement à part sur tes relais, scellé avec la clé du coffre ; les relais voient combien d’entrées tu as et quand elles changent, rien d’autre.",
   "pw.how.2": "Une page web ne peut pas remplir les formulaires d’autres sites (il faut une extension de navigateur) : copie l’identifiant et le mot de passe, ou ouvre le site depuis l’entrée.",

@@ -480,5 +480,18 @@
   "pq.plain": "Non sigillato con la sua chiave post-quantistica, anche se ne ha una. Così invia i messaggi un’altra sua app nostr; potrebbe farlo anche chi le avesse rubato la chiave nostr.",
   "pq.changed": "La sua chiave è cambiata e non hai accettato quella nuova, quindi non è stato inviato nulla. Apri la conversazione con questa persona per decidere.",
   "pq.noKey": "In questo momento la sua chiave non si trova sui relay, e niente le arriva senza sigillo. Riprova tra un attimo.",
+  "pq.pins.title": "Codici di sicurezza ({n})",
+  "pq.pins.text": "Assicurati che i tuoi messaggi arrivino alle persone giuste: confronta il codice accanto a ogni amico con lui, di persona o al telefono. Se vedete entrambi lo stesso codice, nessuno ascolta nel mezzo.",
+  "pq.pins.code": "Codice di sicurezza",
+  "pq.pins.codeNone": "Per vedere i codici, inserisci la tua password su questo dispositivo.",
+  "pq.pins.unnamed": "Senza nome",
+  "pq.pins.since": "aggiunto {when}",
+  "pq.pins.notFriend": "non è più tuo amico",
+  "pq.pins.none": "Ancora nessun codice. Compaiono quando aggiungi amici.",
+  "pq.pins.forget": "Dimentica",
+  "pq.pins.forgetText": "{name} non è più tuo amico. Dimenticare il suo codice? Se tornate amici, avrete un nuovo codice da confrontare.",
+  "pq.friendPin": "Prima rimuovilo dagli amici.",
+  "pq.strict": "Questo hub nasconde i messaggi che dovrebbero essere firmati ma non lo sono.",
+  "pq.unsigned": "È arrivato un messaggio senza firma, quindi questo hub lo ha nascosto.",
   "audience.needsSecret": "Questo dispositivo ha bisogno del tuo secondo segreto prima di poter pubblicare per questi lettori."
 }

@@ -83,6 +83,31 @@ const load = () => {
   return lib;
 };
 
+/** The first 128 bits of a hex digest, in groups of four, as people read them aloud. */
+export function readableKey(sid) {
+  return String(sid || '')
+    .slice(0, 32)
+    .replace(/(.{4})(?=.)/g, '$1 ');
+}
+
+/**
+ * The code two people compare (Settings, People): one per pair, made from both signing keys in an order that does not
+ * depend on who looks, so both see the same groups. The same code on both phones means each has pinned the other's
+ * real key; a different one means a key in between. One code to read instead of two keys (the first form showed "your
+ * key" and "their key", and two keys with one name read as a mistake).
+ * @param {string} mine  my signing key's fingerprint (`sid`)
+ * @param {string} theirs  the one pinned for them
+ */
+export function pairCode(mine, theirs) {
+  const [a, b] = [String(mine), String(theirs)].sort();
+  return readableKey(bytesToHex(sha256(te.encode(`wjs/pq/pair/v1|${a}|${b}`))));
+}
+
+/** A note from someone who signs, without their signature, on a hub that reads such notes only signed (`strict`). */
+export function unsignedRefused() {
+  return Object.assign(new Error('Not signed, from someone who signs, on a hub that reads only signed notes from them.'), { code: 'pq.unsigned' });
+}
+
 /** A wrap this device cannot open because it is sealed for a second secret it does not have (yet). */
 export function needsSecret() {
   return Object.assign(new Error('Sealed for the second secret, which this device does not have.'), { code: 'pq.needsSecret' });
@@ -360,11 +385,11 @@ export class PostQuantum {
   /**
    * @param {{ sk: string, pk: string, root?: string | null }} identity  root: the second secret, when this device has it
    * @param {{ pool: any, db: any }} net  any network's view; keys are looked for on every network people are reached on
-   * @param {{ peers?: any, pins?: any }} [options]  peers: which network each person is reached on, and where they said
+   * @param {{ peers?: any, pins?: any, strict?: boolean }} [options]  strict: the hub's policy.requireSigned; peers: which network each person is reached on, and where they said
    *   they read; pins: the account's settings in the namespace `pq` (shared/settings.js, started), where the signing
    *   keys of friends are pinned; without it nobody is pinned and every person is remembered per device
    */
-  constructor(identity, net, { peers = null, pins = null } = {}) {
+  constructor(identity, net, { peers = null, pins = null, strict = false } = {}) {
     this.sk = identity.sk;
     this.pk = identity.pk;
     this.root = isHex64(identity.root) ? identity.root : null;
@@ -373,6 +398,8 @@ export class PostQuantum {
     this.db = baseStore(net.db);
     this.peers = peers;
     this.pins = pins;
+    // the hub's policy.requireSigned (HUB_REQUIRE_SIGNED): what comes unsigned from someone who signs is dropped, not marked
+    this.strict = Boolean(strict);
     this.keys = new Map(); // pk -> { key, kid, event, sid, spk }: the key event this device goes by, of each person
     this.changed = new Map(); // pk -> a key event kept aside: newer, and not what the key known before vouches for
     this.vetting = new Map(); // pk -> the last look at one of their key events (one at a time per person)
@@ -723,6 +750,35 @@ export class PostQuantum {
   }
 
   /**
+   * The account's pins, for the list in Settings, People: whose signing key is pinned, which one (`sid`), since when
+   * (`at`), whether they have sealed and signed a note to me (`seals`), and whether a newer key of theirs waits to be
+   * accepted (`changed`); the newest pin first. Pins outlive a friendship, so the list holds people who are no
+   * friends any more too.
+   * @returns {{ pk: string, sid: string, at: number, seals: boolean, changed: boolean }[]}
+   */
+  pinList() {
+    const out = [];
+    for (const [k, v] of Object.entries(this.pins?.data || {})) {
+      if (!k.startsWith('pin:')) continue;
+      const pk = k.slice(4);
+      const sid = this.pinOf(pk);
+      if (!isHex64(pk) || !sid) continue;
+      out.push({ pk, sid, at: Number(v?.at) || 0, seals: Boolean(this.sealsOf(pk)), changed: this.changed.has(pk) });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  /**
+   * A pin forgotten on the person's word, for someone who is no friend any more: the next key of theirs is taken as a
+   * first one, as with a stranger. A friend's pin stays (it is what keeps a forged key out); remove the friend first.
+   */
+  async unpin(pk) {
+    if (!this.pins || !this.root) throw needsSecret();
+    if (this.watching.has(pk)) throw Object.assign(new Error('A friend’s key stays pinned.'), { code: 'pq.friendPin' });
+    await this.pins.set({ [`pin:${pk}`]: undefined, [`seals:${pk}`]: undefined });
+  }
+
+  /**
    * A person's hybrid public key: the one this device knows, else the relays are asked once (their network, the
    * directory, where they said they read), and again after a while for someone who had none.
    */
@@ -848,8 +904,8 @@ export class PostQuantum {
    * sealed to me yet, or someone merely known, writes in a plain wrap when they could not find my key in time.
    * 0.34.3 refused on the pin alone, and a friend's "removed" sent before they had found the new friend's key was
    * lost (Armory's hub suite: friends accepted and removed within the two seconds before a key is published).
-   * Throws `pq.needsSecret` for an envelope while this device has no second secret, and for a signature that does
-   * not hold.
+   * Throws `pq.needsSecret` for an envelope while this device has no second secret, an error for a signature that
+   * does not hold, and `pq.unsigned` on a strict hub (policy.requireSigned) for what that hub reads only signed.
    */
   unwrap(ev) {
     let p = this.opened.get(ev.id);
@@ -859,7 +915,13 @@ export class PostQuantum {
         const from = rumor.pubkey;
         const signed = pq ? await this.check(from, sig) : this.signs(from) ? false : null;
         if (signed === true && from !== this.pk) this.noteSealed(from, sig.s);
-        return { rumor, pq, signed, bound: from !== this.pk && Boolean(this.pinOf(from)) && Boolean(this.sealsOf(from)) };
+        const bound = from !== this.pk && Boolean(this.pinOf(from)) && Boolean(this.sealsOf(from));
+        // a strict hub reads someone who signs only signed: an envelope without their signature, and a plain wrap from a
+        // friend who has sealed and signed to me before. A plain wrap from someone who has not found my key yet stays
+        // readable (a first note, a friend's first answer): nothing tells it from a forged one, and refusing it would
+        // refuse every new contact. My own other devices are not held to it (one on an older version writes my copies)
+        if (this.strict && from !== this.pk && signed === false && (pq || bound)) throw unsignedRefused();
+        return { rumor, pq, signed, bound };
       });
       this.opened.set(ev.id, p);
       if (this.opened.size > OPENED_MAX) this.opened.delete(this.opened.keys().next().value);

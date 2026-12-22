@@ -492,5 +492,18 @@
   "pq.plain": "Niezapieczętowane kluczem postkwantowym tej osoby, choć go ma. Tak wysyła wiadomości inna aplikacja nostr tej osoby; tak mógłby też wysłać ktoś, kto ukradł jej klucz nostr.",
   "pq.changed": "Klucz tej osoby się zmienił, a nowego jeszcze nie zaakceptowano, więc nic nie zostało wysłane. Otwórz rozmowę z tą osobą, aby zdecydować.",
   "pq.noKey": "Klucza tej osoby nie można teraz znaleźć na przekaźnikach, a nic nie trafia do niej bez pieczęci. Spróbuj ponownie za chwilę.",
+  "pq.pins.title": "Kody bezpieczeństwa ({n})",
+  "pq.pins.text": "Upewnij się, że twoje wiadomości trafiają do właściwych osób: porównaj kod przy każdym znajomym z tą osobą, na żywo lub przez telefon. Jeśli oboje widzicie ten sam kod, nikt was nie podsłuchuje.",
+  "pq.pins.code": "Kod bezpieczeństwa",
+  "pq.pins.codeNone": "Aby zobaczyć kody, wpisz na tym urządzeniu swoje hasło.",
+  "pq.pins.unnamed": "Bez nazwy",
+  "pq.pins.since": "dodano {when}",
+  "pq.pins.notFriend": "już nie jest znajomym",
+  "pq.pins.none": "Nie ma jeszcze kodów. Pojawią się, gdy dodasz znajomych.",
+  "pq.pins.forget": "Zapomnij",
+  "pq.pins.forgetText": "{name} nie jest już twoim znajomym. Zapomnieć jego kod? Jeśli znów zostaniecie znajomymi, dostaniecie nowy kod do porównania.",
+  "pq.friendPin": "Najpierw usuń tę osobę ze znajomych.",
+  "pq.strict": "Ten hub ukrywa wiadomości, które powinny być podpisane, a nie są.",
+  "pq.unsigned": "Przyszła wiadomość bez podpisu, więc ten hub ją ukrył.",
   "audience.needsSecret": "To urządzenie potrzebuje Twojego drugiego sekretu, zanim będzie mogło publikować dla tych czytelników."
 }

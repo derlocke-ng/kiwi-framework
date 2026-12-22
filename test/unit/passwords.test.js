@@ -9,6 +9,7 @@ const { strength } = await import('../../shared/strength.js');
 const { pwnedCount, RANGE_URL } = await import('../../apps/vault/data/breach.js');
 const { fromCsv, importFile, parseCsv } = await import('../../apps/vault/data/import.js');
 const { toCsv, toJson } = await import('../../apps/vault/data/export.js');
+const { toBitwardenJson } = await import('../../shared/vaultexport.js');
 const { cleanItem } = await import('../../shared/vaultstore.js');
 const { wordlist } = await import('../../shared/wordlist.mjs');
 
@@ -133,6 +134,50 @@ test('imports: Bitwarden CSV and JSON, KeePassXC CSV, otpauth lists, this vaultâ
     ],
   );
   assert.equal(importFile('just some text'), null);
+});
+
+test('the complete export for Bitwarden: logins with their codes, notes, cards, keys and certificates as notes; it reads back', () => {
+  const items = [
+    cleanItem({ id: 'a', type: 'login', name: 'Git', username: 'ada', password: 'p"w', urls: ['https://git.example'], totp: { secret: 'JBSWY3DPEHPK3PXP' }, tags: ['Work'], fav: true, fields: [{ name: 'PIN', value: '1234', hidden: true }] }),
+    cleanItem({ id: 'b', type: 'totp', name: 'Shop', username: 'ada@example.org', totp: { secret: 'KRSXG5CTMVRXEZLU', digits: 8 } }),
+    cleanItem({ id: 'c', type: 'note', name: 'Wifi', notes: 'line one\nline two', tags: ['Home'] }),
+    cleanItem({ id: 'd', type: 'card', name: 'Visa', card: { holder: 'Ada L', number: '4111 1111 1111 1111', exp: '07/29', code: '123', brand: 'Visa' } }),
+    cleanItem({ id: 'e', type: 'ssh', name: 'Server', ssh: { keyType: 'ed25519', publicKey: 'ssh-ed25519 AAAAC3Nza ada@host', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----', fingerprint: 'SHA256:xyz' } }),
+    cleanItem({ id: 'f', type: 'cert', name: 'example.org', pki: { kind: 'server', certPem: '-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----', keyPem: '-----BEGIN PRIVATE KEY-----\nMIG\n-----END PRIVATE KEY-----', subject: { cn: 'example.org' } } }),
+  ];
+  const text = toBitwardenJson(items);
+  const json = JSON.parse(text);
+  assert.equal(json.encrypted, false);
+  assert.deepEqual(
+    json.folders.map((f) => f.name),
+    ['Work', 'Home'],
+  );
+  assert.deepEqual(
+    json.items.map((i) => i.type),
+    [1, 1, 2, 3, 2, 2],
+    'logins, a code alone as a login, notes, a card, keys and certificates as notes',
+  );
+  assert.match(json.items[0].login.totp, /^otpauth:\/\/totp\/Git%3Aada\?secret=JBSWY3DPEHPK3PXP/);
+  assert.deepEqual(json.items[3].card, { cardholderName: 'Ada L', brand: 'Visa', number: '4111 1111 1111 1111', code: '123', expMonth: '7', expYear: '2029' });
+  assert.ok(json.items[4].notes.includes('ssh-ed25519 AAAAC3Nza'), 'the public key in the note');
+  assert.ok(json.items[4].fields.some((f) => f.name === 'private key' && f.type === 1 && f.value.includes('OPENSSH PRIVATE KEY')), 'the private key a hidden field');
+  assert.ok(json.items[5].notes.includes('BEGIN CERTIFICATE') && json.items[5].fields.some((f) => f.name === 'private key' && f.type === 1));
+  // this vault reads Bitwarden's files: everything comes back
+  const back = importFile(text, 'bitwarden.json');
+  assert.deepEqual(
+    back.map((e) => [e.type, e.name, e.password || '', e.totp?.secret || null, e.totp?.digits || null, e.tags, e.fav]),
+    [
+      ['login', 'Git', 'p"w', 'JBSWY3DPEHPK3PXP', 6, ['Work'], true],
+      ['login', 'Shop', '', 'KRSXG5CTMVRXEZLU', 8, [], false],
+      ['note', 'Wifi', '', null, null, ['Home'], false],
+      ['card', 'Visa', '', null, null, [], false],
+      ['note', 'Server', '', null, null, [], false],
+      ['note', 'example.org', '', null, null, [], false],
+    ],
+  );
+  assert.equal(back[0].fields[0].hidden, true);
+  assert.equal(back[3].card.exp, '07/29');
+  assert.equal(back[1].username, 'ada@example.org');
 });
 
 test('exports: JSON round-trips, CSV in Bitwardenâ€™s columns reads back', () => {
