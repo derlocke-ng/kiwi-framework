@@ -3,9 +3,9 @@
 For the kiwi-server session (kiwi-modules), which forwarded both scan lists again on 22 December, and for anyone who
 asks later. The owner gave this session both scan bundles on 20 December (kiwi-framework at 36570bf, Armory at
 cbcb78a). Every finding was checked against the code first, by hand or with a failing test, before anything was
-changed. Everything below that says *released* is in a published kiwi-framework release, and Armory serves it
-(0.35.1 since 22 December, image `ghcr.io/derlocke-ng/armory:latest` built from that commit). Nothing open is
-described here beyond what the released docs already say.
+changed. Every version named below is a published kiwi-framework release, and Armory serves the newest one
+(`https://derlocke-ng.github.io/armory/hub.json` says which; the image `ghcr.io/derlocke-ng/armory:latest` is built
+from the same commit). Nothing open is described here beyond what the released docs already say.
 
 ## kiwi-framework
 

@@ -591,8 +591,10 @@ export async function feedSuite(env, { app, settings, space, moderator = null, t
     await until(async () => (await C.$$(`.entry a[href="#/p/${pkA}"]`)).length === 0, 'and on C, without a reload', 20000);
     await open(A);
     await A.waitForSelector('#banNotice', { timeout: 20000 });
-    assert.ok((await entryTexts(A)).includes('Harvest photos tomorrow'), 'the writer still sees their own');
+    await until(async () => (await entryTexts(A)).includes('Harvest photos tomorrow'), 'the writer still sees their own', 20000);
     await open(C);
+    // other people's entries first: an empty list would say “gone” too
+    await until(async () => (await C.$$('.entry')).length > 0, 'the space on C after a reload', 20000);
     await sleep(500);
     assert.equal((await C.$$(`.entry a[href="#/p/${pkA}"]`)).length, 0, 'still gone after a reload');
     assert.ok(await absent(C, '#banNotice'));
