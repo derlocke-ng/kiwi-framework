@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DISTRIBUTION } from '../../shared/distribution.js';
-import { applyHubConfig, describeHub, iceList } from '../../shared/hubconfig.js';
+import { applyHubConfig, describeHub, fetchIceLogin, iceList } from '../../shared/hubconfig.js';
 import { resolveSpaces, SPACES, spaceAddress, spaceKey } from '../../shared/spaces.js';
 import { getPublicKey, hexToBytes } from '../../shared/nostr.mjs';
 
@@ -79,4 +79,27 @@ test('the servers calls use: STUN and TURN addresses with a TURN server’s logi
   ]);
   assert.equal(iceList('stun:x'), null);
   assert.deepEqual(iceList([{ urls: ['http://not-ice'] }]), []);
+});
+
+test('short-lived TURN logins: where to ask is a path beside hub.local.json; what comes back is taken only with a login', async () => {
+  assert.equal(applyHubConfig({ iceLogin: 'ice.json' }).iceLogin, 'ice.json');
+  assert.equal(applyHubConfig({ iceLogin: 'hub/ice.json' }).iceLogin, 'hub/ice.json');
+  for (const bad of ['../ice.json', '//evil.example/ice.json', 'https://evil.example/ice.json', '.ice', 'a/../b', '', 7]) {
+    assert.equal(applyHubConfig({ iceLogin: bad }).iceLogin, undefined, `refused: ${bad}`);
+  }
+  const answer = (status, body) => async () => ({ ok: status === 200, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  const login = { urls: ['turn:turn.example:3478', 'https://not-ice'], username: '1800000000:hub-1', credential: 'abc=' };
+  assert.deepEqual(await fetchIceLogin('https://hub.example/ice.json', answer(200, { iceServers: [login], ttl: 3600 })), [
+    { urls: ['turn:turn.example:3478'], username: '1800000000:hub-1', credential: 'abc=' },
+  ]);
+  assert.equal(await fetchIceLogin('x', answer(404, {})), null, 'none: the call goes with the hub’s servers alone');
+  assert.equal(await fetchIceLogin('x', answer(200, { iceServers: [{ urls: ['turn:turn.example:3478'] }] })), null, 'no login in it');
+  assert.equal(await fetchIceLogin('x', answer(200, 'not json')), null);
+  assert.equal(await fetchIceLogin('x', answer(200, 'x'.repeat(20_000))), null, 'nothing that large');
+  assert.equal(
+    await fetchIceLogin('x', async () => {
+      throw new Error('offline');
+    }),
+    null,
+  );
 });

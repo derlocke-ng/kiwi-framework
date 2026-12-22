@@ -71,7 +71,8 @@ export async function startCall(kiwi: any, { conv, group = false, video = false,
   const { id, secret } = newCall();
   const me = kiwi.identity().pk;
   const expires = group ? kiwi.groups.expiresFor(conv) : await kiwi.messages.expiresFor(conv);
-  const session = new CallSession(kiwi.net, { secret, video, name: kiwi.identity().alias || '', iceServers: kiwi.iceServers() });
+  const iceServers = await kiwi.iceServersForCall(); // a hub's TURN login is made for this call, and expires
+  const session = new CallSession(kiwi.net, { secret, video, name: kiwi.identity().alias || '', iceServers });
   await session.start(); // the microphone and camera are asked for first: nothing rings if they are refused
   const rang = Date.now();
   const a: ActiveCall = {
@@ -92,7 +93,8 @@ export async function startCall(kiwi: any, { conv, group = false, video = false,
 export async function answerCall(kiwi: any, line: any, { video, title }: { video: boolean; title: string }) {
   if (active) return active;
   const c = line.call;
-  const session = new CallSession(kiwi.net, { secret: c.secret, video, name: kiwi.identity().alias || '', iceServers: kiwi.iceServers() });
+  const iceServers = await kiwi.iceServersForCall();
+  const session = new CallSession(kiwi.net, { secret: c.secret, video, name: kiwi.identity().alias || '', iceServers });
   await session.start();
   const a: ActiveCall = {
     session,

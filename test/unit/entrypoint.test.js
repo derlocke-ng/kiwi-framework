@@ -37,6 +37,99 @@ function runAll(env) {
   return { stdout, stderr: fs.readFileSync(stderrFile, 'utf8'), json: read(path.join(dir, 'hub.local.json')), dav: read(path.join(conf, 'caldav.conf')) };
 }
 
+/** With the TURN server's secret: nginx makes a login for each call (njs), and the secret stays in one root-only file. */
+function runIce(env, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiwi-entry-'))) {
+  const conf = path.join(dir, 'conf');
+  const main = path.join(dir, 'nginx.conf');
+  const njs = path.join(dir, 'ngx_http_js_module.so');
+  if (!fs.existsSync(main)) fs.writeFileSync(main, 'user nginx;\nworker_processes auto;\n');
+  fs.writeFileSync(njs, '');
+  const stderrFile = path.join(dir, 'stderr.txt');
+  const fd = fs.openSync(stderrFile, 'w');
+  const stdout = execFileSync('sh', [script], {
+    env: { PATH: process.env.PATH, HUB_ROOT: dir, HUB_NGINX_DIR: conf, HUB_NGINX_MAIN: main, HUB_NJS_MODULE: njs, ...env },
+    stdio: ['ignore', 'pipe', fd],
+  }).toString();
+  fs.closeSync(fd);
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+  return {
+    dir,
+    stdout,
+    stderr: fs.readFileSync(stderrFile, 'utf8'),
+    json: read(path.join(dir, 'hub.local.json')),
+    main: read(main),
+    conf: read(path.join(conf, 'ice.conf')),
+    js: read(path.join(conf, 'ice.js')),
+    jsPath: path.join(conf, 'ice.js'),
+  };
+}
+
+test('short-lived TURN logins: the page is told where to ask, nginx makes them, the secret is in one root-only file and nowhere else', async () => {
+  const secret = 'c2VjcmV0LWZvci10ZXN0cw==';
+  const r = runIce({ HUB_ICE: 'stun:turn.example:3478 turn:turn.example:3478', HUB_ICE_SECRET: secret, HUB_ICE_TTL: '900', HUB_ICE_USERNAME: 'old', HUB_ICE_CREDENTIAL: 'old-pass' });
+  const local = JSON.parse(r.json);
+  assert.deepEqual(local.ice, [{ urls: ['stun:turn.example:3478', 'turn:turn.example:3478'] }], 'the servers, without a login');
+  assert.equal(local.iceLogin, 'ice.json');
+  for (const [what, text] of [['hub.local.json', r.json], ['the log', r.stdout + r.stderr], ['the include', r.conf]]) {
+    assert.equal(text.includes(secret), false, `the secret is not in ${what}`);
+    assert.equal(text.includes('old-pass'), false, `nor the static password, in ${what}`);
+  }
+  assert.match(r.stderr, /HUB_ICE_USERNAME and HUB_ICE_CREDENTIAL are not used/);
+  assert.ok(r.js.includes(secret), 'the script holds it');
+  assert.equal(fs.statSync(r.jsPath).mode & 0o777, 0o600, 'for root alone: nginx reads it when it loads its configuration');
+  assert.match(r.conf, /js_import hub_ice from .*ice\.js;/);
+  assert.match(r.conf, /location = \/ice\.json \{[^}]*limit_except GET \{ deny all; \}[^]*js_content hub_ice\.issue;/);
+  assert.match(r.conf, /Cache-Control "no-store"/);
+  assert.match(r.main, /^load_module .*ngx_http_js_module\.so;\nuser nginx;/, 'the module, in the main context');
+  // a restart: the module is loaded once
+  const again = runIce({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_SECRET: secret }, r.dir);
+  assert.equal(again.main.match(/load_module/g).length, 1);
+  // what nginx runs, run here: a login that expires after the lifetime, whose credential is the HMAC coturn checks
+  const mod = path.join(r.dir, 'ice.mjs');
+  fs.writeFileSync(mod, r.js);
+  const { default: ice } = await import(mod);
+  const sent = {};
+  const req = { headersOut: {}, return: (status, body) => Object.assign(sent, { status, body }) };
+  const before = Math.floor(Date.now() / 1000);
+  ice.issue(req);
+  assert.equal(sent.status, 200);
+  assert.equal(req.headersOut['Content-Type'], 'application/json');
+  const answer = JSON.parse(sent.body);
+  assert.equal(answer.ttl, 900);
+  const [login] = answer.iceServers;
+  assert.deepEqual(login.urls, ['stun:turn.example:3478', 'turn:turn.example:3478']);
+  const [expiry, who] = login.username.split(':');
+  assert.ok(Number(expiry) >= before + 900 && Number(expiry) <= before + 902, 'it expires after HUB_ICE_TTL');
+  assert.match(who, /^hub-[0-9a-f]+$/, 'one per login, so the TURN server counts each');
+  const { createHmac } = await import('node:crypto');
+  assert.equal(login.credential, createHmac('sha1', secret).update(login.username).digest('base64'));
+  ice.issue(req);
+  assert.notEqual(JSON.parse(sent.body).iceServers[0].username, login.username, 'another call, another login');
+});
+
+test('short-lived TURN logins: not without the njs module, a TURN server or a plain secret; a secret taken away takes its files along', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiwi-entry-'));
+  const on = runIce({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_SECRET: 'abc123' }, dir);
+  assert.ok(on.conf && on.js);
+  const off = runIce({ HUB_ICE: 'turn:turn.example:3478' }, dir);
+  assert.equal(off.conf, null, 'the include is gone');
+  assert.equal(off.js, null, 'and the secret with it');
+  assert.equal(JSON.parse(off.json).iceLogin, undefined);
+  const quoted = runIce({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_SECRET: 'a"b;c' });
+  assert.equal(quoted.conf, null);
+  assert.match(quoted.stderr, /HUB_ICE_SECRET may hold letters, digits/);
+  const alone = runIce({ HUB_ICE_SECRET: 'abc123', HUB_RELAYS: 'wss://relay.example' });
+  assert.equal(alone.conf, null);
+  assert.match(alone.stderr, /without HUB_ICE/);
+  const ttl = runIce({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_SECRET: 'abc123', HUB_ICE_TTL: '5' });
+  assert.match(ttl.stderr, /from 60 to 86400 seconds; 3600 it is/);
+  assert.match(ttl.js, /const TTL = 3600;/);
+  const noModule = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiwi-entry-')), 'none.so');
+  const bare = runAll({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_SECRET: 'abc123', HUB_NJS_MODULE: noModule, HUB_NGINX_MAIN: noModule });
+  assert.match(bare.stderr, /no njs module/);
+  assert.equal(JSON.parse(bare.json).iceLogin, undefined, 'calls go with the servers alone');
+});
+
 test('a TURN login goes to the page, its password not to the log', () => {
   const r = runAll({ HUB_ICE: 'turn:turn.example:3478', HUB_ICE_USERNAME: 'hub', HUB_ICE_CREDENTIAL: 's3cret-pass' });
   assert.ok(r.json.includes('"credential": "s3cret-pass"'), 'the page needs it');

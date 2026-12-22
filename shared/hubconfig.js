@@ -14,6 +14,7 @@ import { moderatorKey, resolveSpaces, SPACES, setSpaceRelays } from './spaces.js
 export const LOCAL_CONFIG = 'hub.local.json';
 const RELAY = /^wss?:\/\/\S+$/;
 const relayList = (v) => (Array.isArray(v) && v.every((r) => RELAY.test(String(r))) ? v.map(String) : null);
+const ICE_LOGIN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/; // a relative path, no '..', no scheme
 
 /**
  * Apply a deployment's overrides to the distribution in memory. Returns what was applied.
@@ -25,6 +26,9 @@ export function applyHubConfig(local) {
   // the STUN and TURN servers calls use (a coturn of the hub's, HUB_ICE): only these, none of the defaults
   const ice = iceList(local.ice);
   if (ice) applied.ice = DISTRIBUTION.ice = ice;
+  // where a login for them is asked for when a call starts (the container's /ice.json, HUB_ICE_SECRET): a path beside
+  // this file, never another origin; loadHubConfig makes it an address
+  if (typeof local.iceLogin === 'string' && ICE_LOGIN.test(local.iceLogin)) applied.iceLogin = local.iceLogin;
   const relays = relayList(local.relays);
   if (relays) applied.relays = DISTRIBUTION.relays = relays;
   const publicRelays = relayList(local.publicRelays);
@@ -107,10 +111,36 @@ export function iceList(list) {
 
 export async function loadHubConfig(base = './') {
   try {
-    const res = await fetch(new URL(LOCAL_CONFIG, new URL(base, location.href)), { cache: 'no-cache', credentials: 'same-origin' });
+    const url = new URL(LOCAL_CONFIG, new URL(base, location.href));
+    const res = await fetch(url, { cache: 'no-cache', credentials: 'same-origin' });
     if (!res.ok) return null;
     const applied = applyHubConfig(await res.json());
+    if (applied.iceLogin) {
+      const login = new URL(applied.iceLogin, url);
+      if (login.origin === url.origin) DISTRIBUTION.iceLogin = login.href;
+    }
     return Object.keys(applied).length ? applied : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A TURN login for a call about to start, from the hub's container (HUB_ICE_SECRET: `/ice.json` makes one that
+ * expires, coturn's REST scheme), so a login copied out of a page stops working within the hub's lifetime for it.
+ * Null when there is none to be had: the call goes with the hub's servers as hub.local.json names them, without a
+ * login, as a hub without TURN does.
+ * @param {string} url  DISTRIBUTION.iceLogin
+ * @returns {Promise<RTCIceServer[] | null>}
+ */
+export async function fetchIceLogin(url, fetcher = globalThis.fetch) {
+  try {
+    const res = await fetcher(url, { cache: 'no-store', credentials: 'same-origin', ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(8000) } : {}) });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (text.length > 16_384) return null;
+    const servers = iceList(JSON.parse(text)?.iceServers);
+    return servers?.some((s) => s.username && s.credential) ? servers : null;
   } catch {
     return null;
   }
