@@ -160,7 +160,8 @@ export async function vaultSuite(env, { app, authenticator = '' }) {
   step('nothing readable on the relay');
   await until(async () => (await env.relayEvents([{ kinds: [30792], authors: [identity.pk] }])).length >= 3, 'the entries on the relay');
   const held = JSON.stringify(await env.relayEvents([{ authors: [identity.pk] }]));
-  for (const s of [generated, 'password123', SECRET, 'ada@example.org', '4111', 'router', 'Ada Lovelace', 'shop.example']) assert.ok(!held.includes(s), `no ${s} on the relay`);
+  // (four digits alone turn up by chance in the ids and signatures of a few dozen events, one run in six)
+  for (const s of [generated, 'password123', SECRET, 'ada@example.org', '4111 1111', '41111111', 'router', 'Ada Lovelace', 'shop.example']) assert.ok(!held.includes(s), `no ${s} on the relay`);
 
   if (authenticator) {
     step('the login’s 2FA code in the authenticator, which opens the same vault');

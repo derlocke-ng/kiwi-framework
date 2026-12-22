@@ -306,6 +306,7 @@ export async function chatSuite(env, { app, settings, boards }) {
   await A.check('#pickPeople input[name=pk]', { force: true });
   await A.click('#pickPeople .btn-primary');
   await A.waitForSelector('.toast-success');
+  await A.waitForSelector(`#groupAwaited [data-remove="${pkB}"]`); // who holds the keys and has not come is shown to the host
   await open(B, '#/groups');
   await until(async () => (await B.$$('#invites [data-accept]')).length === 1, 'B is asked: an invitation, not a group that simply appears', 40000);
   assert.match(await B.textContent('#invites'), /Crew/);
@@ -316,6 +317,7 @@ export async function chatSuite(env, { app, settings, boards }) {
   await say(B, 'hello crew', '#groupComposer');
   await until(async () => (await groupMessages(A)).includes('hello crew'), 'B’s message on A', 30000);
   await until(async () => (await A.textContent('#groupMembers')).split(':')[0].trim().startsWith('2'), 'two in, on A', 20000);
+  assert.ok(await absent(A, '#groupAwaited'), 'and nobody is waited for');
   await say(A, 'welcome', '#groupComposer');
   await until(async () => (await groupMessages(B)).join('|') === 'hello crew|welcome', 'A’s answer on B', 30000);
   assert.ok((await texts(B, '#groupMessages .nick')).includes('Ada'), 'under A’s name');

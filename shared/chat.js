@@ -82,6 +82,7 @@ export class DirectMessages {
     this.messageListeners = new Set();
     this.callListeners = new Set();
     this.waiting = new Map(); // wrap id -> { ev, network }: read, and not judged for good yet (pq.unwrap's `waits`)
+    this.busy = new Set(); // wraps whose note another module is still taking in
     this.rumorHandlers = new Map(); // kind -> Set(fn): other modules' rumors (groups' knocks and keys)
     this.queue = Promise.resolve();
     this.ready = false; // true once what the device already held is unwrapped: later messages are news
@@ -151,7 +152,7 @@ export class DirectMessages {
   }
 
   async handle(ev, network = null) {
-    if (this.seen.has(ev.id)) return;
+    if (this.seen.has(ev.id) || this.busy.has(ev.id)) return;
     let rumor;
     let sealed = false; // it came in a post-quantum envelope
     let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
@@ -181,10 +182,16 @@ export class DirectMessages {
     if (rumor.kind !== KINDS.CHAT_MESSAGE && rumor.kind !== KINDS.CHAT_FILE) {
       // another module's rumor: the groups' knocks and keys, the audiences' keys come through here; People's are its own
       const handlers = this.rumorHandlers.get(rumor.kind);
-      for (const fn of handlers || []) fn(rumor, ev, network);
       // a kind nothing on this page handles stays unmarked: a later version that knows it still gets it on its next start
       if (!handlers?.size && !PEOPLE_KINDS.includes(rumor.kind)) return;
-      return this.markSeen(ev.id);
+      // read is what has been kept: a module may wait for the account's settings first, and a page that goes away in
+      // that moment took a knock, or the keys of a group, with it (until 0.38.2). The line of notes does not wait
+      this.busy.add(ev.id);
+      Promise.all([...(handlers || [])].map(async (fn) => fn(rumor, ev, network)))
+        .then(() => this.markSeen(ev.id))
+        .catch(() => {})
+        .finally(() => this.busy.delete(ev.id));
+      return;
     }
     const from = rumor.pubkey;
     const to = rumor.tags.find((x) => x[0] === 'p')?.[1];

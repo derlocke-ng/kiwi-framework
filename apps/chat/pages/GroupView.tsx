@@ -136,14 +136,18 @@ export function GroupView({
   const name = info?.name || entry.name || t('chat.group.title');
   const members = groups.members(pub);
   const isHost = groups.isHost(pub);
+  // let in by the host, and nothing heard of them yet: they hold the keys, so the host sees them and can take them out
+  const awaited: any[] = isHost ? groups.awaited(pub) : [];
   const link = groups.inviteLink(pageUrl(), pub);
-  const nameOf = (pk: string) => members.find((m: any) => m.pk === pk)?.name || people?.nameOf?.(pk) || fingerprint(pk);
+  const nameOf = (pk: string) => [...members, ...awaited].find((m: any) => m.pk === pk)?.name || people?.nameOf?.(pk) || fingerprint(pk);
   const inviteFriends = async () => {
     const pks: string[] = await pickPeople(people, { base: kiwi.base });
     if (!pks.length) return;
     try {
-      await groups.invite(pub, pks);
-      toast(t('chat.group.invited', { n: pks.length }), 'success');
+      const sent: string[] = await groups.invite(pub, pks);
+      const not = pks.filter((pk) => !sent.includes(pk));
+      if (sent.length) toast(t('chat.group.invited', { n: sent.length }), 'success');
+      if (not.length) toast(t('chat.group.notInvited', { names: not.map((pk) => people?.nameOf?.(pk) || fingerprint(pk)).join(', ') }), 'info');
     } catch (err) {
       toastError(err);
     }
@@ -278,6 +282,27 @@ export function GroupView({
               </span>
             ))}
           </small>
+          {awaited.length ? (
+            <small className="muted" id="groupAwaited">
+              {t('chat.group.awaited')}{' '}
+              {awaited.map((m: any, i: number) => (
+                <span key={m.pk} className="member">
+                  {i ? ', ' : ''}
+                  {nameOf(m.pk)}
+                  <button
+                    type="button"
+                    className="link-btn remove"
+                    data-remove={m.pk}
+                    title={t('chat.group.remove')}
+                    aria-label={t('chat.group.remove')}
+                    onClick={() => remove(m.pk)}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </span>
+              ))}
+            </small>
+          ) : null}
         </div>
         <button type="button" className="icon-btn" data-act="call" aria-label={t('call.voice')} title={t('call.voice')} onClick={() => call(false)}>
           <Icon name="phone" />

@@ -9,13 +9,11 @@
 // key. The host can reset the link. When someone leaves or is removed, the
 // host hands the others a fresh read key: what came before stays readable to
 // them, what comes after does not. Members keep every read key they were
-// given, newest first. Whether a new key is due is read from the group's
-// entry, never from an event arriving: the entry says whose leaving the
-// present key came after (`out`, `outAt`), so a device of the host's that is
-// handed the group's history again makes no key for what has long been
-// answered, and one that was away when someone left makes it on its return
-// (tend). With the second secret the next key is derived from it and the key
-// before, so two devices of the host make the same one. Messages go into the store's `chat` table like
+// given, newest first. Whether a new key is due is read from the state of the
+// address the group is at, never from an event arriving: someone who was in
+// has gone since it came there, or the host's entry names somebody to be put
+// out (tend). The next key is derived from the host's second secret and the
+// key before, so two devices of the host make the same one. Messages go into the store's `chat` table like
 // private messages, under the group's pubkey, so unread counts, notices and
 // read marks are the same code. The groups a person is in, and the knocks
 // they are waiting on, live in the account's settings (kind 30791, d = chat),
@@ -49,6 +47,12 @@
 // by the host. Who comes and goes, and what the host says of the group, names the address it is said at (`at`, beside
 // `h`): a member cannot copy an old join or an old word of the host's from one address to the next.
 //
+// What a busy group, two devices and an ill-meaning member do to that (0.38.2): a relay hands over its newest few
+// hundred events, so the older ones are asked for (older), and a host's device that does not know who is in makes no
+// new key (knowsWho). Of two copies of a group's entry the one further on counts (reconcile). Whom the host has put
+// out stays out for everyone, whoever hands them the keys (`barred` in the host's word), until the host says otherwise
+// (`back`). The group's id proves its host (founded).
+//
 // Whoever has gone still holds the old address's secret and can have the relays delete what lies there. So a device
 // of the host's looks once a day whether it is still there, and says what is not once more where the group is now
 // (GROUP_PAST: the members' own signed messages, many in one event), where they cannot reach it (mend, 0.38.1).
@@ -67,7 +71,7 @@ import { onRoot, rootKey } from './account.js';
 import { CHANGE_KINDS, callLine, changeOf, cleanTimer, isNews, myReactions, replyOf } from './chatlog.js';
 import { expiryOf, isHex64, KINDS, keyId, makeAddressable, now, OPEN_SMALL, open, seal, sign } from './events.js';
 import { cleanFile, fileFromRumor, fileTags } from './files.js';
-import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, verifyEvent } from './nostr.mjs';
+import { bytesToHex, generateSecretKey, getPublicKey, hexToBytes, sha256, verifyEvent } from './nostr.mjs';
 import { baseStore, whole } from './peers.js';
 import { hintQuery, hintsAllowed, readHints } from './relaylists.js';
 import { AccountSettings } from './settings.js';
@@ -83,12 +87,14 @@ export const NAME = 60;
 export const TEXT = 4000;
 const INFO_D = 'info';
 const SEEN_MAX = 4000;
-const MAX_REQUESTS = 100;
+const MAX_REQUESTS = 200;
+const MAX_AT_DOOR = 50; // people waiting at one group's door with its present link
+const MAX_OLD_LINK = 10; // and with a link from before: whoever holds a link that was reset does not fill the door
 const MAX_ANSWERED = 300;
 const MAX_LEFT = 200; // groups left, closed or declined, by when: keys handed out before that are old news
 const MAX_ROOMS = 100; // room invitations answered, by their secret
 const MAX_PINNED = 50;
-const MAX_OUT = 100; // people gone from a group whose leaving its key is known to have come after, each by when
+const MAX_BARRED = 100; // people the host put out whom only the host lets in again, each by when
 const AHEAD = 600; // seconds an inner event may be dated after this device's clock before it waits for its time
 const CAUGHT_WAIT = 3000; // ms the other relays have to answer about the groups after the first
 const LIST_CHUNK = 400; // ids of real events in one GROUP_MOVE (relays take events of 64 KB at least)
@@ -109,6 +115,14 @@ const MEND_ASK = 80; // of those events asked for in one look: the host's words 
 const MEND_SIZE = 32_000; // characters of messages in one GROUP_PAST
 const MEND_MOST = 40; // GROUP_PAST events in one look; the rest on another day
 const MAX_CARRIED_IN = 500; // messages taken out of one GROUP_PAST
+const TEND_MOST = 5000; // ms after which it is looked at all the same: whoever holds its address could keep it noisy for ever
+const LEAVE_MOVES = 5; // moves in an hour because somebody left; more leavers in that hour are answered together at its end
+const KEEP_ROSTER = 30; // people in a group up to which the host's entry says who they are, should the word on it be deleted
+const MANY = 50; // events of the groups a relay hands over from which on there may be more than it said
+const OLDER_PAGE = 500; // events asked for at once, going back
+const OLDER_PAGES = 20; // and how often, per relay, group and kind of thing
+const OLDER_SAID = 4; // for messages, where I am not the host (whose device says which are real when the group moves)
+const DAY = 86_400;
 const TEND_AFTER = 800; // ms a group of mine has to be quiet before it is looked at for a new key (what a relay hands over after an absence comes in a burst: the joins with the leaves)
 
 /** The invite link: where the group lives, who hosts it, the token that opens the door, its name to show, and where its events are (hints). */
@@ -132,6 +146,20 @@ export function parseGroupLink(text) {
 const newKey = () => bytesToHex(generateSecretKey());
 /** The address a secret signs for. */
 const addressFor = (w) => getPublicKey(hexToBytes(w));
+/**
+ * A group made since 0.38.2 says in its id who its host is: its first secret is made of the host's key and a random
+ * part (`r`), which everyone in it may know (they were given the secret itself, or its events are only read by the
+ * host's list). So a member who brings a friend in cannot name themselves the host. Older groups cannot prove it.
+ */
+const firstSecret = (host, part) => bytesToHex(sha256(new TextEncoder().encode(`wjs/group/host/v1|${host}|${part}`)));
+export const founded = (pub, host, part) => isHex64(part) && isHex64(host) && addressFor(firstSecret(host, part)) === pub;
+/** Who comes and goes, and what the host says: everything but what people write, asked for apart so that talk cannot crowd it out of a relay's answer. */
+const WHO_KINDS = GROUP_KINDS.filter((k) => k !== KINDS.GROUP_MESSAGE);
+const idOf = (pk) => pk.slice(0, 16);
+/** A name as the eye takes it: two that differ in case, spaces or invisible characters are one. */
+const folded = (name) => String(name || '').normalize('NFKC').toLowerCase().replace(/[\s\p{Cf}\p{M}]+/gu, '');
+/** Which of two copies of a group's entry is further on: by the host's count of keys; of two keys made at once, one and the same for everybody. */
+const ahead = (a, b) => (Number(a.kn) || 0) > (Number(b.kn) || 0) || ((Number(a.kn) || 0) === (Number(b.kn) || 0) && a.k !== b.k && addrOf(a) < addrOf(b));
 /** Where a group's events are now: its id is its first address, and it has another since someone went. */
 export const addrOf = (g) => g.at || g.pub;
 /** Events in the order they are read again: the host's words, then who came and went, then what was said. */
@@ -161,8 +189,13 @@ export class Groups {
     });
     this.settings = new AccountSettings(identity, net, 'chat');
     this.caught = new Map(); // network -> { heard, promise, say }: its relays have answered about the groups there, and that was handled
-    this.tendFor = new Set(); // groups of mine to look at: is a new key due?
+    this.tendFor = new Map(); // groups of mine to look at (is a new key due?) -> { since, timer }
     this.tending = Promise.resolve(); // one group, one key at a time
+    this.handing = Promise.resolve(); // the keys going out, person by person: the next removal does not wait for it
+    this.best = new Map(this.list().map((g) => [g.pub, g])); // each group's entry, the furthest this device has known (reconcile)
+    this.leftWhen = { ...(this.settings.get('left', {}) || {}) };
+    this.resubscribing = Promise.resolve();
+    this.resubscribeNext = null;
     this.backFor = new Set(); // groups whose old address is to be gone through (lookBack)
     this.backing = Promise.resolve();
     this.backKey = `groups.past.${this.pk.slice(0, 16)}`; // per old address: gone through, and how often its events were asked for
@@ -192,6 +225,7 @@ export class Groups {
   async start() {
     await this.settings.start();
     this.settings.onChange(() => {
+      this.reconcile();
       this.resubscribe().catch(() => {});
       this.emit();
     });
@@ -206,9 +240,12 @@ export class Groups {
     this.settings.heard
       .then(() => {
         this.heard = true;
+        this.reconcile();
+        // invitations accepted with 0.38.0 or 0.38.1 into a group that had moved: listening at its first address, alone
+        for (const g of this.list()) if (!g.at && isHex64(g.w) && addressFor(g.w) !== g.pub) this.update(g.pub, { at: addressFor(g.w) }).catch(() => {});
         const waiting = this.pendingRumors;
         this.pendingRumors = [];
-        for (const [r, network] of waiting) this.rumor(r, network);
+        for (const [r, network, done] of waiting) done(this.rumor(r, network));
         // someone may have left a group of mine while no device of mine was there to answer it
         for (const g of this.list()) if (g.host === this.pk) this.tendSoon(g.pub);
       })
@@ -224,7 +261,8 @@ export class Groups {
 
   stop() {
     this.stopped = true;
-    if (this.tendTimer) clearTimeout(this.tendTimer);
+    for (const { timer } of this.tendFor.values()) clearTimeout(timer);
+    this.tendFor.clear();
     if (this.backTimer) clearTimeout(this.backTimer);
     this.offRoot?.();
     for (const sub of this.subs || []) sub.close();
@@ -239,9 +277,11 @@ export class Groups {
    * The groups this person is in: { pub, w, k, keys, host, name, invite?, open?, joined, network?, relays? }, and
    * about the read key: kn (which key of the group `k` is, by the host's count), kat (when it was handed to me);
    * once the group has moved: at (where it is now, the address of `w`) and past (where it was, newest first);
-   * on the host's side out and outAt (whose leaving it came after: { <16 hex of a person>: when }, and a time by
-   * which everyone gone is counted), due (who is still to be handed the present keys), was (the address just left,
-   * until it says so), let (people let in who have not come yet) and barred ({ <16 hex of a person put out>: when }).
+   * r: what proves the host (founded); on the host's side due (who is still to be handed the present keys) and owe
+   * ({ <16 hex>: how many keys before these they were never handed }), was (the address just left, until it says so),
+   * let (people let in who have not come yet; letAs: their names; letOld: who missed a move already), barred
+   * ({ <16 hex of a person put out>: when }), putOut (people whose removal is still to be said), in (who was in at
+   * the last move, in a small group) and moves (when it moved lately because somebody left).
    */
   list() {
     return this.settings.get('groups', []) || [];
@@ -265,15 +305,69 @@ export class Groups {
     return this.list().find((g) => g.pub === pub) || null;
   }
 
-  /** The group whose events are, or were, at this address: the one that lives there first. */
+  /** The group whose events are, or were, at this address: the one that lives there first, then the one whose id it is. */
   entryAt(address) {
     const all = this.list();
-    return all.find((g) => addrOf(g) === address) || all.find((g) => g.pub === address || (g.past || []).includes(address)) || null;
+    return all.find((g) => addrOf(g) === address) || all.find((g) => g.pub === address) || all.find((g) => (g.past || []).includes(address)) || null;
   }
 
-  /** Is this address another group's of mine, now or before? No host can say that their group lives there. */
+  /**
+   * Is this address another group's of mine: where it lives, or its id? No host can say that their group lives there.
+   * That another group says it was there before does not count: its host can say that of any address, and until 0.38.2
+   * kept everyone in their group out of whichever group they named.
+   */
   taken(address, pub) {
-    return this.list().some((g) => g.pub !== pub && (addrOf(g) === address || g.pub === address || (g.past || []).includes(address)));
+    return this.list().some((g) => g.pub !== pub && (addrOf(g) === address || g.pub === address));
+  }
+
+  /**
+   * The account's settings are one event and the newest counts. A device that was without a network for a moment and
+   * then changed something small (a pinned conversation) writes the groups back as it knew them: the address before
+   * the last move, a group left long since, a removal undone. The device that knows better says so again: of a group's
+   * entry the one further on counts, and a group is gone when it was left after it was joined. Every rule goes one
+   * way, so two devices do not take turns.
+   */
+  reconcile() {
+    const list = this.list();
+    const left = this.settings.get('left', {}) || {};
+    for (const [pub, at] of Object.entries(left)) if (!(this.leftWhen[pub] >= at)) this.leftWhen[pub] = Number(at) || 0;
+    let lost = false;
+    const groups = [];
+    for (const g of list) {
+      const best = this.best.get(g.pub);
+      const leftAt = this.leftWhen[g.pub] || 0;
+      if (leftAt > (Number(left[g.pub]) || 0) && (Number(g.joined) || 0) < leftAt) {
+        lost = true; // left here or on another device, and back by an older list
+        continue;
+      }
+      let entry = g;
+      if (best && ahead(best, g)) {
+        entry = { ...g, ...best, barred: { ...(g.barred || {}), ...(best.barred || {}) } };
+        lost = true;
+      } else if (best && best.k === g.k) {
+        // a removal this device was asked for and has not said yet
+        const missing = (best.putOut || []).filter((pk) => !(g.putOut || []).includes(pk) && !this.state.get(g.pub)?.fences.has(pk));
+        if (missing.length) {
+          entry = { ...g, putOut: [...(g.putOut || []), ...missing], barred: { ...(g.barred || {}), ...Object.fromEntries(missing.map((pk) => [idOf(pk), best.barred?.[idOf(pk)] || now()])) } };
+          lost = true;
+        }
+      }
+      groups.push(entry);
+    }
+    for (const [pub, best] of this.best) {
+      if (list.some((g) => g.pub === pub)) continue;
+      if ((this.leftWhen[pub] || 0) >= (Number(best.joined) || 0)) this.best.delete(pub);
+      else {
+        groups.push(best);
+        lost = true;
+      }
+    }
+    if (!lost) for (const g of list) this.best.set(g.pub, g);
+    // not before the relays have answered about the settings: what looks lost may be on its way
+    if (!lost || !this.heard || this.stopped) return;
+    for (const g of groups) this.best.set(g.pub, g);
+    const known = Object.entries({ ...left, ...this.leftWhen }).sort((a, b) => b[1] - a[1]);
+    this.settings.set({ groups, left: Object.fromEntries(known.slice(0, MAX_LEFT)) }).catch(() => {});
   }
 
   /** The conversations (people's keys and groups') pinned to the top of the chat's lists, the last pinned first. */
@@ -305,11 +399,51 @@ export class Groups {
     const st = this.state.get(pub);
     if (!st) return [];
     // whom the host put out is in again on the host's yes alone, whatever joining of theirs a friend in the group posts
-    const barred = this.isHost(pub) ? this.entry(pub)?.barred || {} : {};
+    const g = this.entry(pub);
+    const barred = g?.host === this.pk ? g.barred || {} : {};
     return [...st.members.entries()]
-      .filter(([pk, m]) => !m.left && !barred[pk.slice(0, 16)])
-      .map(([pk, m]) => ({ pk, name: m.name, since: m.since, me: pk === this.pk }))
+      .filter(([pk, m]) => !m.left && !barred[idOf(pk)])
+      .map(([pk, m]) => ({ pk, name: this.nameIn(g, st, pk), as: m.name, since: m.since, me: pk === this.pk }))
       .sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * What a member is shown as: the name they gave, and when somebody else in the group goes by the same one, the
+   * first characters of their key with it. The host keeps the name: until 0.38.2 any member could take it and write
+   * as if they were the host.
+   */
+  nameIn(g, st, pk) {
+    const name = st.members.get(pk)?.name || st.names.get(pk) || '';
+    if (!name || pk === g?.host) return name;
+    const plain = folded(name);
+    const twin = [...st.members].some(([x, m]) => x !== pk && (!m.left || x === g?.host) && folded(m.name) === plain);
+    return twin ? `${name} · ${pk.slice(0, 4)}` : name;
+  }
+
+  /** People the host let in, or invited, who hold the group's keys and have not said that they are here: { pk, name }. */
+  awaited(pub) {
+    const g = this.entry(pub);
+    const st = this.state.get(pub);
+    if (!g || !st || g.host !== this.pk) return [];
+    return (g.let || []).filter((pk) => !g.barred?.[idOf(pk)] && !(st.members.get(pk) && !st.members.get(pk).left)).map((pk) => ({ pk, name: String(g.letAs?.[idOf(pk)] || '') }));
+  }
+
+  /** Did the host put this person out, before the group came to where it is now? Then nothing they say here counts. */
+  barredIn(g, st, pk) {
+    if (g.host === this.pk) return Boolean(g.barred?.[idOf(pk)]) && !(g.putOut || []).includes(pk);
+    return st.barred.has(idOf(pk));
+  }
+
+  /**
+   * Does this device know who is in: at the first address, once the host's own joining has been seen (the oldest
+   * there is); at a later one, once the host's word on the move is here, all of it? Until then a host's device makes
+   * no new key: whoever it does not know of would be left behind.
+   */
+  knowsWho(pub) {
+    const g = this.entry(pub);
+    const st = this.state.get(pub);
+    if (!g || !st) return false;
+    return st.at === g.pub ? st.joins.has(g.host) : st.rostered;
   }
 
   /**
@@ -355,7 +489,23 @@ export class Groups {
     return hintsAllowed(g.network || 'hub') ? whole(this.net.pool).guestUrls(g.relays || [], 3) : [];
   }
 
-  async resubscribe() {
+  /**
+   * Listen where the groups are now, and read what the store has of them. One run at a time: a page's start and the
+   * account's newer settings arriving can ask for it at once, and until 0.38.2 the run with the older list could end
+   * last and close the other's subscription, which left the page listening at an address the group had left.
+   */
+  resubscribe() {
+    if (this.resubscribeNext) return this.resubscribeNext; // one waits already, and will read the list when it starts
+    const run = this.resubscribing.then(() => {
+      this.resubscribeNext = null;
+      return this.stopped ? undefined : this.listen();
+    });
+    this.resubscribeNext = run;
+    this.resubscribing = run.catch(() => {});
+    return run;
+  }
+
+  async listen() {
     const db = baseStore(this.net.db);
     const pool = whole(this.net.pool);
     const sync = whole(this.net.sync);
@@ -385,25 +535,107 @@ export class Groups {
       // what the relays hold is stored, and handled as the store takes it (receive); once they have answered and
       // that is done, this device knows the group as far as its relays do (tend waits for it)
       let arriving = [];
-      const oneose = this.catchUp(network, () => {
+      const got = { who: { n: 0, oldest: Infinity }, said: { n: 0, oldest: Infinity } };
+      const caught = this.catchUp(network, () => {
         const all = arriving || [];
         arriving = null;
         return Promise.all(all).then(() => this.queue);
       });
       const onevent = (ev) => {
+        const about = ev.kind === KINDS.GROUP_MESSAGE ? got.said : got.who;
+        about.n++;
+        about.oldest = Math.min(about.oldest, ev.created_at);
         const put = Promise.resolve(db.put(ev, network)).catch(() => {});
         arriving?.push(put);
       };
+      // a relay has answered: with its newest few hundred events, so it is asked for the older ones first
+      const oneose = (url) => {
+        Promise.all(arriving || [])
+          .then(() => this.queue)
+          .then(() => this.older(url, network, pubs, got))
+          .catch(() => {}) // the relay went away: asked again on the next page
+          .then(() => caught(url));
+      };
+      const filters = [
+        { kinds: WHO_KINDS, authors: pubs },
+        { kinds: [KINDS.GROUP_MESSAGE], authors: pubs },
+      ];
       // the relay's own word where the pool tells it from a wait that ran out (shared/relays.js, `answers`)
-      return pool.subscribe([{ kinds: GROUP_KINDS, authors: pubs }], pool.answers ? { network, onevent, onanswer: oneose } : { network, onevent, oneose });
+      return pool.subscribe(filters, pool.answers ? { network, onevent, onanswer: oneose } : { network, onevent, oneose });
     });
     // a group from another hub is also read where it lives
     for (const g of groups) {
       const guests = this.guestRelays(g);
-      if (guests.length) this.subs.push(pool.subscribeAt(guests, [{ kinds: GROUP_KINDS, authors: [addrOf(g)] }], { onevent: (ev) => db.put(ev, g.network || 'hub') }));
+      if (guests.length)
+        this.subs.push(
+          pool.subscribeAt(
+            guests,
+            [
+              { kinds: WHO_KINDS, authors: [addrOf(g)] },
+              { kinds: [KINDS.GROUP_MESSAGE], authors: [addrOf(g)] },
+            ],
+            { onevent: (ev) => db.put(ev, g.network || 'hub') },
+          ),
+        );
     }
     for (const g of groups) for (const a of g.past || []) if (a !== addrOf(g)) sync.unwatch?.(a); // healing reads all there is at an address
     for (const [network, pubs] of byNetwork) sync.watch(pubs, network);
+  }
+
+  /**
+   * A relay answers with its newest few hundred events and does not say that there are more. In a group where much is
+   * said, the joins and the host's word on who is in are the oldest: a device that has just signed in, or was away for
+   * a few days, did not have them, and a host's device moved the group without the people it did not know of (until
+   * 0.38.2). So where a relay may hold more, it is asked for the older ones, page by page, back to where this device
+   * was up to date with it; who comes and goes apart from what is said. `got`: what the answer held.
+   */
+  async older(url, network, addresses, got) {
+    const pool = whole(this.net.pool);
+    const db = baseStore(this.net.db);
+    for (const at of addresses) {
+      const g = this.entryAt(at);
+      const st = g && this.state.get(g.pub);
+      if (this.stopped || !g || st?.at !== at) continue;
+      let bottom = true;
+      if (url && pool.fetchFrom)
+        for (const [what, kinds] of [
+          ['who', WHO_KINDS],
+          ['said', [KINDS.GROUP_MESSAGE]],
+        ]) {
+          const key = `groups:${url}|${idOf(at)}|${what}`;
+          const last = Number(await db.getMeta?.(key)) || 0;
+          const started = now();
+          const lacking = what === 'who' && !this.knowsWho(g.pub);
+          if (!lacking && (got[what].n < MANY || (last && got[what].oldest <= last - DAY))) {
+            await db.setMeta?.(key, started);
+            continue;
+          }
+          if (lacking && last && started - last < DAY && got[what].n < MANY) continue; // looked for today, and not there
+          const back = lacking || !last ? 0 : last - DAY; // (events from devices that were offline arrive with older dates)
+          const pages = what === 'said' && g.host !== this.pk ? OLDER_SAID : OLDER_PAGES;
+          const had = new Set();
+          let until = Number.isFinite(got[what].oldest) ? got[what].oldest : 0;
+          let i = 0;
+          for (; i < pages && !this.stopped; i++) {
+            const page = await pool.fetchFrom(url, [{ kinds, authors: [at], limit: OLDER_PAGE, ...(until ? { until } : {}) }]);
+            const more = page.filter((ev) => ev.pubkey === at && !had.has(ev.id));
+            for (const ev of more) {
+              had.add(ev.id);
+              await Promise.resolve(db.put(ev, network)).catch(() => {});
+            }
+            if (!page.length) break;
+            // a page of nothing but what is here already: more was written within that second than the relay hands over
+            // at once, and it is stepped over. (A thousand notes of one second hid all that came before them.)
+            until = more.length ? Math.min(...more.map((ev) => ev.created_at)) : until - 1;
+            if (until < back || until <= 0) break;
+          }
+          if (this.stopped) return;
+          if (i === pages && what === 'who') bottom = false;
+          else await db.setMeta?.(key, started);
+        }
+      await this.queue;
+      if (bottom && this.state.get(g.pub) === st) st.looked = true; // all there is: what is not known now is on no relay asked
+    }
   }
 
   /**
@@ -465,7 +697,13 @@ export class Groups {
       open: Boolean(info.open),
       expire: cleanTimer(info.expire),
       infoAt: (info.a || g.pub) === at ? Number(info.at) || 0 : 0, // an info at another address says nothing about this one's
-      rostered: at === g.pub, // who is in: from the joins alone at the first address, at a later one from the host's word on the move
+      rostered: at === g.pub, // who is in: from the joins alone at the first address, at a later one from the host's word on the move, all its parts
+      begun: at === g.pub, // some of that word is here
+      parts: new Map(), // batch -> the parts of it that are here
+      looked: false, // the relays were asked for everything of this address (older)
+      barred: new Map(), // <16 hex of a person> -> when: put out by the host's word at this address
+      lifted: new Map(), // and let in again by it
+      leaked: false, // (the host's side) a word of mine at this address lists somebody I have put out
       names: new Map(had?.names || []), // pk -> the name they went by, also of those who have gone
       words: new Set(), // ids of the host's words on a move, in `good` too
       held: [], // messages here from someone not seen to be in (their joining may be on its way)
@@ -508,6 +746,7 @@ export class Groups {
     let inside = true;
     if (fence?.after) inside = this.keyAge(g, join.kid) <= this.keyAge(g, fence.after) && this.keyAge(g, fence.after) !== Infinity;
     else if (fence) inside = join.at > fence.at;
+    if (this.barredIn(g, st, pk)) inside = false; // the host put them out: a friend in the group who gives them the keys does not bring them back
     st.members.set(pk, { name: join.name, since: join.at, left: !inside });
     if (inside && st.held.some((x) => x.pk === pk)) {
       const theirs = st.held.filter((x) => x.pk === pk);
@@ -539,29 +778,45 @@ export class Groups {
    */
   async handle(ev, { replay = false } = {}) {
     if (!replay && this.seen.has(ev.id)) return;
-    const g = this.entryAt(ev.pubkey);
+    let g = this.entryAt(ev.pubkey);
     const st = g && this.state.get(g.pub);
     if (!g || !st) return;
     const pub = g.pub;
     // at an address the group has left, only what the host vouches for counts (not marked seen: the list may come later)
     const here = ev.pubkey === st.at;
     if (!here && !st.listed.has(ev.id)) return;
-    if (this.tendFor.has(pub)) this.tendSoon(pub); // the look for a new key waits until the group is quiet
-    const exp = expiryOf(ev); // a disappearing message: gone when it says, whatever the relay still holds
-    if (exp && exp <= now()) return this.markSeen(ev.id);
+    const outerExp = expiryOf(ev); // a disappearing message: gone when it says, whatever the relay still holds
+    if (outerExp && outerExp <= now()) return this.markSeen(ev.id);
     const opened = await this.unseal(g, ev.content);
     // a key from before my time, or one still to come: not marked seen, the key may arrive after the event
     if (!opened && (!here || ev.kind === KINDS.GROUP_PAST)) return;
     const inner = opened?.inner;
+    if (inner && this.tendFor.has(pub)) this.tendSoon(pub); // the look for a new key waits until the group is quiet, a while
     // inside a message's seal, the member's event: a message, or a change to one (a reaction, an edit, a pin, a deletion)
     const kindOk = inner && (inner.kind === ev.kind || (ev.kind === KINDS.GROUP_MESSAGE && (CHANGE_KINDS.includes(inner.kind) || inner.kind === KINDS.CHAT_CALL)));
     if (!kindOk || !isHex64(inner.pubkey) || !verifyEvent(inner)) return this.markSeen(ev.id);
+    // its writer's own word counts too, and the earlier of the two: whoever is in can wrap it again without the date
+    const innerExp = expiryOf(inner);
+    if (innerExp && innerExp <= now()) return this.markSeen(ev.id);
+    const exp = innerExp && outerExp ? Math.min(innerExp, outerExp) : innerExp || outerExp;
     // dated far ahead: it waits for its time (not marked seen: a later page takes it then)
     if (inner.created_at > now() + AHEAD) return;
     // the group the member's event was made for: one copied from another group is no event of this one; once the host
     // has been seen to name the group, an info or a removal that names none is not taken either
     const named = inner.tags.find((t) => t[0] === 'h')?.[1];
     if (named !== undefined && named !== pub) return this.markSeen(ev.id);
+    // the group's id says who its host is (founded): whoever brought me in named somebody else, so it is read anew
+    const part = inner.tags.find((t) => t[0] === 'r')?.[1];
+    if (part && !g.r && g.host !== this.pk && founded(pub, inner.pubkey, part)) {
+      const wrong = g.host !== inner.pubkey;
+      this.update(pub, { host: inner.pubkey, r: part }).catch(() => {});
+      if (wrong) {
+        st.at = null;
+        this.resubscribe().catch(() => {});
+        return;
+      }
+      g = this.entry(pub) || g;
+    }
     // where it was said: only what someone wrote is said again at the next address (sayAgain), by the writer
     const place = inner.tags.find((t) => t[0] === 'at')?.[1] ?? pub;
     if (ev.kind !== KINDS.GROUP_MESSAGE && place !== ev.pubkey) return this.markSeen(ev.id);
@@ -587,8 +842,9 @@ export class Groups {
       }
     }
     const body = parse(inner.content);
-    const nameNow = st.members.get(inner.pubkey)?.name || st.names.get(inner.pubkey) || '';
+    const nameNow = this.nameIn(g, st, inner.pubkey);
     if (ev.kind === KINDS.GROUP_MESSAGE) {
+      if (here && this.barredIn(g, st, inner.pubkey)) return this.markSeen(ev.id); // put out by the host, however they came by the keys
       // said after they left or were removed (at an old address the host has judged that already)
       if (here && !this.speaks(st, inner.pubkey, inner.created_at)) return this.markSeen(ev.id);
       // since the group has moved, everyone in it is on the host's word or has joined here: a member posting for
@@ -607,6 +863,10 @@ export class Groups {
       st.good.add(ev.id);
       st.words.add(ev.id);
       this.moved(g, st, opened.kid, body, true, inner.created_at);
+    } else if (ev.kind === KINDS.GROUP_INFO && body.moved && inner.pubkey === g.host) {
+      // the group is somewhere else now, and this device has not been told where. The word says nothing else: read as
+      // an info like any other, it turned the group's timer off for whoever came by before their new keys did
+      this.askSoon(pub);
     } else if (ev.kind === KINDS.GROUP_INFO) {
       if (inner.pubkey !== g.host || (st.infoAt || 0) > inner.created_at) return this.markSeen(ev.id);
       st.infoAt = inner.created_at;
@@ -622,14 +882,13 @@ export class Groups {
       if ((g.info?.a || g.pub) !== st.at || (Number(g.info?.at) || 0) < inner.created_at) this.update(pub, { info: { at: inner.created_at, open: st.open, expire, a: st.at } }).catch(() => {});
       if (st.name && st.name !== g.name) this.update(pub, { name: st.name }).catch(() => {});
       if (st.closed) await this.gone(pub, 'closed');
-      else if (body.moved) this.askSoon(pub); // the group is somewhere else now, and this device has not been told where
     } else if (ev.kind === KINDS.GROUP_JOIN) {
       // a person's best join: the one that opened with the newest key (a removed person has only old ones), the later
       // of two with one key; whether it lets them in is settled against their removals and leaves, in any order
       const had = st.joins.get(inner.pubkey);
       st.good.add(ev.id);
       st.names.set(inner.pubkey, String(body.name || '').slice(0, NAME));
-      if (this.isHost(pub) && (g.let || []).includes(inner.pubkey)) this.update(pub, { let: g.let.filter((pk) => pk !== inner.pubkey) }).catch(() => {});
+      if (this.isHost(pub) && (g.let || []).includes(inner.pubkey)) this.update(pub, this.letWithout(g, inner.pubkey)).catch(() => {});
       const age = this.keyAge(g, opened.kid);
       const better = !had || age < this.keyAge(g, had.kid) || (age === this.keyAge(g, had.kid) && inner.created_at > had.at);
       if (better) st.joins.set(inner.pubkey, { at: inner.created_at, kid: opened.kid, name: String(body.name || '').slice(0, NAME) });
@@ -721,7 +980,7 @@ export class Groups {
       if (!(await (inner.kind === KINDS.GROUP_MESSAGE ? this.net.db.hasMessage(inner.id) : this.net.db.hasChange(g.pub, inner.id)))) {
         if (!verifyEvent(inner) || inner.created_at > now() + AHEAD || expiryOf(inner)) continue;
         if ((inner.tags.find((t) => t[0] === 'h')?.[1] ?? g.pub) !== g.pub) continue;
-        await this.said(g.pub, st, inner, { wrap, name: st.members.get(inner.pubkey)?.name || st.names.get(inner.pubkey) || '' });
+        await this.said(g.pub, st, inner, { wrap, name: this.nameIn(g, st, inner.pubkey) });
       }
       if (here) st.inners.add(inner.id);
     }
@@ -729,18 +988,42 @@ export class Groups {
 
   /**
    * The host's word on a move: who is in (`here`: said at the group's present address), and which events of the address
-   * before are real. `kid`: the key it opened with.
+   * before are real, whom the host has put out (`barred`) and let in again since (`back`). `kid`: the key it opened with.
    */
   moved(g, st, kid, body, here, when) {
+    if (here) {
+      // whom the host has put out, and whom they have let in again since
+      const people = (list) => (Array.isArray(list) ? list : []).slice(0, MAX_BARRED).filter((id) => /^[0-9a-f]{16}$/.test(String(id)));
+      for (const id of people(body.barred)) if (!(st.lifted.get(id) >= when)) st.barred.set(id, Math.max(st.barred.get(id) || 0, when));
+      for (const id of people(body.back)) {
+        st.lifted.set(id, Math.max(st.lifted.get(id) || 0, when));
+        if (!(st.barred.get(id) > when)) st.barred.delete(id);
+      }
+      for (const pk of st.joins.keys()) if (st.barred.has(idOf(pk)) || st.lifted.has(idOf(pk))) this.settle(g, st, pk);
+    }
     if (here && Array.isArray(body.members)) {
-      if (!st.rostered) {
-        st.rostered = true;
-        st.members = new Map(); // until now those of the address before
-        for (const pk of st.joins.keys()) this.settle(g, st, pk);
+      if (isHex64(body.from) && !st.rostered) {
+        // who is in is known with the last part of it: a host's device that moved on with the first would leave the rest behind
+        if (!st.begun) {
+          st.begun = true;
+          st.members = new Map(); // until now those of the address before
+          for (const pk of st.joins.keys()) this.settle(g, st, pk);
+        }
+        const batch = String(body.b || '').slice(0, 40);
+        const parts = st.parts.get(batch) || new Set();
+        parts.add(Number(body.i) || 0);
+        st.parts.set(batch, parts);
+        if (parts.size >= Math.max(1, Number(body.n) || 1)) st.rostered = true;
       }
       for (const row of body.members.slice(0, ROSTER_CHUNK)) {
         const [pk, name, since] = Array.isArray(row) ? row : [];
         if (!isHex64(pk)) continue;
+        if (g.host === this.pk && this.barredIn(g, st, pk)) {
+          // another device of mine moved the group in the moment I put this person out: they are on its list, and have its keys
+          st.leaked = true;
+          this.tendSoon(g.pub);
+          continue;
+        }
         const called = String(name || '').slice(0, NAME);
         st.names.set(pk, called);
         if (!st.joins.has(pk)) st.joins.set(pk, { at: Number(since) || 0, kid, name: called });
@@ -837,9 +1120,16 @@ export class Groups {
     const guests = this.guestRelays(g);
     const wanted = new Set(ids);
     for (let i = 0; i < ids.length && !this.stopped; i += FETCH_CHUNK) {
-      const filters = [{ ids: ids.slice(i, i + FETCH_CHUNK) }];
-      const got = [...(await pool.fetch(filters, { network }).catch(() => [])), ...(guests.length ? await pool.fetchAt(guests, filters).catch(() => []) : [])];
-      for (const ev of inOrder(got)) if (ev.pubkey === from && wanted.has(ev.id)) await baseStore(this.net.db).put(ev, network);
+      // (a relay may hand over fewer at once than it was asked for: the rest is asked for again while something comes)
+      for (let left = ids.slice(i, i + FETCH_CHUNK); left.length && !this.stopped; ) {
+        const filters = [{ ids: left }];
+        const got = [...(await pool.fetch(filters, { network }).catch(() => [])), ...(guests.length ? await pool.fetchAt(guests, filters).catch(() => []) : [])];
+        for (const ev of inOrder(got)) if (ev.pubkey === from && wanted.has(ev.id)) await baseStore(this.net.db).put(ev, network);
+        const came = new Set(got.map((ev) => ev.id));
+        const missing = left.filter((id) => !came.has(id));
+        if (missing.length === left.length) break;
+        left = missing;
+      }
     }
     await this.queue;
   }
@@ -866,7 +1156,7 @@ export class Groups {
       if (this.stopped || !g || addrOf(g) !== at || g.host === this.pk || (after && this.keyAge(g, after) !== Infinity)) return;
       const asked = store.get(this.askedKey, {}) || {};
       if (now() - (Number(asked[at.slice(0, 16)]) || 0) < ASK_AGAIN) return;
-      await this.inbox.sendRumor(g.host, KINDS.GROUP_KNOCK, { pub, ask: 1, name: this.state.get(pub)?.names.get(this.pk) || this.alias });
+      await this.inbox.sendRumor(g.host, KINDS.GROUP_KNOCK, { pub, ask: 1, kid: keyId(hexToBytes(g.k)), name: this.state.get(pub)?.names.get(this.pk) || this.alias });
       store.set(this.askedKey, Object.fromEntries([...Object.entries(asked).filter(([, when]) => now() - when < ASK_AGAIN), [at.slice(0, 16), now()]]));
     }, this.askAfter);
     t.unref?.();
@@ -886,7 +1176,7 @@ export class Groups {
   async publish(g, kind, content, { tags = [], addressable = false, inner: innerKind = kind, expires = 0, key = g.k } = {}) {
     const exp = expires ? [['expiration', String(expires)]] : [];
     // names its group (0.35), and all but what people write the address too (0.38)
-    const place = kind === KINDS.GROUP_MESSAGE ? [] : [['at', addrOf(g)]];
+    const place = kind === KINDS.GROUP_MESSAGE ? [] : [['at', addrOf(g)], ...(g.r && g.host === this.pk ? [['r', g.r]] : [])];
     const inner = sign({ kind: innerKind, content, tags: [['h', g.pub], ...place, ...tags, ...exp] }, this.sk);
     const sealed = await seal(hexToBytes(key), inner);
     await this.send(g, addressable ? makeAddressable(kind, INFO_D, sealed, g.w) : sign({ kind, content: sealed, tags: exp }, g.w));
@@ -912,15 +1202,19 @@ export class Groups {
 
   // ---- the person side: knocks and keys, as rumors to one person ----
 
-  /** A knock, keys or a room invitation from the inbox; `network`: where the wrap arrived, when known. */
+  /**
+   * A knock, keys or a room invitation from the inbox; `network`: where the wrap arrived, when known. Resolves once
+   * what it brought is kept: only then does the inbox mark the wrap as read. Until 0.38.2 it did so at once, while the
+   * note waited here for the settings, and a page left in that moment took a knock or a group's keys with it.
+   */
   rumor(rumor, network = null) {
-    if (!this.ready || !this.heard) {
-      this.pendingRumors.push([rumor, network]);
-      return;
-    }
-    this.queue = this.queue.then(() => this.handleRumor(rumor, network)).catch(() => {});
+    if (!this.ready || !this.heard) return new Promise((done) => this.pendingRumors.push([rumor, network, done]));
+    const run = this.queue.then(() => this.handleRumor(rumor, network));
+    this.queue = run.catch(() => {});
+    return run.then((res) => res?.later);
   }
 
+  /** `{ later }`: what is still to happen before the note counts as read, without the line waiting for it. */
   async handleRumor(rumor, network = null) {
     const body = parse(rumor.content);
     if (!isHex64(rumor.pubkey) || this.isBlocked(rumor.pubkey)) return;
@@ -937,11 +1231,13 @@ export class Groups {
         // a member's device saw that the group moved and has no keys for where it is now. Who is in is known once the
         // relays have answered about the group
         const caught = this.caught.get(g.network || 'hub');
-        if (caught && !caught.heard) return void caught.promise.then(() => this.rumor(rumor, network));
+        if (caught && !caught.heard) return { later: caught.promise.then(() => this.rumor(rumor, network)) };
         // (marked apart from a knock of theirs in the same second)
         if (barred || this.answered().includes(`${body.pub}:${rumor.pubkey}:${rumor.created_at}:ask`)) return;
         if (isIn || (g.let || []).includes(rumor.pubkey)) {
-          await this.sendKeys(rumor.pubkey, g);
+          // with those of the moves in between, from the key they say they have
+          const last = (g.keys || []).findIndex((k) => keyId(hexToBytes(k)) === body.kid);
+          await this.sendKeys(rumor.pubkey, g, { owed: last >= 0 ? last : Number(g.owe?.[idOf(rumor.pubkey)]) || 0 });
           return this.answer(body.pub, rumor.pubkey, `${rumor.created_at}:ask`);
         }
       }
@@ -955,19 +1251,36 @@ export class Groups {
       const had = all.find((r) => r.pub === body.pub && r.pk === rumor.pubkey);
       if (had && had.at >= rumor.created_at) return;
       const others = all.filter((r) => r !== had);
-      await this.settings.set({ requests: [...others, { pub: body.pub, pk: rumor.pubkey, name, at: rumor.created_at }].slice(-MAX_REQUESTS) });
+      // who came first keeps their place, those with the present link apart from those with an older one: a crowd of
+      // made-up people pushes nobody out
+      const old = body.invite !== g.invite;
+      if (!had && others.filter((r) => r.pub === body.pub && Boolean(r.old) === old).length >= (old ? MAX_OLD_LINK : MAX_AT_DOOR)) return;
+      const kept = this.settings.set({ requests: [...others, { pub: body.pub, pk: rumor.pubkey, name, at: rumor.created_at, ...(old ? { old: 1 } : {}) }].slice(-MAX_REQUESTS) });
       this.emit();
+      return { later: kept }; // written together with those that come in the same moment
     } else if (rumor.kind === KINDS.GROUP_KEYS) {
       // the host, or a friend who invited me, hands me a group; the host's keys arriving again are a re-key
       if (!isHex64(body.w) || !isHex64(body.k) || !isHex64(body.host)) return;
+      const part = body.r === undefined ? null : String(body.r);
+      if (part !== null && !founded(body.pub, body.host, part)) return; // somebody naming a host who is not the group's
       const at = body.at === undefined ? body.pub : body.at; // where it lives, when it has moved since it was made
       if (addressFor(body.w) !== at) return; // the keys must be the group's
       if (this.taken(at, body.pub) || this.taken(body.pub, body.pub)) return; // and no other group's of mine
       // my own copy of keys I handed out (sent until 0.34.2) tells my devices nothing: they share a group's keys
       // through the account's settings. Read as a re-key, such copies walked a host's new device back to the first key.
       if (rumor.pubkey === this.pk) return;
-      const kn = Number.isInteger(body.n) && body.n > 0 ? body.n : null; // which key of the group this is, by the host's count
-      const have = this.entry(body.pub);
+      // which key of the group this is, by the host's count, on the host's word alone: a member who brings a friend in
+      // could name a number no later key ever reaches, and the friend stayed behind for good
+      const kn = rumor.pubkey === body.host && Number.isInteger(body.n) && body.n > 0 && body.n < 1e6 ? body.n : null;
+      const kat = Math.min(rumor.created_at, now());
+      let have = this.entry(body.pub);
+      if (have && rumor.pubkey === body.host && rumor.pubkey !== have.host && have.host !== this.pk && !have.r && part) {
+        // whoever brought me in had named themselves the host; the group's id says who is
+        this.update(body.pub, { host: body.host, r: part }).catch(() => {});
+        have = this.entry(body.pub);
+        const st = this.state.get(body.pub);
+        if (st) st.at = null;
+      }
       // keys from before I left that group, said no to it, or it was closed: old news, however often a relay hands
       // the wrap to a device of mine that has not read it
       // (not while I am knocking at it again: then its keys are what I asked for)
@@ -984,13 +1297,30 @@ export class Groups {
         if (rumor.pubkey !== have.host) return;
         // a key I have is no news, whenever it was handed out: a device that has just signed in is handed the
         // hand-outs of the last month again, newest first, and until 0.34.2 ended up writing with the oldest
+        // (the keys of moves I was to be told of and was not, because the next one came right after, come along: what
+        // was said there)
+        const between = (Array.isArray(body.older) ? body.older : []).slice(0, MAX_PAST).filter((x) => Array.isArray(x) && isHex64(x[0]) && isHex64(x[1]) && !this.taken(x[1], body.pub));
+        const missed = between.filter(([k]) => k !== have.k && !(have.keys || []).includes(k));
+        if (body.k === have.k && missed.length) {
+          await this.update(body.pub, {
+            keys: [...new Set([...between.map(([k]) => k), ...(have.keys || [])])].filter((k) => k !== have.k).slice(0, 20),
+            past: [...new Set([...between.map(([, a]) => a), ...(have.past || [])])].filter((a) => a !== addrOf(have)).slice(0, MAX_PAST),
+          });
+          const st = this.state.get(body.pub);
+          if (st) st.at = null;
+          await this.resubscribe();
+          return this.emit();
+        }
         if (body.k === have.k || (have.keys || []).includes(body.k)) return;
         // a key I do not have: the group's new one when it is later than mine, by the host's count where both
         // say it, else by its time; an earlier one is kept for reading what was written under it
-        const newer = kn && Number.isInteger(have.kn) ? kn > have.kn : rumor.created_at >= (Number(have.kat) || Number(have.joined) || 0);
+        // (two devices of the host's may have made one each in the same moment: everybody takes the same of the two)
+        const theirs = { kn, k: body.k, pub: body.pub, at };
+        const newer = kn && Number.isInteger(have.kn) ? ahead(theirs, have) : rumor.created_at >= Math.min(Number(have.kat) || Infinity, Number(have.joined) || Infinity);
         const elsewhere = at !== addrOf(have);
+        const keysWith = (...first) => [...new Set([...first, ...(have.keys || [])])].slice(0, 20);
         if (!newer) {
-          await this.update(body.pub, { keys: [...(have.keys || []), body.k].slice(0, 20), ...(elsewhere && !(have.past || []).includes(at) ? { past: [...(have.past || []), at].slice(0, MAX_PAST) } : {}) });
+          await this.update(body.pub, { keys: [...new Set([...(have.keys || []), body.k])].slice(0, 20), ...(elsewhere && !(have.past || []).includes(at) ? { past: [...(have.past || []), at].slice(0, MAX_PAST) } : {}) });
           // what was written under it may be here, or on the host's lists, and could not be read until now
           const st = this.state.get(body.pub);
           if (st) st.at = null;
@@ -999,9 +1329,9 @@ export class Groups {
         }
         await this.update(body.pub, {
           k: body.k,
-          keys: [have.k, ...(have.keys || [])].slice(0, 20),
-          kat: rumor.created_at,
-          ...(elsewhere ? { at, w: body.w, past: [addrOf(have), ...(have.past || []).filter((a) => a !== at)].slice(0, MAX_PAST) } : {}),
+          keys: keysWith(...between.map(([k]) => k).filter((k) => k !== body.k), have.k),
+          kat,
+          ...(elsewhere ? { at, w: body.w, past: [...new Set([...between.map(([, a]) => a), addrOf(have), ...(have.past || [])])].filter((a) => a !== at).slice(0, MAX_PAST) } : {}),
           ...(kn ? { kn } : {}),
           ...(body.invite ? { invite: String(body.invite) } : {}),
         });
@@ -1013,7 +1343,7 @@ export class Groups {
       if (knock && body.host !== knock.host) return; // I knocked at another host's door: nobody else answers for them
       // the group lives where its keys reached me: the network I knocked on, or the one the invitation came over
       const relays = readHints(new URLSearchParams((Array.isArray(body.relays) ? body.relays : []).map((r) => `r=${encodeURIComponent(r)}`).join('&')));
-      const entry = { pub: body.pub, ...(at === body.pub ? {} : { at }), w: body.w, k: body.k, keys: [], host: body.host, name: String(body.name || knock?.name || '').slice(0, NAME), invite: String(body.invite || ''), network: knock?.network || network || this.network, relays: relays.length ? relays : knock?.relays || [], kat: rumor.created_at, ...(kn ? { kn } : {}) };
+      const entry = { pub: body.pub, ...(at === body.pub ? {} : { at }), w: body.w, k: body.k, keys: [], host: body.host, name: String(body.name || knock?.name || '').slice(0, NAME), invite: String(body.invite || ''), network: knock?.network || network || this.network, relays: relays.length ? relays : knock?.relays || [], kat, ...(kn ? { kn } : {}), ...(part ? { r: part } : {}) };
       if (knock && rumor.pubkey === body.host) {
         // the host answered my knock: I asked, so I am in
         await this.settings.set({ groups: [...this.list(), { ...entry, joined: now() }], knocks: this.knocks().filter((x) => x.pub !== body.pub) });
@@ -1028,8 +1358,9 @@ export class Groups {
       const asked = this.invites().find((i) => i.type === 'group' && i.pub === body.pub);
       if (asked) {
         // the group moved on while its invitation waited for my yes: the invitation's keys follow, on the host's word
-        if (rumor.pubkey === asked.host && body.host === asked.host && kn && kn > (Number(asked.kn) || 0))
-          await this.settings.set({ invites: this.invites().map((i) => (i === asked || i.id === asked.id ? { ...i, ...entry, name: entry.name || i.name } : i)) });
+        // (its address is told by its secret: `at` is when an invitation came)
+        if (rumor.pubkey === body.host && (body.host === asked.host || (!asked.r && part)) && kn && kn > (Number(asked.kn) || 0))
+          await this.settings.set({ invites: this.invites().map((i) => (i === asked || i.id === asked.id ? { ...i, ...entry, at: i.at, name: entry.name || i.name } : i)) });
         return;
       }
       await this.addInvite({ id: randomId(), type: 'group', ...entry, from: rumor.pubkey, at: rumor.created_at });
@@ -1068,8 +1399,11 @@ export class Groups {
     await this.settings.set({ invites: this.invites().filter((i) => i.id !== id), ...(invite.type === 'room' ? { rooms: this.roomsWith(invite.secret) } : {}) });
     if (invite.type === 'group') {
       if (!this.entry(invite.pub)) {
+        // an invitation's `at` is when it came; where the group lives, its secret says (until 0.38.2 it was lost here:
+        // whoever accepted an invitation into a group that had moved listened at its first address, alone)
         const { id: _id, type: _type, from: _from, at: _at, ...entry } = invite;
-        await this.settings.set({ groups: [...this.list(), { ...entry, joined: now() }] });
+        const at = addressFor(invite.w);
+        await this.settings.set({ groups: [...this.list(), { ...entry, ...(at === invite.pub ? {} : { at }), joined: now() }] });
         await this.resubscribe();
         await this.join(invite.pub, this.alias);
       }
@@ -1104,12 +1438,14 @@ export class Groups {
    * The group's keys to one person, with the invite token so they can pass the link on. Resolves with how they went
    * ({ pq }): a key of a group I host that went in a plain wrap is no longer one only envelopes carried (`kq`, tend).
    */
-  async sendKeys(toPk, g, { moved = false } = {}) {
+  async sendKeys(toPk, g, { moved = false, owed = 0 } = {}) {
     const st = this.state.get(g.pub);
     // `n`: which key this is by the host's count, so a reader tells a new key from an old one handed over late.
     // No copy for my other devices: they have the keys from the account's settings.
     const n = Number.isInteger(g.kn) ? { n: g.kn } : {};
-    const sent = await this.inbox.sendRumor(toPk, KINDS.GROUP_KEYS, { pub: g.pub, ...(addrOf(g) === g.pub ? {} : { at: addrOf(g) }), w: g.w, k: g.k, host: g.host, name: st?.name || g.name || '', invite: g.invite || '', relays: this.relaysOf(g), ...n, ...(moved ? { m: 1 } : {}) }, { self: false });
+    // what they were to have of the moves before this one and may not: the read key and the address of each
+    const older = owed && g.keys?.length && g.past?.length ? { older: g.keys.slice(0, Math.min(owed, g.past.length)).map((k, i) => [k, g.past[i]]) } : {};
+    const sent = await this.inbox.sendRumor(toPk, KINDS.GROUP_KEYS, { pub: g.pub, ...(g.r ? { r: g.r } : {}), ...older, ...(addrOf(g) === g.pub ? {} : { at: addrOf(g) }), w: g.w, k: g.k, host: g.host, name: st?.name || g.name || '', invite: g.invite || '', relays: this.relaysOf(g), ...n, ...(moved ? { m: 1 } : {}) }, { self: false });
     const now_ = this.entry(g.pub);
     if (!sent?.pq && now_?.host === this.pk && now_.k === g.k && now_.kq) await this.update(g.pub, { kq: null });
     return sent;
@@ -1119,10 +1455,11 @@ export class Groups {
 
   /** Make a group: its keys, its info, me as the first member. Resolves with its pubkey. */
   async create(name, { myName, open = false } = {}) {
-    const w = newKey();
+    const part = newKey();
+    const w = firstSecret(this.pk, part); // the group's id says who its host is (founded)
     const k = newKey();
     // kq: the present key has gone to nobody yet in a plain wrap (see tend)
-    const g = { pub: getPublicKey(hexToBytes(w)), w, k, keys: [], host: this.pk, name: String(name).trim().slice(0, NAME), invite: randomId(), open, joined: now(), network: this.network, out: {}, outAt: 0, kn: 1, bound: true, kq: kqOf(k) };
+    const g = { pub: getPublicKey(hexToBytes(w)), w, k, keys: [], host: this.pk, name: String(name).trim().slice(0, NAME), invite: randomId(), open, joined: now(), network: this.network, kn: 1, bound: true, kq: kqOf(k), r: part };
     await this.settings.set({ groups: [...this.list(), g] });
     this.state.set(g.pub, { ...this.freshState(g), open });
     await this.publishInfo(g, { name: g.name, open });
@@ -1153,12 +1490,34 @@ export class Groups {
   async admit(pub, pk, at = null) {
     const g = this.entry(pub);
     if (!g || g.host !== this.pk) throw new Error('only the host admits');
-    await this.sendKeys(pk, g);
-    // until they have come, they are handed the keys again should the group move; put out once, they are welcome again
-    const cur = this.entry(pub) || g;
-    const { [pk.slice(0, 16)]: _was, ...barred } = cur.barred || {};
-    await this.update(pub, { let: [...(cur.let || []).filter((x) => x !== pk), pk].slice(-MAX_AWAITED), barred });
+    await this.letIn(pub, pk, this.waiting().find((r) => r.pub === pub && r.pk === pk)?.name || '');
     await this.answer(pub, pk, at);
+  }
+
+  /** The host's yes to someone, asked or not: the keys, and they are waited for. Put out once, they are welcome again. */
+  async letIn(pub, pk, name = '') {
+    const id = idOf(pk);
+    if (this.entry(pub)?.barred?.[id]) {
+      // said where the group is, so the others' devices take them for one of them again, before they come
+      const { [id]: _was, ...barred } = this.entry(pub).barred;
+      await this.update(pub, { barred, putOut: (this.entry(pub).putOut || []).filter((x) => x !== pk) });
+      await this.publish(this.entry(pub), KINDS.GROUP_MOVE, JSON.stringify({ back: [id] }));
+    }
+    await this.sendKeys(pk, this.entry(pub));
+    const cur = this.entry(pub);
+    if (!cur) return;
+    // should the group move before they have come, they are handed the keys once more
+    const list = [...(cur.let || []).filter((x) => x !== pk), pk].slice(-MAX_AWAITED);
+    const names = { ...(cur.letAs || {}), ...(name ? { [id]: String(name).slice(0, NAME) } : {}) };
+    await this.update(pub, { let: list, letOld: (cur.letOld || []).filter((x) => x !== pk), letAs: Object.fromEntries(Object.entries(names).filter(([x]) => list.some((p) => idOf(p) === x))) });
+    this.state.get(pub)?.gone.delete(pk); // they left once, and hold the keys rightly now
+    this.resettle(pub);
+  }
+
+  /** What of the entry says who is awaited, without this person. */
+  letWithout(g, pk) {
+    const { [idOf(pk)]: _name, ...letAs } = g.letAs || {};
+    return { let: (g.let || []).filter((x) => x !== pk), letOld: (g.letOld || []).filter((x) => x !== pk), letAs };
   }
 
   /** The host says no: the knock is gone on every device of theirs, also after a reload; a later knock asks again. */
@@ -1190,11 +1549,23 @@ export class Groups {
       .flatMap((g) => this.requests(g.pub).map((r) => ({ ...r, pub: g.pub, group: this.state.get(g.pub)?.name || g.name || '' })));
   }
 
-  /** A member brings friends in directly: they get the keys from me and need not knock. */
+  /**
+   * A member brings friends in directly: they get the keys from me and need not knock. Not someone the host has put
+   * out, whom the others' devices would not show; the host's own invitation lets them in again. Resolves with whom it
+   * went to.
+   */
   async invite(pub, pks) {
     const g = this.entry(pub);
+    const st = this.state.get(pub);
     if (!g) throw new Error('not in this group');
-    for (const pk of pks) await this.sendKeys(pk, g);
+    const sent = [];
+    for (const pk of pks) {
+      if (g.host !== this.pk && st && this.barredIn(g, st, pk)) continue;
+      if (g.host === this.pk) await this.letIn(pub, pk);
+      else await this.sendKeys(pk, g);
+      sent.push(pk);
+    }
+    return sent;
   }
 
   async join(pub, myName) {
@@ -1299,87 +1670,132 @@ export class Groups {
     await this.gone(pub, 'left');
   }
 
-  /** The host puts someone out: everyone marks them gone, their device drops the group, and the rest move on without them. */
+  /**
+   * The host puts someone out: everyone marks them gone, their device drops the group, and the rest move on without
+   * them. What is asked for is written down first (`putOut`, `barred`): a page that goes away before the rest is done
+   * leaves it to the next one, and two people put out one after the other go with one move or two, never one of them
+   * not at all. The invite token goes too: with it an open door would let them in under another key.
+   */
   async kick(pub, pk) {
+    const g = this.entry(pub);
     if (!this.isHost(pub)) throw new Error('only the host removes');
+    if (!isHex64(pk) || pk === this.pk) return;
+    const barred = Object.entries({ ...(g.barred || {}), [idOf(pk)]: now() }).sort((a, b) => b[1] - a[1]);
+    const kept = this.update(pub, {
+      barred: Object.fromEntries(barred.slice(0, MAX_BARRED)),
+      putOut: [...new Set([...(g.putOut || []), pk])],
+      ...this.letWithout(g, pk),
+      invite: randomId(),
+    });
+    this.emit();
     await this.caughtUp(pub); // who is in, and what was said, as far as the relays know: the others take it along
     await this.queue;
-    const made = this.tending.then(async () => {
-      const g = this.entry(pub);
-      const st = this.state.get(pub);
-      if (!g || !st) return;
-      // what counts is written down before the removal is said: whatever they date back afterwards is not on the list
-      const real = [...st.good];
-      // the key that follows is made first, and the removal names it: a join after this counts only with that key or a
-      // newer one, which the person removed is never given
-      const next = this.nextKeys(g);
-      const after = keyId(hexToBytes(next.k));
-      const inner = await this.publish(g, KINDS.GROUP_KICK, JSON.stringify({ pk, after }));
-      st.gone.set(pk, Math.max(st.gone.get(pk) ?? -1, inner.created_at)); // the new key comes after this removal, and says so
-      st.fences.set(pk, { at: inner.created_at, after });
-      this.settle(g, st, pk);
-      const barred = Object.entries({ ...(g.barred || {}), [pk.slice(0, 16)]: now() }).sort((a, b) => b[1] - a[1]);
-      await this.update(pub, { barred: Object.fromEntries(barred.slice(0, MAX_OUT)), let: (g.let || []).filter((x) => x !== pk) });
-      await this.move(pub, next, real);
-    });
+    const made = this.tending.then(() => this.tend(pub, { waited: true }));
     this.tending = made.catch(() => {}); // the line of keys goes on whatever became of this one
+    await kept;
     await made;
   }
 
   /** The relays have answered about a group, or a moment has passed (offline, a slow one). */
   async caughtUp(pub, ms = CAUGHT_WAIT) {
     const caught = this.caught.get(this.networkOf(pub));
-    if (!caught || caught.heard) return;
+    if (this.heard && (!caught || caught.heard)) return;
     let t;
-    await Promise.race([caught.promise, new Promise((r) => (t = setTimeout(r, ms)))]);
+    await Promise.race([Promise.all([caught?.promise, this.settings.heard]), new Promise((r) => (t = setTimeout(r, ms)))]);
     clearTimeout(t);
   }
 
-  /** A group of mine may need a new key (someone left, a removal, a page start): looked at a moment later, once. */
+  /**
+   * A group of mine may need a new key (someone left, a removal, a page start): looked at a moment later, once. What
+   * arrives meanwhile puts it off, but not for long: until 0.38.2 one timer served all groups and waited for quiet as
+   * long as it took, so somebody who had left and sent the old address anything every half second read on for ever.
+   */
   tendSoon(pub) {
     if (this.stopped) return;
-    this.tendFor.add(pub);
-    if (this.tendTimer) clearTimeout(this.tendTimer);
-    this.tendTimer = setTimeout(() => {
-      this.tendTimer = null;
-      const pubs = [...this.tendFor];
-      this.tendFor.clear();
-      for (const p of pubs) this.tending = this.tending.then(() => this.tend(p)).catch(() => {});
-    }, TEND_AFTER);
-    this.tendTimer.unref?.();
+    const cur = this.tendFor.get(pub) || { since: Date.now(), timer: null };
+    clearTimeout(cur.timer);
+    cur.timer = setTimeout(
+      () => {
+        this.tendFor.delete(pub);
+        this.tending = this.tending.then(() => this.tend(pub)).catch(() => {});
+      },
+      Math.max(0, Math.min(TEND_AFTER, cur.since + TEND_MOST - Date.now())),
+    );
+    cur.timer.unref?.();
+    this.tendFor.set(pub, cur);
   }
 
   /**
-   * The host's look at a group: has someone gone whose leaving the present key did not come after? Then the others
-   * get a new one. Not before this device knows what the account and the relays know: the entry's `out` is the
-   * account's (settings heard), the members are the relays' (caught up). A device of the host's that has just
-   * signed in is handed every leave there ever was, newest first and before the joins; until 0.34.2 it made a new
-   * key for each, gave it to whoever it knew of at that moment (often nobody), and the members could no longer
-   * read their host.
+   * The host's look at a group: is somebody to be put out, or has somebody gone since it came to where it is? Then
+   * the others get new keys at a new address. Not before this device knows what the account and the relays know
+   * (`waited`: the host asked for it and has waited long enough), and not while it does not know who is in: whoever
+   * it does not know of would be left behind. A device of the host's that had just signed in made a key for every
+   * leave there ever was until 0.34.2, and gave them to nobody.
    */
-  async tend(pub) {
-    const g = this.entry(pub);
-    if (this.stopped || !g || g.host !== this.pk || !this.state.has(pub)) return;
-    if (!this.heard) return void this.settings.heard.then(() => this.tendSoon(pub));
-    const caught = this.caught.get(g.network || 'hub');
+  async tend(pub, { waited = false } = {}) {
+    if (this.stopped || !this.isHost(pub) || !this.state.has(pub)) return;
+    if (!this.heard && !waited) return void this.settings.heard.then(() => this.tendSoon(pub));
+    const caught = this.caught.get(this.networkOf(pub));
     if (!caught) return;
-    if (!caught.heard) return void caught.promise.then(() => this.tendSoon(pub));
+    if (!caught.heard && !waited) return void caught.promise.then(() => this.tendSoon(pub));
     await this.queue; // what is being handled this moment
-    // someone gone since the present keys were made; or gone before 0.38, when the group stayed where it was: they
-    // still hold the secret of its address, so it moves once
-    const stayed = !g.at && (Object.keys(g.out || {}).length > 0 || Number(g.outAt) > 0 || [...this.state.get(pub).gone.keys()].some((pk) => pk !== this.pk));
-    if (this.uncovered(pub).length || stayed) await this.move(pub);
-    else if (g.due?.length || g.was) await this.handOut(pub); // a page that went away in the middle of it
+    const g = this.entry(pub);
+    const st = this.state.get(pub);
+    if (!g || !st || st.closed) return;
+    if (st.at !== addrOf(g)) return this.resubscribe().then(() => this.tendSoon(pub)); // it moved, by another device of mine
+    if (!this.knowsWho(pub)) this.fromEntry(g, st);
+    if (!this.knowsWho(pub) && !(st.looked && st.at === g.pub)) {
+      // (the relays do not have my word on who is in: the removal is said, so nothing more by them is shown)
+      if (st.looked) await this.sayOut(g, st);
+      else if (!caught.heard) caught.promise.then(() => this.tendSoon(pub));
+    } else {
+      // gone before 0.38, when the group stayed where it was: they still hold the secret of its address, so it moves once
+      const stayed = !g.at && (Object.keys(g.out || {}).length > 0 || Number(g.outAt) > 0);
+      const left = this.uncovered(pub);
+      if (g.putOut?.length || st.leaked || stayed) await this.move(pub);
+      else if (left.length && this.mayMove(g)) await this.move(pub, { left: true });
+      else if (g.due?.length || g.was) this.handOut(pub); // a page that went away in the middle of it
+    }
     // a group of mine from before 0.35: its info is said once more, naming the group, and from then on an info or a
     // removal that names no group is no word of mine (a member could copy one over from another group of mine)
     const now_ = this.entry(pub);
     if (now_ && !now_.bound) {
-      const st = this.state.get(pub);
-      await this.publishInfo(now_, { name: st?.name || now_.name, open: Boolean(st?.open) });
+      const cur = this.state.get(pub);
+      await this.publishInfo(now_, { name: cur?.name || now_.name, open: Boolean(cur?.open) });
       await this.update(pub, { bound: true });
     }
     await this.sealKey(pub);
     await this.mend(pub);
+  }
+
+  /** My word on who is in is on no relay any more (whoever is in can have it deleted): in a small group, the entry says it. */
+  fromEntry(g, st) {
+    if (!st.looked || st.at === g.pub || !Array.isArray(g.in) || !g.in.length) return;
+    const kid = keyId(hexToBytes(g.k));
+    st.begun = true;
+    st.rostered = true;
+    for (const pk of g.in.filter(isHex64)) if (!st.joins.has(pk)) st.joins.set(pk, { at: 0, kid, name: st.names.get(pk) || '' });
+    this.resettle(g.pub);
+  }
+
+  /** Somebody left: not more than a few moves an hour, else one member with made-up people who come and go could have the group move without end, and its history lost on the way. */
+  mayMove(g) {
+    const lately = (g.moves || []).filter((t) => now() - t < 3600);
+    if (lately.length < LEAVE_MOVES) return true;
+    setTimeout(() => this.tendSoon(g.pub), (Math.min(...lately) + 3601 - now()) * 1000).unref?.();
+    return false;
+  }
+
+  /** The people I am putting out, said at the address the group is at, each naming the key I make next (`after`). */
+  async sayOut(g, st) {
+    const after = keyId(hexToBytes(this.nextKeys(g).k));
+    for (const pk of g.putOut || []) {
+      if (st.fences.get(pk)?.after === after) continue; // said already
+      const inner = await this.publish(g, KINDS.GROUP_KICK, JSON.stringify({ pk, after }));
+      st.gone.set(pk, Math.max(st.gone.get(pk) ?? -1, inner.created_at));
+      st.fences.set(pk, { at: inner.created_at, after });
+      this.settle(g, st, pk);
+    }
   }
 
   /**
@@ -1484,7 +1900,7 @@ export class Groups {
     const g = this.entry(pub);
     const pq = this.inbox?.pq;
     if (!g || g.host !== this.pk || !pq || g.kq === kqOf(g.k) || this.state.get(pub)?.closed) return;
-    if (now() - (Number(g.kqTry) || 0) < SEAL_AGAIN) return;
+    if (now() - (Number(g.kqTry) || 0) < SEAL_AGAIN || !this.knowsWho(pub)) return;
     const others = this.members(pub).filter((m) => !m.me);
     if (!others.length) return;
     for (const m of others) if (!(await pq.keyOf(m.pk).catch(() => null))) return; // someone without a key: later
@@ -1492,58 +1908,55 @@ export class Groups {
     await this.move(pub);
   }
 
-  /** Whose leaving the present key is known to have come after: everyone gone by `outAt`, and those in `out`, each by when. */
-  coveredAt(g, st, pk) {
-    // a group from before 0.34.2 has neither: its last info is the mark (a new key always ended with one)
-    const floor = Number(g.outAt ?? st?.infoAt ?? 0) || 0;
-    return Math.max(floor, Number((g.out || {})[pk.slice(0, 16)]) || 0);
-  }
-
-  /** The people gone from a group of mine after its present key was made: [[pk, when]]. */
+  /**
+   * The people gone from a group of mine since it came to where it is: they were in, or let in, said that they leave,
+   * and are not in again. Whoever has gone holds the present keys, whatever date their leaving carries (until 0.38.2 a
+   * date compared with it decided, and dates are the writer's to choose); a leaving by somebody nobody knew counts
+   * for nothing.
+   */
   uncovered(pub) {
     const g = this.entry(pub);
     const st = this.state.get(pub);
     if (!g || !st || st.closed) return [];
-    return [...st.gone].filter(([pk, at]) => pk !== this.pk && at > this.coveredAt(g, st, pk));
+    return [...st.gone].filter(([pk]) => pk !== this.pk && (st.joins.has(pk) || (g.let || []).includes(pk)) && !(st.members.get(pk) && !st.members.get(pk).left));
   }
 
-  /** The read key after `g.k`: from the second secret and the key before, so every device of the host's makes the same; random without the secret. */
-  nextKey(g) {
-    return this.root ? bytesToHex(rootKey(this.root, `group/v1/${g.pub}/${keyId(hexToBytes(g.k))}`)) : newKey();
-  }
-
-  /** What the group has after this: its next read key and the secret of its next address, the same on every device of the host's. */
+  /**
+   * What the group has after this: its next read key and the secret of its next address, the same on every device of
+   * the host's: from the second secret and the key before; from the host's own key where there is no second secret
+   * (until 0.38.2 at random, and two devices answering the same leave took the group to two places).
+   */
   nextKeys(g) {
-    const w = this.root ? bytesToHex(rootKey(this.root, `group-at/v1/${g.pub}/${keyId(hexToBytes(g.k))}`)) : newKey();
-    return { k: this.nextKey(g), w, at: addressFor(w) };
+    const from = keyId(hexToBytes(g.k));
+    const make = (what) => bytesToHex(this.root ? rootKey(this.root, `${what}/v1/${g.pub}/${from}`) : rootKey(this.sk, `no-second-secret/${what}/v1/${g.pub}/${from}`));
+    const w = make('group-at');
+    return { k: make('group'), w, at: addressFor(w) };
   }
 
   /**
    * The group moves: a new address and a new read key, for everyone still in. At the new address the host first says
-   * who is in and which of the old one's events are real (`real`: their ids; what counted there, unless given), then
+   * who is in, whom the host has put out, and which of the old one's events are real, then
    * the info; only then does the entry change, so a page that goes away before that has changed nothing, and one that
    * goes away after it hands out the keys on the next page (`due`).
    */
-  async move(pub, next = null, real = null) {
+  async move(pub, { left = false } = {}) {
     const g = this.entry(pub);
     const st = this.state.get(pub);
-    if (!g || !st || g.host !== this.pk || st.closed) return;
-    const { k, w, at } = next || this.nextKeys(g);
+    if (!g || !st || g.host !== this.pk || st.closed || st.at !== addrOf(g)) return;
+    const { k, w, at } = this.nextKeys(g);
     const from = addrOf(g);
-    // what this key comes after: everyone gone so far, by when; beyond MAX_OUT people the oldest become a time
-    let outAt = Number(g.outAt ?? st?.infoAt ?? 0) || 0;
-    const out = { ...(g.out || {}) };
-    for (const [pk, at] of st?.gone || []) if (pk !== this.pk) out[pk.slice(0, 16)] = Math.max(Number(out[pk.slice(0, 16)]) || 0, at);
-    const byTime = Object.entries(out).sort((a, b) => a[1] - b[1]);
-    while (byTime.length > MAX_OUT) outAt = Math.max(outAt, byTime.shift()[1]);
+    // what counts is written down before a removal is said: whatever they date back afterwards is not on the list
+    const good = [...st.good];
+    await this.sayOut(g, st);
+    for (const pk of (g.putOut || []).filter((x) => (g.due || []).includes(x))) await this.tellOut(g, pk);
     // the key's number: one more than the last (a group from before 0.34.2 starts counting at the keys it has kept)
     const kn = Math.max(Number(g.kn) || 0, (g.keys || []).length + 1) + 1;
     const members = this.members(pub);
-    // people let in who have not come yet get the new keys too: those they were sent open an address nobody reads
-    const awaited = (g.let || []).filter((pk) => !st.gone.has(pk) && !members.some((m) => m.pk === pk));
+    // people let in who have not come yet get the new keys too, once: those they were sent open an address nobody
+    // reads. Who has not come by the move after that asks again; nobody holds the keys unseen for good
+    const awaited = (g.let || []).filter((pk) => !st.gone.has(pk) && !g.barred?.[idOf(pk)] && !(g.letOld || []).includes(pk) && !members.some((m) => m.pk === pk));
     const there = { ...g, at, w, k };
     // the newest, and in any case its words on earlier moves: without them nobody could go further back than here
-    const good = real || [...st.good];
     const words = good.filter((id) => st.words.has(id));
     const ids = [...words, ...good.filter((id) => !st.words.has(id)).slice(words.length - MAX_LISTED)];
     const parts = Math.max(1, Math.ceil(ids.length / LIST_CHUNK), Math.ceil(members.length / ROSTER_CHUNK));
@@ -1559,50 +1972,90 @@ export class Groups {
           i,
           n: parts,
           ids: ids.slice(i * LIST_CHUNK, (i + 1) * LIST_CHUNK).join(''),
-          members: members.slice(i * ROSTER_CHUNK, (i + 1) * ROSTER_CHUNK).map((m) => [m.pk, m.name, m.since]),
+          members: members.slice(i * ROSTER_CHUNK, (i + 1) * ROSTER_CHUNK).map((m) => [m.pk, m.as, m.since]),
+          ...(i === 0 && Object.keys(g.barred || {}).length ? { barred: Object.keys(g.barred) } : {}),
         }),
       );
     await this.publishInfo(there, { name: st.name || g.name, open: Boolean(st.open), expire: st.expire });
+    const cur = this.entry(pub);
+    if (!cur || addrOf(cur) !== from) return; // gone, or another device of mine was first
+    const due = [...members.filter((m) => !m.me).map((m) => m.pk), ...awaited];
     await this.update(pub, {
       at,
       w,
       k,
       keys: [g.k, ...(g.keys || [])].slice(0, 20),
       past: [from, ...(g.past || [])].slice(0, MAX_PAST),
-      out: Object.fromEntries(byTime.filter(([, when]) => when > outAt)),
-      outAt,
+      out: {}, // (kept by versions before 0.38.2: whose leaving the key came after)
+      outAt: 0,
       kn,
       kq: kqOf(k), // it has gone to nobody yet: a hand-out in a plain wrap clears this (sendKeys)
-      due: [...members.filter((m) => !m.me).map((m) => m.pk), ...awaited],
+      due,
+      // whoever was still to be handed the keys before these may never get them: they are handed the older ones along
+      owe: Object.fromEntries((g.due || []).filter((pk) => due.includes(pk)).map((pk) => [idOf(pk), Math.min(MAX_PAST, (Number(g.owe?.[idOf(pk)]) || 0) + 1)])),
       let: awaited,
-      was: { at: from, w: g.w, k: g.k, name: st.name || g.name || '' },
+      letOld: awaited,
+      letAs: Object.fromEntries(Object.entries(g.letAs || {}).filter(([id]) => awaited.some((pk) => idOf(pk) === id))),
+      in: members.length <= KEEP_ROSTER ? members.map((m) => m.pk) : null,
+      putOut: (cur.putOut || []).filter((pk) => !(g.putOut || []).includes(pk)), // one more asked for meanwhile stays
+      moves: left ? [...(g.moves || []).filter((t) => now() - t < 3600), now()] : g.moves || [],
+      was: { at: from, w: g.w, k: g.k, name: st.name || g.name || '', expire: st.expire || 0 },
       bound: true,
     });
     await this.resubscribe();
-    await this.handOut(pub);
+    this.handOut(pub);
+    if (this.entry(pub)?.putOut?.length) this.tendSoon(pub);
     this.emit();
   }
 
   /**
    * The present keys to everyone who is to have them, one by one; those they did not reach (a friend whose key
    * changed) stay `due`. Then the word at the address left behind that the group has moved: a member whose keys got
-   * lost asks for them.
+   * lost asks for them. In a line of its own: this takes a look for each person's key and a relay's answer, and the
+   * next removal must not wait for it. When the group moves on meanwhile, by this device or another of the host's,
+   * it ends here: whoever is still to be handed keys gets those of the new address, if they are still in.
    */
-  async handOut(pub) {
-    const g = this.entry(pub);
-    if (!g || g.host !== this.pk) return;
-    if (g.due?.length) {
-      const left = [];
-      for (const pk of g.due) {
-        if (this.state.get(pub)?.gone.has(pk)) continue;
-        await this.sendKeys(pk, this.entry(pub) || g, { moved: true }).catch(() => left.push(pk));
+  handOut(pub) {
+    this.handing = this.handing.then(() => this.handOutNow(pub)).catch(() => {});
+    return this.handing;
+  }
+
+  /** Somebody put out who was not handed the present keys any more is told where they still are: their device drops the group. */
+  async tellOut(g, pk) {
+    const was = g.was;
+    if (was && isHex64(was.w) && isHex64(was.k)) await this.publish({ ...g, at: was.at, w: was.w, k: was.k }, KINDS.GROUP_KICK, JSON.stringify({ pk, after: keyId(hexToBytes(g.k)) }));
+  }
+
+  async handOutNow(pub) {
+    const first = this.entry(pub);
+    if (!first || first.host !== this.pk) return;
+    const here = () => {
+      const g = this.entry(pub);
+      return !this.stopped && g && addrOf(g) === addrOf(first) ? g : null;
+    };
+    const failed = [];
+    const due = first.due || [];
+    for (const [i, pk] of due.entries()) {
+      const g = here();
+      if (!g) return;
+      const st = this.state.get(pub);
+      if (g.barred?.[idOf(pk)]) {
+        await this.tellOut(g, pk); // put out while the group moved: their device is still at the address before
+        continue;
       }
-      await this.update(pub, { due: left });
+      if (st?.gone.has(pk) || st?.members.get(pk)?.left) continue;
+      await this.sendKeys(pk, g, { moved: true, owed: Number(g.owe?.[idOf(pk)]) || 0 }).catch(() => failed.push(pk));
+      // a page may go away in the middle of a large group: the next one goes on from about here
+      if (i % 8 === 7 && here()) await this.update(pub, { due: [...due.slice(i + 1), ...failed] });
     }
-    const was = this.entry(pub)?.was;
+    const g = here();
+    if (!g) return;
+    if (due.length) await this.update(pub, { due: failed, owe: Object.fromEntries(Object.entries(g.owe || {}).filter(([id]) => failed.some((pk) => idOf(pk) === id))) });
+    const was = g.was;
     if (!was || !isHex64(was.w) || !isHex64(was.k)) return;
-    await this.publish({ ...g, at: was.at, w: was.w, k: was.k }, KINDS.GROUP_INFO, JSON.stringify({ name: was.name || '', host: g.host, closed: false, open: false, moved: true }), { addressable: true });
-    await this.update(pub, { was: null });
+    const word = { name: was.name || '', host: g.host, closed: false, open: false, moved: true, ...(was.expire ? { expire: was.expire } : {}) };
+    await this.publish({ ...g, at: was.at, w: was.w, k: was.k }, KINDS.GROUP_INFO, JSON.stringify(word), { addressable: true });
+    if (here()) await this.update(pub, { was: null });
   }
 
   /** The host's door policy: anyone with the link walks in, or every knock waits for the host. */
