@@ -148,6 +148,19 @@ test('entries and diaries carry their writer’s post-quantum signature; one tha
   const exact = await apq.signPost(postMsg(ada.pk, KINDS.FEED_ENTRY, 'forged1', JSON.stringify(what)));
   const moved = makeAddressable(KINDS.FEED_ENTRY, 'other-d', await seal(k, { ...what, ps: exact }), ada.sk, feed.tags(kid));
   assert.equal(await reader.openEntry(moved), null);
+  // her key reaches a reader after her posts did: what could not be checked says so, is not opened anew while nothing
+  // has changed, and is judged once the key is there: hers is marked, the forged one goes
+  const dan = { ...person('dan'), root: newRoot() };
+  const dpq = new PostQuantum(dan, quiet());
+  const early = new FeedData(n, dan, { space, audiences: () => audiencesOf(dan), pq: dpq });
+  const before = await early.openEntry(ev);
+  assert.deepEqual([before.signed, before.unchecked], [false, true]);
+  assert.equal(await early.openEntry(ev), before, 'the same answer, not opened again');
+  assert.equal((await early.openEntry(forged)).unchecked, true);
+  dpq.keys.set(ada.pk, { sid: hers.sid, spk: hers.publicKey, event: { id: 'her-key-event', tags: [] } });
+  const after = await early.openEntry(ev);
+  assert.deepEqual([after.signed, after.unchecked], [true, false]);
+  assert.equal(await early.openEntry(forged), null);
 });
 
 test('an entry for friends opens only with their key; edits keep the first time; a deletion is a sealed tombstone', async () => {

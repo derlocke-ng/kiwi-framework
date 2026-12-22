@@ -740,6 +740,15 @@ export class PostQuantum {
     return verifyEnvelope({ signature, message }, publicKey);
   }
 
+  /**
+   * What checkPost() has to go by for a person now: the fingerprint of their signing key here, or ''. For my own
+   * posts, whether the second secret is here. A new value means that a post which could not be checked can be.
+   */
+  postKeyOf(pk) {
+    if (pk === this.pk) return this.root ? 'mine' : '';
+    return this.keys.get(pk)?.sid || '';
+  }
+
   /** The signing keys of second secrets this device held before: they sign for the key that took their place. */
   oldSigners() {
     this.beforeSig ||= Promise.all(this.prevRoots.map((root) => sigKeys(root)));
