@@ -1,7 +1,10 @@
 // Sealed events opened with the keys this device has, as React state: each
 // event is opened once, and what did not open is tried again whenever the
 // runtime announces a change (a key that arrives through the audiences among
-// them). The feed's entries and comments and the market's listings use it.
+// them). So is what opened and could not be checked yet (`unchecked`: a signed
+// post whose writer's key is not here): the key may come after the post, and
+// then it is marked, or goes when the signature does not hold. The feed's
+// entries and comments and the market's listings use it.
 //
 //   const opened = useOpened(events, (ev) => data.openEntry(ev));
 //   events.map((ev) => opened.get(ev.id)).filter(Boolean)
@@ -17,6 +20,8 @@ export function useOpened<T>(events: { id: string }[], open: (ev: any) => Promis
   const tick = useKiwiTick();
   const [opened, setOpened] = useState<Map<string, T | null>>(() => new Map());
   const asked = useRef(new Map<string, string>()); // event id -> the tick and key it was last asked at
+  const turn = useRef(0);
+  const answered = useRef(new Map<string, number>()); // event id -> the turn of the newest answer: a slower, older one says nothing
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -28,11 +33,15 @@ export function useOpened<T>(events: { id: string }[], open: (ev: any) => Promis
   useEffect(() => {
     const at = `${tick}|${key}`;
     for (const ev of events) {
-      if (opened.get(ev.id) || asked.current.get(ev.id) === at) continue;
+      const have = opened.get(ev.id) as { unchecked?: boolean } | null | undefined;
+      if ((have && !have.unchecked) || asked.current.get(ev.id) === at) continue;
       asked.current.set(ev.id, at);
+      turn.current += 1;
+      const mine = turn.current;
       // the answer is kept whenever it comes, as long as the page is there: a render in between must not lose it
       open(ev).then((r) => {
-        if (!mounted.current) return;
+        if (!mounted.current || (answered.current.get(ev.id) || 0) > mine) return;
+        answered.current.set(ev.id, mine);
         setOpened((m) => {
           if (m.has(ev.id) && m.get(ev.id) === r) return m;
           const next = new Map(m);

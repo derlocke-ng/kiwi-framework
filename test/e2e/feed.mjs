@@ -184,6 +184,33 @@ export async function feedSuite(env, { app, settings, space, moderator = null, c
   // A signs what A posts with A's post-quantum key, and B holds that key (a friend's, pinned): the entry is marked as A's
   await until(async () => (await friendsEntry.locator('[data-signed]').count()) === 1, 'the entry marked as signed by A', 30000);
   assert.ok(!JSON.stringify(await env.relayEvents([{ kinds: [30820, 1059] }])).includes('nutrient'), 'nowhere in clear on the relay');
+
+  step('a device of B gets the entry seconds before A’s key: shown without the mark, and marked when the key comes');
+  const late = await dev('B2', await B.evaluate(() => JSON.parse(localStorage.getItem('wjs.identity'))));
+  // relays answer in any order: this one hands key events over, and says "that is all" about them, six seconds late
+  await late.ctx.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    const slow = new Set();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      let frame = null;
+      try {
+        frame = JSON.parse(m);
+      } catch {
+        frame = null;
+      }
+      const keyEvent = Array.isArray(frame) && frame[0] === 'EVENT' && frame[2]?.kind === 10790;
+      if (keyEvent) slow.add(frame[1]);
+      if (keyEvent || (Array.isArray(frame) && frame[0] === 'EOSE' && slow.has(frame[1]))) setTimeout(() => ws.send(m), 6000);
+      else ws.send(m);
+    });
+  });
+  await open(late);
+  await until(async () => (await entryTexts(late)).some((x) => x.startsWith('Week 1')), 'the entry for the space on B’s other device', 20000);
+  const lateEntry = entryOn(late, 'Week 1');
+  assert.equal(await lateEntry.locator('[data-signed]').count(), 0, 'nothing to check it against yet, so no mark');
+  await until(async () => (await lateEntry.locator('[data-signed]').count()) === 1, 'the mark once A’s key has come, on the page as it is', 30000);
+
   await open(C);
   await sleep(1500);
   assert.ok(!(await entryTexts(C)).some((x) => x.includes('nutrient')), 'the stranger sees nothing of it');

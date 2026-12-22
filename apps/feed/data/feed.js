@@ -161,12 +161,13 @@ export class FeedData {
 
   /** An entry, opened; null when this device holds no key for it (it is not for me) or it does not open. */
   openEntry(ev) {
-    let p = this.cache.get(ev.id);
+    // kept under the key its writer's signature is checked with: when that key arrives, the entry is read again
+    const id = `${ev.id}:${this.pq?.postKeyOf(ev.pubkey) || ''}`;
+    let p = this.cache.get(id);
     if (!p) {
       p = this.readEntry(ev);
-      this.cache.set(ev.id, p);
-      // a key may arrive later, to open it or to check its writer's signature: try again then
-      p.then((r) => (!r || r.unchecked) && this.cache.delete(ev.id));
+      this.cache.set(id, p);
+      p.then((r) => r || this.cache.delete(id)); // the key that opens it may arrive later
     }
     return p;
   }
@@ -187,7 +188,7 @@ export class FeedData {
       const held = await this.pq.checkPost(ev.pubkey, postMsg(ev.pubkey, ev.kind, d, JSON.stringify(payload)), ps).catch(() => false);
       if (held === false) return null;
       signed = held === true;
-      unchecked = held === null; // no key of theirs here yet: looked at again on the next read
+      unchecked = held === null; // no key of theirs here yet: read again once there is (openEntry, ui/useOpened.ts)
     }
     const base = { address, d, pubkey: ev.pubkey, event: ev, id: ev.id, kid, k, audience, created_at: ev.created_at, signed, unchecked };
     if (ev.kind === KINDS.FEED_DIARY) {
