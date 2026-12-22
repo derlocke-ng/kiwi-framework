@@ -403,7 +403,8 @@ function PinList({ friends }: { friends: { pk: string; name?: string }[] }) {
         </p>
       ) : null}
       <p className="small my-sig" id="mySigningKey">
-        {t('pq.pins.mine')} {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted">{t('pq.pins.mineNone')}</span>}
+        {t('pq.pins.mine')}
+        {mine ? <code data-sid={mine}>{readableKey(mine)}</code> : <span className="muted"> {t('pq.pins.mineNone')}</span>}
       </p>
       <ul className="people-list">
         {pins.length ? (

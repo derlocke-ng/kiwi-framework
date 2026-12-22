@@ -636,6 +636,46 @@ select:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* the pinned keys (Settings, People): a fingerprint is read aloud group by group, so it gets a line of its own and
+   breaks only between groups */
+.pin-list {
+  margin-top: 0.75rem;
+}
+
+.pin-list summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.pin-list .my-sig code,
+.pin-list .pin-sid {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 0.25rem;
+  white-space: normal;
+  word-spacing: 0.15em;
+}
+
+.pin-list .people-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  gap: 0.25rem 0.6rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.pin-list .people-list li > :not(.actions) {
+  grid-column: 1;
+}
+
+.pin-list .people-list li > .actions {
+  grid-column: 2;
+  grid-row: 1;
+  margin-left: 0;
+}
+
 .circle-list {
   display: grid;
   gap: 0.75rem;
