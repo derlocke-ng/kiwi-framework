@@ -165,7 +165,9 @@ Neither key is in the invite link: `#/group/<pub>/<host>/<invite token>/<name>`.
 - A join, a leave, a kick, an info and a move carry `["at", <the address they are said at>]` inside, beside `h`, and count only there (at the first address the tag may be missing), so an old join or an old word of the host's cannot be copied from one address to the next. A message at a later address by someone who has not been seen to be in is held back until they are.
 - Someone put out is not let in by a group that is open to anyone with the link; only the host lets them in again. A device whose person left says so again at the new address when it is handed keys by a move.
 
-What this does not do: whoever was in a group can still ask relays to delete what lies at an address it has left (they hold its secret). Devices that have the messages keep them; one that signs in later may not get them. After somebody leaves by themselves, the group moves when a device of the host's is next online. A device from before 0.38 stays at the old address until it is updated, and then asks for the keys.
+- Whoever was in a group can ask relays to delete what lies at an address it has left (they hold its secret), and some relays forget by themselves. So a device of the host's looks once a day (0.38.1): it asks each relay for the host's word at the present address together with up to 80 of the old events, and a relay that hands over the first has answered. When one of the old events is on none of them, it says what this device has and the present address does not yet, once more: kind **7828** `GROUP_PAST`, `{ "names": { <pubkey>: <name> }, "events": [<message or change as its writer signed it>, …] }`, signed by the group's present address and, inside, by the host, at most 32,000 characters of messages each and 40 events a day, the newest first. Each is sealed with the read key its messages were sealed with, so someone let in later still reads nothing from before their time. A reader takes only events whose writers' signatures hold and that name this group; calls, disappearing messages and what its writer deleted are not said again.
+
+What this does not do: between a deletion and the host's next look, a device that signs in does not get the old messages; and what no device of the host's has cannot be said again. After somebody leaves by themselves, the group moves when a device of the host's is next online. A device from before 0.38 stays at the old address until it is updated, and then asks for the keys.
 
 ## 7c. After a message is sent: replies, reactions, edits, pins, deletions, disappearing messages (chat, 0.30)
 
@@ -251,7 +253,7 @@ A user's relay list is local today (`wjs.relays`), defaulting to the distributio
 | 10002, 10050 | relay lists (§10) |
 | 10063 | the person's media servers ([BUD-03](https://github.com/hzrd149/blossom/blob/master/buds/03.md)), so others can find their files; the list is in the suite settings until then |
 | 21700–21702, 21710 | in use: live rooms (§8): presence, signals, data frames, chat-room messages |
-| 30720, 7820–7827 | chat groups and invitations (§7b) |
+| 30720, 7820–7828 | chat groups and invitations (§7b) |
 | 7, 5, 7830–7833 | in use inside gift wraps and group seals only: reactions, deletions, edits, pins, timers and calls (§7c) |
 | 5 | deletion (NIP-09) of a retired account entry (§2) |
 | 10002, 10050 | relay list (NIP-65) and inbox list (NIP-17) per network (§9) |

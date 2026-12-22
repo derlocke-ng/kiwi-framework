@@ -34,6 +34,24 @@ test('store keeps the newest version of an addressable event', () => {
   assert.equal(store.add(make(21000, 12, null)).stored, false, 'ephemeral events are not stored');
 });
 
+test('what its author asks to have deleted goes, and is not taken again; nobody else’s', () => {
+  const store = new EventStore();
+  const other = generateSecretKey();
+  const said = make(1, 10, null, 'said');
+  const theirs = make(1, 10, null, 'theirs', other);
+  const page = make(30701, 10, 'page', 'one');
+  for (const ev of [said, theirs, page]) store.add(ev);
+  const ask = (tags, created_at, key = sk) => store.add(finalizeEvent({ kind: 5, created_at, tags, content: '' }, key));
+  ask([['e', said.id], ['e', theirs.id], ['a', addressOf(page)]], 9);
+  assert.deepEqual(store.query([{ kinds: [1, 30701] }]).map((e) => e.content).sort(), ['one', 'theirs'], 'an address only up to the time of asking');
+  ask([['a', addressOf(page)]], 11, other);
+  assert.equal(store.query([{ kinds: [30701] }]).length, 1);
+  ask([['a', addressOf(page)]], 12);
+  assert.equal(store.query([{ kinds: [30701] }]).length, 0);
+  assert.equal(store.add(said).ok, false, 'not taken again');
+  assert.equal(store.add(make(30701, 13, 'page', 'two')).stored, true, 'a newer version is');
+});
+
 test('queries sort newest first and honour limits', () => {
   const store = new EventStore();
   for (let i = 1; i <= 5; i++) store.add(make(1, i, null, String(i)));

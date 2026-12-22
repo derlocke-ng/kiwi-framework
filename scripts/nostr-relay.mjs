@@ -56,6 +56,7 @@ export class EventStore {
   constructor(file = null) {
     this.events = new Map();
     this.byAddress = new Map();
+    this.gone = new Set(); // ids their author has had deleted: not taken again
     this.file = file;
     if (file && fs.existsSync(file)) {
       for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -74,6 +75,8 @@ export class EventStore {
     if (this.events.has(event.id)) return { ok: true, reason: 'duplicate: already have this event', stored: false };
     if (expired(event)) return { ok: false, reason: 'invalid: event is expired', stored: false };
     if (isEphemeralKind(event.kind)) return { ok: true, reason: '', stored: false };
+    if (this.gone.has(event.id)) return { ok: false, reason: 'blocked: deleted by its author', stored: false };
+    if (event.kind === 5) this.erase(event);
     const address = addressOf(event);
     if (address) {
       const current = this.byAddress.get(address);
@@ -84,6 +87,18 @@ export class EventStore {
     this.events.set(event.id, event);
     if (persist && this.file) fs.appendFileSync(this.file, `${JSON.stringify(event)}\n`);
     return { ok: true, reason: '', stored: true };
+  }
+
+  /** NIP-09, as strfry does it: what an author names by id or address goes, when it is theirs. */
+  erase({ pubkey, created_at, tags }) {
+    for (const [name, value] of tags) {
+      const event = name === 'e' ? this.events.get(value) : name === 'a' ? this.byAddress.get(value) : null;
+      if (!event || event.pubkey !== pubkey || event.kind === 5 || (name === 'a' && event.created_at > created_at)) continue;
+      this.events.delete(event.id);
+      this.gone.add(event.id);
+      const address = addressOf(event);
+      if (address && this.byAddress.get(address)?.id === event.id) this.byAddress.delete(address);
+    }
   }
 
   /** Matching events, newest first, honouring the largest limit among the filters. */
@@ -118,7 +133,7 @@ export function startRelay({ port = 0, host = '127.0.0.1', dir = null, name = 'd
   const info = {
     name,
     description: 'kiwi-framework development relay',
-    supported_nips: auth ? [1, 11, 42] : [1, 11],
+    supported_nips: auth ? [1, 9, 11, 40, 42] : [1, 9, 11, 40],
     software: 'https://github.com/derlocke-ng/kiwi-framework',
     version: 'dev',
     relay_countries: [country],
