@@ -373,3 +373,41 @@ test('what a device has long had stays when someone goes, also when the host nev
   assert.ok((await texts(C, pub)).includes('from last year'), 'an old message is not lost over it');
   for (const d of [A, C, X]) d.stop();
 });
+
+// The order in Groups.move: the word at the new address, the entry, the keys to everyone, the word at the old address.
+// The host's page may be closed after each of them; the next page has to finish it, or members are left behind.
+for (const withRoot of [true, false])
+  for (const [where, hang] of [
+    ['before the entry is written', (g) => (g.update = ((update) => (pub, patch) => (patch.due ? new Promise(() => {}) : update.call(g, pub, patch)))(g.update))],
+    ['before the keys are handed out', (g) => (g.handOut = () => new Promise(() => {}))],
+    ['with some of the keys handed out', (g) => (g.sendKeys = ((send, n) => (...a) => (n++ ? new Promise(() => {}) : send.apply(g, a)))(g.sendKeys, 0))],
+  ])
+    test(`the host's page is closed in the middle of a move, ${where} (${withRoot ? 'with' : 'without'} a second secret): the next page finishes it`, async () => {
+      const r = relay();
+      const host = { sk: bytesToHex(generateSecretKey()), alias: 'Ada', ...(withRoot ? { root: newRoot() } : {}) };
+      const A = await device(r, host);
+      const [B, C, X] = [await device(r, { alias: 'Bo' }), await device(r, { alias: 'Cy' }), await device(r, { alias: 'Xan' })];
+      const pub = await A.groups.create('Crew', { myName: 'Ada' });
+      for (const d of [B, C, X]) await letIn(A, d, pub);
+      await X.groups.say(pub, 'said in time');
+      await until(async () => (await texts(A, pub)).includes('said in time') && (await texts(B, pub)).includes('said in time'), 'a message from before');
+      const kept = { ...X.groups.entry(pub) };
+      hang(A.groups);
+      A.groups.kick(pub, X.id.pk).catch(() => {}); // never comes back: the page is gone
+      await tick(250);
+      A.stop();
+
+      const A2 = await device(r, { ...host, db: A.dbName });
+      const settled = (d) => d.groups.entry(pub)?.k !== kept.k && d.groups.entry(pub)?.w !== kept.w && d.groups.entry(pub)?.k === A2.groups.entry(pub).k;
+      await until(() => settled(A2) && settled(B) && settled(C), 'everyone still in has the new keys');
+      await until(() => !A2.groups.entry(pub).due?.length && !A2.groups.entry(pub).was, 'nothing left to do');
+      assert.equal(addressOfGroup(B, pub), addressOfGroup(A2, pub));
+      await A2.groups.say(pub, 'the host again');
+      await B.groups.say(pub, 'still here');
+      for (const d of [A2, B, C]) await until(async () => (await texts(d, pub)).filter((x) => ['said in time', 'the host again', 'still here'].includes(x)).length === 3, `${d.id.alias} reads everything`);
+      await forge(r, { w: kept.w, k: kept.k, sk: X.id.sk, content: 'slipped in', created_at: now() - 3600, tags: [['h', pub]] });
+      await tick(200);
+      for (const d of [A2, B, C]) assert.equal((await texts(d, pub)).includes('slipped in'), false);
+      assert.deepEqual(B.groups.members(pub).map((m) => m.name).sort(), ['Ada', 'Bo', 'Cy']);
+      for (const d of [A2, B, C, X]) d.stop();
+    });
