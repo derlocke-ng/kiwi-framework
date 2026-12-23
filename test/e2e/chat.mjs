@@ -292,7 +292,7 @@ export async function chatSuite(env, { app, settings, boards }) {
   await B.waitForSelector('#friendList [data-message]');
   assert.ok((await B.getAttribute('#friendList [data-message]', 'href')).includes(`#/dm/${pkA}`), 'the friends list messages a friend in the chat');
 
-  step('a group: A makes it and invites B directly; B is in without knocking, both talk under their names; A2 has it too');
+  step('a group: A makes it and invites B directly; B is in without knocking, both talk, a friend under the name one knows; A2 has it too');
   const groupMessages = (page) => texts(page, '#groupMessages .msg p');
   await open(A, '#/groups');
   await A.click('#newGroup');
@@ -321,7 +321,9 @@ export async function chatSuite(env, { app, settings, boards }) {
   assert.ok(await absent(A, '#groupAwaited'), 'and nobody is waited for');
   await say(A, 'welcome', '#groupComposer');
   await until(async () => (await groupMessages(B)).join('|') === 'hello crew|welcome', 'A’s answer on B', 30000);
-  assert.ok((await texts(B, '#groupMessages .nick')).includes('Ada'), 'under A’s name');
+  const known = await B.evaluate((pk) => window.kiwi.people.friends().find((f) => f.pk === pk)?.name, pkA);
+  assert.ok(known, 'B knows A by a name');
+  assert.ok((await texts(B, '#groupMessages .nick')).includes(known), 'and A stands under it in the group too, whatever name they give there');
   await act(B, 'welcome', 'reply', '#groupMessages');
   await say(B, 'thanks', '#groupComposer');
   await until(async () => (await A.textContent(`${bubble('thanks', '#groupMessages')} .quote`).catch(() => '')).includes('welcome'), 'a reply in the group', 30000);
