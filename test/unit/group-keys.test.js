@@ -368,8 +368,9 @@ test('two devices of the host’s at the same moment: whoever is put out on one 
   await Y.groups.leave(pub);
   await until(() => at(P, pub) !== pub && at(A, pub) === at(P, pub) && A.groups.members(pub).length === 6, 'the phone has moved the group, the laptop knows');
   A.groups.tend = tend;
+  const second = at(A, pub);
   await A.groups.kick(pub, X.id.pk);
-  await until(() => together(pub, A, P, B, C, D, Z), 'everybody else came along', 9000);
+  await until(() => at(A, pub) !== second && together(pub, A, P, B, C, D, Z), 'everybody else came along', 9000);
   assert.equal(handed.has(`Xan ${A.groups.entry(pub).k}`), false, 'the phone, half way down its list, did not hand Xan the newest key');
   // both at once, to the same address: the phone's word there still has Zoe in it
   await tick(1500);
@@ -386,8 +387,8 @@ test('two devices of the host’s at the same moment: whoever is put out on one 
     d.groups.tendSoon(pub);
   });
   await until(() => at(A, pub) !== before && together(pub, A, P, C, D) && [A, P, C, D].every((d) => names(d, pub) === 'Ada, Cy, Di'), 'Zoe is out everywhere', 9000);
-  await tick(500);
-  assert.equal(handed.has(`Zoe ${A.groups.entry(pub).k}`), false);
+  // (the phone may have handed Zoe the keys of that address before it knew: then the group goes on to another)
+  await until(() => !handed.has(`Zoe ${A.groups.entry(pub).k}`) && together(pub, A, P, C, D), 'and the group ends where Zoe holds no keys', 9000);
   stop(A, P, ...ds);
 });
 

@@ -9,6 +9,7 @@
 
 export const MAX_BARRED = 100; // people the host put out whom only the host lets in again, each by when
 const MAX_LET = 50; // people let in whose joining has not been seen yet
+const LET_BEFORE = 3600; // seconds before a move in which somebody let in on another device may have been missed by it
 
 /** A person as the entries name them where a whole key would be too long. */
 export const idOf = (pk) => pk.slice(0, 16);
@@ -36,11 +37,14 @@ export function withBack(g, pk, now_) {
   return { barred, back: newest({ ...(g.back || {}), [idOf(pk)]: Math.max(now_, num(was)) }), putOut: (g.putOut || []).filter((x) => x !== pk) };
 }
 
+/** Of the people the entry says are in: those the host let in themselves, the first of them. */
+const ownIn = (g) => (Array.isArray(g.who?.in) ? g.who.in.slice(0, num(g.who.h)) : []);
+
 /** What two copies are compared by: only what putTogether() decides, so nothing else makes a device write. */
 const known = (g) => {
   const dates = (map) => Object.entries(map || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const people = (list) => [...(list || [])].sort();
-  return JSON.stringify([addrOf(g), g.k, g.host, g.r || '', num(g.joined), num(g.info?.at), g.info?.a || '', Boolean(g.bound), dates(g.barred), dates(g.back), people(g.putOut), g.invite || '', num(g.inviteAt), people(g.let)]);
+  return JSON.stringify([addrOf(g), g.k, g.host, g.r || '', num(g.joined), num(g.info?.at), g.info?.a || '', Boolean(g.bound), dates(g.barred), dates(g.back), people(g.putOut), g.invite || '', num(g.inviteAt), people(g.let), people(ownIn(g))]);
 };
 
 /**
@@ -48,7 +52,7 @@ const known = (g) => {
  * answer is `theirs` itself when this device knows nothing that it lacks.
  * @param {any} theirs
  * @param {any} mine
- * @param {{ isIn?: (pk: string) => boolean }} [options]  isIn: is this person seen to be in the group (nobody waits for them any more)?
+ * @param {{ isIn?: (pk: string, address: string) => boolean }} [options]  isIn: is this person seen to be in the group at this address (nobody waits for them any more)?
  */
 export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   if (!mine || mine === theirs) return theirs;
@@ -61,8 +65,14 @@ export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   // the host's last info at the address the group is at
   const infoAt = (g) => (g.info && (g.info.a || g.pub) === addrOf(front) ? num(g.info.at) : 0);
   if (infoAt(behind) > infoAt(front)) Object.assign(out, { info: behind.info, name: behind.name });
+  // a version before 0.38.2 lets somebody in again without saying when. A removal that is done came before the key both
+  // copies have: whoever one of them waits for, and the other has put out, was let in after it
+  const again = {};
+  if (front.k === behind.k)
+    for (const [x, y] of [[front, behind], [behind, front]])
+      for (const pk of x.let || []) if (y.barred?.[idOf(pk)] && !x.barred?.[idOf(pk)] && !(y.putOut || []).includes(pk)) again[idOf(pk)] = num(y.barred[idOf(pk)]);
   if (front.barred || behind.barred || front.back || behind.back || front.putOut || behind.putOut) {
-    const back = newest(latest(front.back, behind.back));
+    const back = newest(latest(latest(front.back, behind.back), again));
     const barred = newest(Object.fromEntries(Object.entries(latest(front.barred, behind.barred)).filter(([id, when]) => when > num(back[id]))));
     // a removal asked for on one device and not done yet. The copy further on may have done it: it knows of it then
     const open = (behind.putOut || []).filter((pk) => front.k === behind.k || num(front.barred?.[idOf(pk)]) < num(behind.barred?.[idOf(pk)]));
@@ -70,10 +80,29 @@ export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   }
   // the link's token: the one made last (a removal and "reset the link" make a new one)
   if (num(behind.inviteAt) > num(front.inviteAt)) Object.assign(out, { invite: behind.invite, inviteAt: behind.inviteAt });
-  // people let in on another device a moment ago. Not from a copy of before the last key: they may have come and gone since
-  if (front.k === behind.k) {
-    const more = (behind.let || []).filter((pk) => !(front.let || []).includes(pk) && !out.barred?.[idOf(pk)] && !isIn(pk));
-    if (more.length) Object.assign(out, { let: [...(front.let || []), ...more].slice(0, MAX_LET), letAs: { ...(behind.letAs || {}), ...(front.letAs || {}) } });
+  // people let in on another device a moment ago. From a copy of before the last key only those let in just before the
+  // group moved: the device that moved it had not been told of them, and they hold keys nobody uses any more
+  const missed = (pk) => front.k === behind.k || (num(front.movedAt) > 0 && num(behind.letAt?.[idOf(pk)]) > num(front.movedAt) - LET_BEFORE);
+  // and those who had come already, at the address the group has just left: let in by the host, and not on the word of
+  // the device that moved it
+  const come = front.who?.at === addrOf(front) && behind.who?.at === (front.past || [])[0] ? ownIn(behind).filter((pk) => !(front.who.in || []).includes(pk)) : [];
+  const more = [...new Set([...(behind.let || []).filter(missed), ...come])].filter((pk) => !(front.let || []).includes(pk) && !(front.who?.at === addrOf(front) && (front.who.in || []).includes(pk)) && pk !== front.host && !out.barred?.[idOf(pk)] && !(front.went || []).includes(idOf(pk)) && !isIn(pk, addrOf(front)));
+  if (more.length) {
+    const all = [...(front.let || []), ...more].slice(0, MAX_LET);
+    const theirs_ = (a, b) => Object.fromEntries(Object.entries({ ...(b || {}), ...(a || {}) }).filter(([id]) => all.some((pk) => idOf(pk) === id)));
+    Object.assign(out, { let: all, letAs: theirs_(front.letAs, behind.letAs), letAt: theirs_(front.letAt, { ...Object.fromEntries(come.map((pk) => [idOf(pk), num(front.movedAt)])), ...(behind.letAt || {}) }) });
+    // the keys they were given open an address the group has left: the present ones are still to be handed to them
+    if (front.k !== behind.k) {
+      const owed = all.filter((pk) => more.includes(pk) && !(front.due || []).some((x) => idOf(x) === idOf(pk)));
+      if (owed.length) Object.assign(out, { due: [...(front.due || []), ...owed], owe: { ...Object.fromEntries(owed.map((pk) => [idOf(pk), 1])), ...(front.owe || {}) } });
+    }
+  }
+  // nobody is waited for whose removal stands (it was asked for on the other device, before or after)
+  if ((out.let || []).some((pk) => out.barred?.[idOf(pk)])) out.let = out.let.filter((pk) => !out.barred[idOf(pk)]);
+  // whom the host let in themselves, as either copy knows it: their places come first (whoFor in shared/groups.js)
+  if (front.who?.at === behind.who?.at && Array.isArray(front.who?.in)) {
+    const own = [...ownIn(front), ...ownIn(behind).filter((pk) => front.who.in.includes(pk) && !ownIn(front).includes(pk))];
+    if (own.length > ownIn(front).length) out.who = { ...front.who, in: [...own, ...front.who.in.filter((pk) => !own.includes(pk))], h: own.length };
   }
   return known(out) === known(theirs) ? theirs : out;
 }

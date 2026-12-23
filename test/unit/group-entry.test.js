@@ -55,8 +55,35 @@ test('people let in on two devices are both awaited, unless they have come or we
   const b = { ...base, let: [Y], letAs: { [idOf(Y)]: 'Yve' } };
   assert.deepEqual(putTogether(a, b).let.sort(), [X, Y]);
   assert.deepEqual(putTogether(a, b, { isIn: (p) => p === Y }).let, [X]);
-  assert.deepEqual(putTogether({ ...a, ...withBarred(a, Y, 200) }, b).let, [X]);
+  assert.deepEqual(putTogether({ ...a, ...withBarred(a, Y, 200), putOut: [Y] }, b).let, [X]);
   assert.deepEqual(putTogether(moved(a), b).let, [X], 'from before the last key: they may have come and gone');
+});
+
+test('somebody let in on one device just before another moved the group is waited for, unless they had left', () => {
+  const b = { ...base, let: [Y], letAs: { [idOf(Y)]: 'Yve' }, letAt: { [idOf(Y)]: 9_990 } };
+  const front = { ...moved(base), movedAt: 10_000 };
+  for (const out of [putTogether(front, b), putTogether(b, front)]) {
+    assert.deepEqual(out.let, [Y]);
+    assert.deepEqual(out.letAt, { [idOf(Y)]: 9_990 });
+    assert.deepEqual(out.due, [Y], 'and handed the keys of where the group is now');
+    assert.equal(putTogether(out, b), out, 'once');
+  }
+  assert.deepEqual(putTogether({ ...front, went: [idOf(Y)] }, b).let || [], [], 'the group moved because they had left');
+  const come = { ...front, who: { at: front.at, in: [front.host, Y], h: 2, n: 2 } };
+  assert.equal(putTogether(come, b), come, 'they have come since');
+  assert.deepEqual(putTogether({ ...front, movedAt: 20_000 }, b).let || [], [], 'long before');
+});
+
+test('somebody let in again by a version that does not say when is in; a removal still to be done stands', () => {
+  const phone = { ...base, ...withBarred(base, X, 100), putOut: [] };
+  const laptop = { ...base, barred: {}, let: [X] };
+  for (const out of [putTogether(phone, laptop), putTogether(laptop, phone)]) {
+    assert.equal(out.barred[idOf(X)], undefined);
+    assert.ok(out.back[idOf(X)] >= 100);
+    assert.deepEqual(out.let, [X]);
+  }
+  const open = { ...phone, putOut: [X] };
+  for (const out of [putTogether(open, laptop), putTogether(laptop, open)]) assert.ok(out.barred[idOf(X)]);
 });
 
 test('of two keys made at once every device takes the same one; the list of people put out stays bounded', () => {

@@ -25,6 +25,8 @@ const MAX = 4;
 const LIST_EVERY = 86_400_000; // own lists: published again a day later at the latest, at once when the relays change
 const INBOX_TTL = 86_400_000; // someone's inbox from their lists: asked again after a day
 
+const MAX_HINT = 200; // characters of a relay's address: hints are kept in the account's settings, which a relay takes up to a size
+
 /** May this network's links carry hints and its pages follow them? Not a locked hub's own network. */
 export const hintsAllowed = (network) => network !== 'hub' || !relaysLocked();
 
@@ -44,7 +46,7 @@ export const toHints = (urls) => [...new Set((urls || []).map((u) => String(u).r
 /** Hints from a link's query (`r=`), as relay URLs. */
 export function readHints(params) {
   const raw = typeof params?.getAll === 'function' ? params.getAll('r') : [];
-  return [...new Set(raw.flatMap((r) => String(r).split(',')).map(normalizeRelayUrl).filter(Boolean))].slice(0, 3);
+  return [...new Set(raw.flatMap((r) => String(r).slice(0, 2000).split(',')).map(normalizeRelayUrl).filter((url) => url && url.length <= MAX_HINT))].slice(0, 3);
 }
 
 /** `r=…&r=…` for a link's query, or ''. */

@@ -175,20 +175,29 @@ test('a removal asked for before the account’s list has come outlives the page
 });
 
 test('a relay that says nothing when it is asked for the older events: nobody is left behind, and the removal is said at once', async () => {
-  const r = relay({ limit: 10 });
+  const r = relay({ limit: 55 }); // (more than MANY in shared/groups.js, else nobody is asked for older ones)
   const ada = person('Ada', { root: newRoot() });
   const A = await device(r, ada);
   const ds = [];
   for (const n of ['Cy', 'Bo', 'Di', 'Ed', 'Flo', 'Gus', 'Hal', 'Ian', 'Jo', 'Xan']) ds.push(await device(r, person(n)));
   const pub = await A.groups.create('Crew', { myName: 'Ada' });
   for (const d of ds) await letIn(A, d, pub);
+  // joinings and leavings of people who came and went, newer than those who are in
+  const g = A.groups.entry(pub);
+  await tick(1200);
+  for (let i = 0; i < 30; i++) {
+    const who = sk();
+    for (const kind of [KINDS.GROUP_JOIN, KINDS.GROUP_LEAVE]) await forge(r, { w: g.w, k: g.k, sk: who, kind, content: JSON.stringify({ name: `p${i}` }), tags: [['h', pub], ['at', pub]] });
+  }
   await tick(1200);
   A.stop();
   newBrowser(A.id.pk);
   const X = ds.pop();
+  let asked = 0;
   const A2 = await device(r, ada, {
     beforeStart: (d) => {
       d.net.pool.fetchFrom = async () => {
+        asked++;
         await tick(50);
         throw new Error('no answer');
       };
@@ -199,6 +208,7 @@ test('a relay that says nothing when it is asked for the older events: nobody is
   await A2.groups.kick(pub, X.id.pk);
   await until(() => !X.groups.entry(pub), 'told');
   await tick(1500);
+  assert.ok(asked > 0, 'the relay was asked');
   assert.deepEqual(ds.filter((d) => !together(pub, A2, d)).map((d) => d.id.alias), [], 'left behind');
   stop(A2, X, ...ds);
 });

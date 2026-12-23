@@ -81,7 +81,7 @@ export async function device(r, identity = null, { beforeStart = null, askAfter 
   const db = await LocalStore.open(dbName);
   const d = { id, db, dbName, offline: false, notices: [], gone: [] };
   const held = [];
-  const pool = { subscribe: (f, h) => r.subscribe(f, h), fetch: (f) => r.fetch(f), fetchFrom: (_url, f) => r.fetch(f), urlsOf: () => [], guestUrls: () => [], networkOf: () => 'hub' };
+  const pool = { subscribe: (f, h) => r.subscribe(f, h), fetch: (f) => r.fetch(f), fetchFrom: (_url, f) => r.fetch(f), urlsOf: () => ['wss://r'], guestUrls: () => [], networkOf: () => 'hub' };
   const sync = {
     publish: async (ev, o = {}) => {
       await db.put(ev, 'hub');
