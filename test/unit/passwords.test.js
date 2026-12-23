@@ -63,7 +63,7 @@ test('strength: common passwords, patterns and word phrases score low; random on
   assert.ok(strength('Correct-Horse-Zebra-Ozone-Wrist-Paper').level >= 3, 'six are many');
   assert.ok(strength(generate({ length: 20 }).value).level >= 3);
   // a word with a year and a sign behind it is a word, in whatever language, and with other signs for its letters
-  for (const pw of ['Liverpool2026!', 'Schmetterling2026!', 'Liverp00l2026!', 'Barcelona1899!?', 'Sommer2026!!!', 'Fussball!Fussball!', 'meinhundheisstbello'])
+  for (const pw of ['Liverpool2026!', 'Schmetterling2026!', 'Liverp00l2026!', 'Barcelona1899!?', 'Sommer2026!!!', 'Fussball!Fussball!', 'meinhundheisstbello', 'MyPassword1!', 'LiverpoolFootball2026', '1qaz2wsx3edc'])
     assert.ok(strength(pw).bits < 50, `${pw}: ${strength(pw).bits}`);
   assert.ok(strength('correct horse battery staple').bits >= 50, 'four random words');
   for (const pw of ['Tq8#vL2!mZ9p', 'aB3dE5gH7jK9', 'xkqvbnwtzphcgd']) assert.ok(strength(pw).bits >= 50, `${pw}: ${strength(pw).bits}`);

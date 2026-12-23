@@ -79,11 +79,20 @@ function readsLikeAWord(letters) {
   return bits / (letters.length - 1) <= (letters.length > 8 ? LIKELY : LIKELY_SHORT);
 }
 
+const isWord = (low) => WORDS.has(low) || COMMON.has(low) || readsLikeAWord(low);
+
+/** Letters, digits, the rest; words written together with capitals (MyPassword) one by one, where that finds any. */
+const piecesOf = (pw) =>
+  (pw.match(/[a-z]+|\d+|[^a-z\d]+/gi) || []).flatMap((run) => {
+    const humps = run.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) || [];
+    return humps.length > 1 && humps.join('') === run && humps.some((h) => h.length > 4 && isWord(h.toLowerCase())) ? humps : [run];
+  });
+
 /** Bits a password takes when it is guessed piece by piece: words, years and numbers, what is between them; a piece that comes again takes one. */
 function byPieces(pw) {
   let bits = 0;
   const had = new Set();
-  for (const piece of pw.match(/[a-z]+|\d+|[^a-z\d]+/gi) || []) {
+  for (const piece of piecesOf(pw)) {
     const low = piece.toLowerCase();
     const full = effectiveLength(piece) * Math.log2(alphabet(piece));
     if (had.has(low) && (low.length > 2 || /[^a-z\d]/.test(low))) bits += 1;

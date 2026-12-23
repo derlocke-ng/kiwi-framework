@@ -86,7 +86,13 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     [
       { kinds: [KINDS.FEED_DIARY], authors: [id.pk], ...inSpaceOf(space) },
       ...(followed.length
-        ? [{ kinds: [KINDS.FEED_DIARY], authors: [...new Set(followed.map((a) => a[1]))].sort(), '#d': [...new Set(followed.map((a) => a.slice(2).join(':')))].sort() }]
+        ? [
+            {
+              kinds: [KINDS.FEED_DIARY],
+              authors: [...new Set(followed.map((a) => a[1]))].sort(),
+              '#d': [...new Set(followed.map((a) => a.slice(2).join(':')))].sort(),
+            },
+          ]
         : []),
     ],
     100,

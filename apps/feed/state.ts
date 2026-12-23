@@ -2,11 +2,11 @@
 // the entries (shared/social.js), the app's settings in the account; entries
 // and comments open as their keys arrive with useOpened (ui/useOpened.ts).
 import { createContext, useCallback, useContext } from 'react';
-import { fingerprint } from '../../shared/events.js';
 import { useIdentity, usePeople, useT, useTick } from '../../ui/hooks';
 
 export { useOpened } from '../../ui/useOpened';
 
+import { shownName } from '../../shared/names.js';
 import type { Social } from '../../shared/social.js';
 import type { FeedData } from './data/feed.js';
 
@@ -45,8 +45,7 @@ export function useNameOf(): (pk: string, written?: string) => string {
   const people = usePeople();
   return (pk: string, written = '') => {
     if (pk === me.pk) return me.alias ? `${me.alias} (${t('fd.you')})` : t('fd.you');
-    if (people?.isFriend(pk)) return people.nameOf(pk);
-    return written || fingerprint(pk);
+    return shownName(pk, written, people, me.alias);
   };
 }
 

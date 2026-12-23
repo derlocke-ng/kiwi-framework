@@ -7,6 +7,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { DirectMessages } from '../../../shared/chat.js';
 import { fingerprint } from '../../../shared/events.js';
 import { relTime } from '../../../shared/i18n.js';
+import { shownName } from '../../../shared/names.js';
 import { hintQuery } from '../../../shared/relaylists.js';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, useKiwi, usePeople, useT } from '../../../ui/hooks';
@@ -121,7 +122,7 @@ function Messages({ convs }: { convs: any[] }) {
   const identity = useIdentity();
   const [picking, setPicking] = useState(false);
   // the friend's name, else the name the other side signs their messages with, else the key's fingerprint
-  const name = (c: any) => people?.friends?.().find((f: any) => f.pk === c.conv)?.name || (c.from !== identity.pk && c.name) || fingerprint(c.conv);
+  const name = (c: any) => shownName(c.conv, c.from !== identity.pk ? c.name : '', people, identity.alias);
   const unread = (c: any) => c.from !== identity.pk && DirectMessages.timeOf(c) > dm.lastRead(c.conv);
   const pinned: string[] = groups?.pinned() || [];
   const sorted = pinnedFirst(convs, (c) => c.conv, pinned);
@@ -280,12 +281,12 @@ function GroupsTab({ convs }: { convs: any[] }) {
                     <span className="conv-preview">
                       {asking.length
                         ? asking.length === 1
-                          ? t('chat.group.asking', { name: asking[0].name || fingerprint(asking[0].pk) })
+                          ? t('chat.group.asking', { name: shownName(asking[0].pk, asking[0].name, people, identity.alias) })
                           : t('chat.group.askingMany', { n: asking.length })
                         : c
                           ? c.system
-                            ? preview(t, c, identity.pk, (pk) => c.name || fingerprint(pk))
-                            : `${c.from === identity.pk ? t('chat.you') : c.name || fingerprint(c.from)}: ${preview(t, c)}`
+                            ? preview(t, c, identity.pk, (pk) => shownName(pk, c.name, people, identity.alias))
+                            : `${c.from === identity.pk ? t('chat.you') : shownName(c.from, c.name, people, identity.alias)}: ${preview(t, c)}`
                           : t('chat.group.members', { n: groups.members(g.pub).length })}
                     </span>
                   </span>

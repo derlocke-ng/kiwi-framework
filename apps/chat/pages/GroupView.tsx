@@ -7,6 +7,7 @@
 import { type FormEvent, useRef, useState } from 'react';
 import { fingerprint } from '../../../shared/events.js';
 import { uploadFile } from '../../../shared/files.js';
+import { cleanName, shownName } from '../../../shared/names.js';
 import { BackLink } from '../../../ui/BackLink';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu, pickPeople } from '../../../ui/dialogs';
@@ -91,7 +92,7 @@ function Requests({ pub }: { pub: string }) {
         {requests.map((r: any) => (
           <li key={r.pk}>
             <span>
-              {t('chat.group.wantsIn', { name: r.name || fingerprint(r.pk) })} <code>{fingerprint(r.pk)}</code>
+              {t('chat.group.wantsIn', { name: cleanName(r.name) || fingerprint(r.pk) })} <code>{fingerprint(r.pk)}</code>
             </span>
             <button type="button" className="btn btn-sm btn-primary" data-admit={r.pk} onClick={() => groups.admit(pub, r.pk).catch(toastError)}>
               {t('chat.group.admit')}
@@ -139,7 +140,7 @@ export function GroupView({
   // let in by the host, and nothing heard of them yet: they hold the keys, so the host sees them and can take them out
   const awaited: any[] = isHost ? groups.awaited(pub) : [];
   const link = groups.inviteLink(pageUrl(), pub);
-  const nameOf = (pk: string) => [...members, ...awaited].find((m: any) => m.pk === pk)?.name || people?.nameOf?.(pk) || fingerprint(pk);
+  const nameOf = (pk: string) => shownName(pk, [...members, ...awaited].find((m: any) => m.pk === pk)?.name || '', people, identity.alias);
   const inviteFriends = async () => {
     const pks: string[] = await pickPeople(people, { base: kiwi.base });
     if (!pks.length) return;
@@ -266,7 +267,7 @@ export function GroupView({
             {members.map((m: any, i: number) => (
               <span key={m.pk} className="member">
                 {i ? ', ' : ''}
-                {m.name || fingerprint(m.pk)}
+                {m.me ? m.name || fingerprint(m.pk) : nameOf(m.pk)}
                 {isHost && !m.me ? (
                   <button
                     type="button"

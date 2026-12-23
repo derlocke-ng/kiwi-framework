@@ -142,3 +142,57 @@ test('an account password is held to what offline guessing would take: common on
   const made = await createAccount(r, 'ada_lovelace', 'river-candle-orbit-velvet', sk);
   await assert.rejects(changePassword(r, { skHex: sk, username: 'ada_lovelace', newPassword: 'password1234', old: { lookupPk: made.lookupPk, version: 2 } }), (err) => err.code === 'account.error.passwordWeak');
 });
+
+test('more decoys at an account’s address than a relay hands over at once: the signpost says whose entry it is; an account from before it is found further back', async () => {
+  const { KINDS, sign } = await import('../../shared/events.js');
+  const CAP = 500; // what a relay gives for a filter that names no limit, or more than it allows
+  const flooded = (withSignpost) => {
+    const r = relay();
+    const all = (f) => [...r.events.values()].filter((e) => matchFilters([f], e)).sort((a, b) => b.created_at - a.created_at);
+    r.asked = 0;
+    r.pool = {
+      online: true,
+      openUrls: () => ['wss://one'],
+      fetch: async (filters, { until = null } = {}) => {
+        const found = [];
+        for (const f of filters) for (const e of all(f).slice(0, CAP)) {
+          found.push(e);
+          if (until && (await until([...found]))) return found;
+        }
+        return found;
+      },
+      fetchFrom: async (_url, filters) => {
+        r.asked++;
+        return filters.flatMap((f) => all(f).filter((e) => e.created_at <= (f.until ?? Number.POSITIVE_INFINITY)).slice(0, Math.min(f.limit || CAP, CAP)));
+      },
+    };
+    r.flood = async (n) => {
+      const entry = [...r.events.values()].find((e) => e.kind === KINDS.ACCOUNT && e.pubkey === pk && e.content);
+      const d = entry.tags.find((t) => t[0] === 'd')[1];
+      if (!withSignpost) for (const [id, e] of r.events) if (e.pubkey === d) r.events.delete(id);
+      for (let i = 0; i < n; i++) {
+        const ev = sign({ kind: KINDS.ACCOUNT, created_at: entry.created_at + 60 + i, tags: [['d', d], ['v', '2']], content: entry.content }, bytesToHex(generateSecretKey()));
+        r.events.set(ev.id, ev);
+      }
+    };
+    return r;
+  };
+  const pass = 'copper-lantern-orbit-velvet';
+  const a = flooded(true);
+  await createAccount(a, 'ada_grows', pass, sk);
+  await a.flood(700);
+  const found = await login(a.pool, 'ada_grows', pass);
+  assert.equal(found.sk, sk);
+  assert.equal(found.signpost, true);
+  assert.equal(a.asked, 0, 'nothing had to be read back');
+  await assert.rejects(login(a.pool, 'ada_grows', 'another-river-candle-orbit'), /Wrong username or password/);
+  const b = flooded(false);
+  await createAccount(b, 'ada_grows', pass, sk);
+  await b.flood(700);
+  const old = await login(b.pool, 'ada_grows', pass);
+  assert.equal(old.sk, sk, 'found on the second page');
+  assert.equal(old.signpost, false, 'the sign-in puts one up now');
+  // a signpost says nothing in the clear: whose account it is stays between the entry and its password
+  const post = [...a.events.values()].find((e) => e.kind === KINDS.ACCOUNT && e.tags.some((t) => t[0] === 'd' && t[1] === 'who'));
+  assert.ok(post && !JSON.stringify(post).includes(pk));
+});

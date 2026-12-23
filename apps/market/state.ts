@@ -3,8 +3,8 @@
 // hooks that list and open listings.
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
 import { countryName } from '../../shared/countries.js';
-import { fingerprint } from '../../shared/events.js';
 import { currentLanguage } from '../../shared/i18n.js';
+import { shownName } from '../../shared/names.js';
 import type { Sellers } from '../../shared/sellers.js';
 import type { Social } from '../../shared/social.js';
 import { isModerator } from '../../shared/spaces.js';
@@ -87,8 +87,7 @@ export function useNameOf(): (pk: string, written?: string) => string {
   const people = usePeople();
   return (pk: string, written = '') => {
     if (pk === me.pk) return me.alias ? `${me.alias} (${t('mk.you')})` : t('mk.you');
-    if (people?.isFriend(pk)) return people.nameOf(pk);
-    return written || fingerprint(pk);
+    return shownName(pk, written, people, me.alias);
   };
 }
 

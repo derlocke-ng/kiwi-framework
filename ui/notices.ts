@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { appById, mountsOf } from '../shared/apps.js';
 import { fingerprint } from '../shared/events.js';
 import { t } from '../shared/i18n.js';
+import { shownName } from '../shared/names.js';
 import { store } from '../shared/util.js';
 import { useGroups, useKiwi, useMessages, usePeople } from './hooks';
 import { chatMount, notifyBrowser } from './notify';
@@ -35,7 +36,7 @@ export function usePeopleNotices(): void {
       const href = g
         ? `${base}${chat.id}/#/group/${m.conv}/${g.host}/${g.invite || '-'}/${encodeURIComponent(m.groupName || g.name || '')}?m=${m.id}`
         : `${base}${chat.id}/#/groups`;
-      const title = t('notify.groupMessage', { name: m.name || fingerprint(m.from), group: m.groupName || g?.name || '' });
+      const title = t('notify.groupMessage', { name: shownName(m.from, m.name, people, kiwi.identity().alias), group: m.groupName || g?.name || '' });
       toast(title, 'info', 8000, { label: t('people.open'), href });
       notifyBrowser({ title, body: (m.file ? t('files.preview', { name: m.file.name }) : m.text).slice(0, 120), url: href, tag: `group-${m.conv}`, icon });
     });
@@ -64,7 +65,7 @@ export function usePeopleNotices(): void {
       offGone();
       offInvite();
     };
-  }, [groups, messages, people, base, current, icon]);
+  }, [groups, messages, people, base, current, icon, kiwi]);
   // a call while this page is open, on any page but the chat's own (it rings there itself): a friend's, or in a group
   useEffect(() => {
     const chat = chatMount();
@@ -93,8 +94,7 @@ export function usePeopleNotices(): void {
     return messages.onMessage((m: any) => {
       if (current === chat.id && messages.active === m.conv) return;
       // the friend's name as we know them, else the name they signed the message with (a friend who asked before names travelled, or no friend yet)
-      const known = people?.friends?.().find((f: any) => f.pk === m.from)?.name;
-      const name = known || m.name || fingerprint(m.from);
+      const name = shownName(m.from, m.name, people, kiwi.identity().alias);
       const href = `${base}${chat.id}/#/dm/${m.conv}`;
       toast(t('notify.message', { name }), 'info', 8000, { label: t('people.open'), href });
       notifyBrowser({
@@ -105,7 +105,7 @@ export function usePeopleNotices(): void {
         icon,
       });
     });
-  }, [messages, people, base, current, icon]);
+  }, [messages, people, base, current, icon, kiwi]);
   useEffect(() => {
     if (!people) return;
     // A tick later: an app takes its own shares (people.onShare) in effects of the same render.
@@ -126,7 +126,7 @@ export function usePeopleNotices(): void {
         const key = `req:${r.pk}:${r.at}`;
         if (done.has(key)) continue;
         fresh.push(key);
-        const name = r.name || fingerprint(r.pk);
+        const name = shownName(r.pk, r.name, people, kiwi.identity().alias);
         toast(t('people.requestNotice', { name }), 'info', 10000, {
           label: t('hub.settings'),
           href: `${base}settings.html#people`,
@@ -157,7 +157,7 @@ export function usePeopleNotices(): void {
       fresh.push(key);
       const g = groups.entry(r.pub);
       const href = `${base}${chat.id}/#/group/${r.pub}/${g?.host || ''}/${g?.invite || '-'}/${encodeURIComponent(r.group || '')}`;
-      const title = t('notify.groupKnock', { name: r.name || fingerprint(r.pk), group: r.group || t('notify.aGroup') });
+      const title = t('notify.groupKnock', { name: shownName(r.pk, r.name, people, kiwi.identity().alias), group: r.group || t('notify.aGroup') });
       toast(title, 'info', 15000, { label: t('people.open'), href });
       notifyBrowser({ title, url: href, tag: `knock-${r.pub}-${r.pk}`, icon });
     }

@@ -13,6 +13,7 @@ import { DirectMessages, TEXT } from '../../../shared/chat.js';
 import { QUICK, TIMERS } from '../../../shared/chatlog.js';
 import { now } from '../../../shared/events.js';
 import { isoTime, relTime } from '../../../shared/i18n.js';
+import { shownName } from '../../../shared/names.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog } from '../../../ui/dialogs';
 import { useIdentity, usePeople, useT } from '../../../ui/hooks';
@@ -545,7 +546,7 @@ export function Thread({
               className={`msg ${m.from === me ? 'mine' : 'theirs'}${m.deleted ? ' deleted' : ''}${lit === m.id ? ' lit' : ''}${m.reactions?.length ? ' reacted' : ''}`}
               onClick={(e) => open(e, m)}
             >
-              {group && m.from !== me ? <b className="nick">{m.name || api.nameOf(m.from)}</b> : null}
+              {group && m.from !== me ? <b className="nick">{shownName(m.from, m.name, people, identity.alias)}</b> : null}
               {m.reply ? (
                 <button type="button" className="quote" data-quote={m.reply} onClick={() => setWant(m.reply)}>
                   <b>{m.replyTo ? nameIn(m.replyTo.from) : ''}</b>
