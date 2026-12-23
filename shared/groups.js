@@ -1664,7 +1664,8 @@ export class Groups {
     const last = (g.keys || []).findIndex((k) => kidOf(k) === kid);
     const owe = Number(g.owe?.[idOf(pk)]) || 0;
     const owed = last < 0 ? owe : Math.max(await this.wasIn(g, pk, last), Math.min(last, owe));
-    await this.sendKeys(pk, g, { owed });
+    const moved = this.isIn(g.pub, pk); // (the keys of a move, no invitation: they may be leaving at this moment)
+    await this.sendKeys(pk, g, { owed, moved });
     if (!(owed < last)) return;
     // a device that has just signed in does not have what was said at those addresses yet: looked at again when it has.
     // It goes back one address after the other, each time a moment after it has read the host's word there (lookBackSoon)
@@ -1675,7 +1676,7 @@ export class Groups {
       await new Promise((r) => setTimeout(r, LOOK_BACK_AFTER));
     }
     const n = await this.wasIn(g, pk, last);
-    if (n > owed && this.entry(g.pub)?.k === g.k) await this.sendKeys(pk, g, { owed: n });
+    if (n > owed && this.entry(g.pub)?.k === g.k) await this.sendKeys(pk, g, { owed: n, moved });
   }
 
   /**
@@ -2533,9 +2534,11 @@ export class Groups {
     // the key's number: one more than the last (a group from before 0.34.2 starts counting at the keys it has kept)
     const kn = Math.max(Number(g.kn) || 0, (g.keys || []).length + 1) + 1;
     const members = this.members(pub);
-    // people let in who have not come yet get the new keys too, once: those they were sent open an address nobody
-    // reads. Who has not come by the move after that asks again; nobody holds the keys unseen for good
-    const awaited = (g.let || []).filter((pk) => !this.hasGone(g, st, pk) && !g.barred?.[idOf(pk)] && !(g.letOld || []).includes(pk) && !members.some((m) => m.pk === pk));
+    // people let in who have not come yet get the new keys too: those they were sent open an address nobody reads. For
+    // a day (two people may leave within a minute), and once in any case: who has not come by then asks again, and
+    // nobody holds the keys unseen for good
+    const tooLong = (pk) => (g.letOld || []).includes(pk) && (Number(g.letAt?.[idOf(pk)]) || 0) < now() - DAY;
+    const awaited = (g.let || []).filter((pk) => !this.hasGone(g, st, pk) && !g.barred?.[idOf(pk)] && !tooLong(pk) && !members.some((m) => m.pk === pk));
     const there = { ...g, at, w, k };
     // the newest, and in any case its words on earlier moves: without them nobody could go further back than here
     const words = good.filter((id) => st.words.has(id));

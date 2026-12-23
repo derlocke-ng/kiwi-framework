@@ -317,7 +317,7 @@ test('put out by mistake and invited again while their phone was off: the invita
   X.net.db.put = put;
   const wrap = ([ev]) => (ev.kind === KINDS.GIFT_WRAP ? 1 : 0);
   for (const [ev, a] of late.sort((p, q) => wrap(p) - wrap(q))) await put(ev, ...a); // the removal first, then the invitation
-  await until(() => X.groups.invites().some((i) => i.pub === pub) || X.groups.entry(pub), 'the invitation counts', 9000);
+  await until(() => X.groups.invites().some((i) => i.pub === pub) || at(X, pub) === at(A, pub), 'the invitation counts', 9000);
   if (X.groups.invites().length) await X.groups.acceptInvite(X.groups.invites()[0].id);
   await until(() => together(pub, A, C, X) && names(C, pub) === 'Ada, Cy, Xan', 'Xan is in again', 9000);
   stop(A, C, X);
@@ -877,4 +877,40 @@ test('an open door and a crowd: the keys are owed to no more people than are wai
   await tick(500);
   assert.equal(A.groups.entry(pub).due.length, 50);
   A.stop();
+});
+
+test('invited, and the group moves twice before they say yes: they are in with that yes', async () => {
+  const r = relay();
+  const A = await device(r, host('Ada'));
+  const [C, X, Y, V] = [await device(r, person('Cy')), await device(r, person('Xan')), await device(r, person('Yve')), await device(r, person('Vi'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, X, Y]) await letIn(A, d, pub);
+  await A.groups.invite(pub, [V.id.pk]);
+  await until(() => V.groups.invites().length === 1, 'invited');
+  for (const d of [X, Y]) {
+    const was = at(A, pub);
+    await A.groups.kick(pub, d.id.pk);
+    await until(() => at(A, pub) !== was && together(pub, A, C) && !A.groups.entry(pub).was, 'moved', 15000);
+  }
+  await V.groups.acceptInvite(V.groups.invites()[0].id);
+  await until(() => names(A, pub) === 'Ada, Cy, Vi' && together(pub, A, C, V), 'Vi is in, where the others are', 9000);
+  assert.deepEqual(A.groups.allRequests(), [], 'and not at the door');
+  stop(A, C, X, Y, V);
+});
+
+test('somebody asks for the keys and leaves in the same moment: the answer is no invitation to the group they left', async () => {
+  const r = relay();
+  const A = await device(r, host('Ada'));
+  const [C, V] = [await device(r, person('Cy')), await device(r, person('Vi'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, V]) await letIn(A, d, pub);
+  const send = A.dm.sendRumor.bind(A.dm);
+  A.dm.sendRumor = async (...a) => (await tick(600), send(...a)); // the look for Vi’s key takes a moment
+  await V.dm.sendRumor(A.id.pk, KINDS.GROUP_KNOCK, { pub, ask: 1, kid: keyId(hexToBytes(V.groups.entry(pub).k)), name: 'Vi' });
+  await tick(300);
+  await V.groups.leave(pub);
+  await tick(2500);
+  assert.deepEqual(V.groups.invites(), []);
+  await until(() => names(A, pub) === 'Ada, Cy' && names(C, pub) === 'Ada, Cy', 'and the group goes on without them', 9000);
+  stop(A, C, V);
 });

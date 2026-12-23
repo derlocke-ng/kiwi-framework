@@ -514,7 +514,14 @@ test('someone let in who never says so is shown to the host, and is not handed k
     await until(() => at(A, pub) !== before && together(pub, A, C), 'moved');
     await tick(300);
   }
-  assert.equal(keys.includes(A.groups.entry(pub).k), false, 'after two moves Xan holds nothing that opens the group');
+  await until(() => keys.includes(A.groups.entry(pub).k), 'two people leave within a minute: Xan is still handed the keys');
+  await A.groups.update(pub, { letAt: { [X.id.pk.slice(0, 16)]: now() - 90_000 } }); // a day later
+  const before = at(A, pub);
+  await C.groups.leave(pub);
+  await until(() => at(A, pub) !== before && !A.groups.entry(pub).was, 'moved once more');
+  await tick(300);
+  assert.equal(keys.includes(A.groups.entry(pub).k), false, 'Xan holds nothing that opens the group');
+  assert.deepEqual(A.groups.awaited(pub), []);
   stop(A, C, D, E, X);
 });
 
