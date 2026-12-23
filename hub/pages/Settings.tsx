@@ -1,7 +1,7 @@
 // The site's settings. Each card is its own component; they share nothing
 // but the runtime, so a fork can drop or reorder cards without touching the rest.
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { adoptIdentity, decodeKey, forgetIdentity, npub, pubkeyOf } from '../../shared/account.js';
+import { adoptIdentity, decodeKey, npub, pubkeyOf } from '../../shared/account.js';
 import { hasPublicArea, MOUNTS, mountById } from '../../shared/apps.js';
 import { decryptBackup, encryptBackup } from '../../shared/backup.js';
 import { normalizeServer, probe } from '../../shared/blossom.js';
@@ -1014,13 +1014,10 @@ function BlockedCard() {
 }
 
 function DeviceWipeCard() {
-  const { net } = useKiwi();
+  const kiwi = useKiwi();
   const t = useT();
   const wipe = () => {
-    if (!confirm(t('settings.wipeConfirm'))) return;
-    forgetIdentity();
-    for (const key of Object.keys(localStorage)) if (/^(wjs\.(identity|carried|settings)|loadout\.)/.test(key)) localStorage.removeItem(key);
-    net.db.clear().finally(() => location.replace('./'));
+    if (confirm(t('settings.wipeConfirm'))) kiwi.wipe().finally(() => location.replace('./'));
   };
   return (
     <Card id="thisDevice" icon="log-out" title={t('account.device')} className="card-danger">

@@ -124,6 +124,7 @@ export class DirectMessages {
   }
 
   stop() {
+    this.stopped = true;
     this.sub?.close();
     this.offStore?.();
     this.offChat?.();
@@ -152,7 +153,7 @@ export class DirectMessages {
   }
 
   async handle(ev, network = null) {
-    if (this.seen.has(ev.id) || this.busy.has(ev.id)) return;
+    if (this.stopped || this.seen.has(ev.id) || this.busy.has(ev.id)) return;
     let rumor;
     let sealed = false; // it came in a post-quantum envelope
     let signed = null; // the envelope's signature: true, it is the sender's; false, none where one was due; null, nothing to check
@@ -314,10 +315,11 @@ export class DirectMessages {
     return this.pq ? this.pq.wrap(rumor, toPk, { expires }) : wrapRumor(rumor, this.sk, toPk, null, { expires });
   }
 
+  /** Read: not again on this device's next pages. Never written by a page that has moved on to another person: what it had read may be gone from the store (a wiped device), and would never be read again. */
   markSeen(id) {
     this.seen.add(id);
     if (this.seen.size > SEEN_MAX) this.seen = new Set([...this.seen].slice(-SEEN_MAX / 2));
-    store.set(this.seenKey, [...this.seen]);
+    if (!this.stopped) store.set(this.seenKey, [...this.seen]);
   }
 
   /**
