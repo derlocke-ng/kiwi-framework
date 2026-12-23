@@ -20,7 +20,7 @@ import { useBlocks, useHidden, useIdentity, useKiwi, useSpace, useT, useTrusts }
 import { goBack } from '../../../ui/route';
 import { spaceLinkQuery } from '../../../ui/spaces';
 import { copyText, toast } from '../../../ui/toast';
-import { useEvents } from '../../../ui/useEvents';
+import { useEvents, useFilled } from '../../../ui/useEvents';
 import { Collection } from '../../../ui/widgets/Collection';
 import { Guard } from '../../../ui/widgets/Guard';
 import { ImageUpload } from '../../../ui/widgets/ImageUpload';
@@ -42,29 +42,73 @@ interface DiaryIndex {
   /** A diary by its writer and d, when this device can read it. */
   get: (pubkey: string, d: string) => any | null;
   loading: boolean;
+  hasMore: boolean;
+  loadMore: () => void;
 }
 
-const DiaryContext = createContext<DiaryIndex>({ list: [], get: () => null, loading: true });
+const DiaryContext = createContext<DiaryIndex>({ list: [], get: () => null, loading: true, hasMore: false, loadMore: () => {} });
 
-/** Every diary of this feed that this device can read, newest added to first; their marks followed. */
-export function DiaryProvider({ children }: { children: ReactNode }) {
+const byLast = (a: any, b: any) => b.last - a.last;
+
+/** Diaries from `filters`, opened: the unreadable and deleted left out, the one last added to first; their marks followed. */
+function useDiaryEvents(filters: Record<string, unknown>[], pageSize: number) {
   const { data, social } = useFeed();
-  const space = useSpace();
-  const filters = useMemo(() => [{ kinds: [KINDS.FEED_DIARY], ...(space ? { '#a': [space.address] } : {}) }], [space]);
-  const feed = useEvents({ filters, pageSize: 200, accept: (ev) => data.inSpace(ev) });
+  const feed = useEvents({ filters, pageSize, accept: (ev) => data.inSpace(ev) });
   const opened = useOpened(feed.events, (ev) => data.openEntry(ev));
-  const value = useMemo(() => {
-    const list = feed.events
-      .map((ev) => opened.get(ev.id))
-      .filter((x: any) => x && !x.deleted)
-      .sort((a: any, b: any) => b.last - a.last);
-    const byKey = new Map(list.map((x: any) => [`${x.pubkey}:${x.d}`, x]));
-    return { list, get: (pubkey: string, d: string) => byKey.get(`${pubkey}:${d}`) || null, loading: feed.loading };
-  }, [feed.events, opened, feed.loading]);
+  const list: any[] = useMemo(
+    () =>
+      feed.events
+        .map((ev) => opened.get(ev.id))
+        .filter((x: any) => x && !x.deleted)
+        .sort(byLast),
+    [feed.events, opened],
+  );
   useEffect(() => {
-    social.watch(value.list.map((x: any) => x.address));
-  }, [value.list, social]);
+    social.watch(list.map((x: any) => x.address));
+  }, [list, social]);
+  const opening = feed.events.some((ev) => !opened.has(ev.id));
+  return { ...useFilled(feed, list.length, opening, pageSize), list };
+}
+
+const inSpaceOf = (space: any) => (space ? { '#a': [space.address] } : {});
+
+/**
+ * Every diary of this feed that this device can read, the one last added to first. My own and those I follow are asked
+ * for by themselves: a few hundred diaries by anyone else must not push them out of the list.
+ */
+export function DiaryProvider({ children }: { children: ReactNode }) {
+  const id = useIdentity();
+  const prefs = usePrefs();
+  const space = useSpace();
+  const all = useDiaryEvents([{ kinds: [KINDS.FEED_DIARY], ...inSpaceOf(space) }], 100);
+  const followed = ((prefs.get(FOLLOWED, []) || []) as string[]).map((a) => a.split(':')).filter((a) => a.length >= 3 && /^[0-9a-f]{64}$/.test(a[1]));
+  const known = useDiaryEvents(
+    [
+      { kinds: [KINDS.FEED_DIARY], authors: [id.pk], ...inSpaceOf(space) },
+      ...(followed.length
+        ? [{ kinds: [KINDS.FEED_DIARY], authors: [...new Set(followed.map((a) => a[1]))].sort(), '#d': [...new Set(followed.map((a) => a.slice(2).join(':')))].sort() }]
+        : []),
+    ],
+    100,
+  );
+  const value = useMemo(() => {
+    const byKey = new Map<string, any>();
+    for (const x of [...known.list, ...all.list]) if (!byKey.has(`${x.pubkey}:${x.d}`)) byKey.set(`${x.pubkey}:${x.d}`, x);
+    return {
+      list: [...byKey.values()].sort(byLast),
+      get: (pubkey: string, d: string) => byKey.get(`${pubkey}:${d}`) || null,
+      loading: all.loading || known.loading,
+      hasMore: all.hasMore,
+      loadMore: all.loadMore,
+    };
+  }, [all.list, known.list, all.loading, known.loading, all.hasMore, all.loadMore]);
   return <DiaryContext.Provider value={value}>{children}</DiaryContext.Provider>;
+}
+
+/** One person's diaries, or the one of theirs with this d. */
+export function useDiariesOf(pk: string, d: string | null = null) {
+  const space = useSpace();
+  return useDiaryEvents([{ kinds: [KINDS.FEED_DIARY], authors: [pk], ...(d === null ? inSpaceOf(space) : { '#d': [d] }) }], d === null ? 50 : 1);
 }
 
 export const useDiaries = () => useContext(DiaryContext);
@@ -135,7 +179,7 @@ export function DiaryCard({ diary }: { diary: any }) {
 export function DiaryList({ query = '' }: { query?: string }) {
   const t = useT();
   const prefs = usePrefs();
-  const { list, loading } = useDiaries();
+  const { list, loading, hasMore, loadMore } = useDiaries();
   const followed: string[] = prefs.get(FOLLOWED, []) || [];
   const q = query.trim().toLowerCase();
   const items = q ? list.filter((x: any) => `${x.title} ${x.about} ${x.name}`.toLowerCase().includes(q)) : list;
@@ -154,6 +198,13 @@ export function DiaryList({ query = '' }: { query?: string }) {
         compare={(a: any, b: any) => b.last - a.last}
         empty={<p className="empty">{loading ? t('common.loading') : q ? t('fd.diaries.noMatch') : t('fd.diaries.empty')}</p>}
       />
+      {hasMore ? (
+        <div className="feed-more">
+          <button type="button" className="btn btn-sm" data-act="more" disabled={loading} onClick={loadMore}>
+            {loading ? t('common.loading') : t('feed.loadMore')}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -276,17 +327,15 @@ export function DiaryPage({ pk, d }: { pk: string; d: string }) {
   const blocks = useBlocks();
   const nameOf = useNameOf();
   const audienceLabel = useAudienceLabel();
-  const { get, loading } = useDiaries();
-  const diary = get(pk, d);
+  // asked for by itself: it may be older than what the list of diaries has reached
+  const { list: found, loading } = useDiariesOf(pk, d);
+  const diary = found[0] || null;
   const [editing, setEditing] = useState(false);
   const [composing, setComposing] = useState<{ existing: any } | null>(null);
   const [reporting, setReporting] = useState(false);
   const [open, setOpen] = useState(false);
-  const list = useEntries([{ kinds: [KINDS.FEED_ENTRY], authors: [pk], ...(space ? { '#a': [space.address] } : {}) }]);
   // a diary is read from its beginning: every page of its writer's entries is asked for, not only the newest
-  useEffect(() => {
-    if (list.hasMore && !list.loading) list.loadMore();
-  }, [list.hasMore, list.loading, list.loadMore]);
+  const list = useEntries([{ kinds: [KINDS.FEED_ENTRY], authors: [pk], ...(space ? { '#a': [space.address] } : {}) }], undefined, { pageSize: 500 });
   const shown = useShown(diary || { pubkey: pk, address: `${KINDS.FEED_DIARY}:${pk}:${d}` });
   if (!diary)
     return (

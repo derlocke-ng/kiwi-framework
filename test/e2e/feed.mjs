@@ -660,8 +660,8 @@ export async function feedSuite(env, { app, settings, space, moderator = null, t
     assert.match(await E.textContent('#returnNote'), /asks for an account/);
     await E.check('input[name=authTab][value=create]', { force: true });
     await E.fill('#authForm [name=alias]', `club${Date.now().toString(36)}`);
-    await E.fill('#authForm [name=pass]', 'a long enough password');
-    await E.fill('#authForm [name=pass2]', 'a long enough password');
+    await E.fill('#authForm [name=pass]', 'river candle orbit velvet');
+    await E.fill('#authForm [name=pass2]', 'river candle orbit velvet');
     await E.click('#authBtn');
     await until(async () => E.url().startsWith(club), 'back on the mount after registering', 90000);
     await E.waitForSelector('#newEntry', { timeout: 20000 });

@@ -9,7 +9,7 @@ import type { Sellers } from '../../shared/sellers.js';
 import type { Social } from '../../shared/social.js';
 import { isModerator } from '../../shared/spaces.js';
 import { useIdentity, usePeople, useSpace, useT, useTick } from '../../ui/hooks';
-import { useEvents } from '../../ui/useEvents';
+import { useEvents, useFilled } from '../../ui/useEvents';
 import { useOpened } from '../../ui/useOpened';
 import type { MarketData } from './data/market.js';
 
@@ -75,7 +75,9 @@ export function useListings(filters: Record<string, unknown>[], pageSize = 24) {
   useEffect(() => {
     social.watch(listings.map((l: any) => l.address));
   }, [listings, social]);
-  return { ...list, listings, opening: list.events.some((ev) => !opened.has(ev.id)) };
+  // (whether a seller may sell is asked for while the listings are drawn: until that is known the page is not short of them)
+  const opening = list.events.some((ev) => !opened.has(ev.id) || sellers.looking(ev.pubkey));
+  return { ...list, ...useFilled(list, listings.length, opening, pageSize), listings, opening };
 }
 
 /** What to call a seller: me, a friend by the name they gave, else the name they wrote, else their key. */

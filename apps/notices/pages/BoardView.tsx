@@ -411,7 +411,7 @@ export function BoardView({
       for (const tf of tags) if (!p.data.tags.some((x: string) => x.toLowerCase() === tf)) return false;
       return true;
     })
-    .sort((a: Post, b: Post) => (a.collapsed ? 1 : 0) - (b.collapsed ? 1 : 0) || b.score - a.score || b.created_at - a.created_at);
+    .sort((a: Post, b: Post) => (a.collapsed ? 1 : 0) - (b.collapsed ? 1 : 0) || b.weight - a.weight || b.created_at - a.created_at);
   const tagCounts = new Map<string, number>();
   for (const p of all) for (const x of p.data.tags) tagCounts.set(x.toLowerCase(), (tagCounts.get(x.toLowerCase()) || 0) + 1);
   const topTags = [...tagCounts].sort((a, b) => b[1] - a[1]).slice(0, 14);

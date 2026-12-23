@@ -82,8 +82,8 @@ await run(
     await D.waitForSelector('#authForm');
     await D.check('input[name=authTab][value=create]', { force: true });
     await D.fill('#authForm [name=alias]', 'dan_members');
-    await D.fill('#authForm [name=pass]', 'a long enough password');
-    await D.fill('#authForm [name=pass2]', 'a long enough password');
+    await D.fill('#authForm [name=pass]', 'river candle orbit velvet');
+    await D.fill('#authForm [name=pass2]', 'river candle orbit velvet');
     await D.click('#authBtn');
     await until(async () => (await D.textContent('#accountBody')).includes('dan_members'), 'the account is created', 60000);
     const entry = relay.store.query([{ kinds: [30790], authors: [dan.pk] }])[0];
@@ -103,7 +103,7 @@ await run(
     await until(() => relay.authedAs(deviceKey), 'the device key proven on its connection', 15000);
     await E.check('input[name=authTab][value=signin]', { force: true });
     await E.fill('#authForm [name=alias]', 'dan_members');
-    await E.fill('#authForm [name=pass]', 'a long enough password');
+    await E.fill('#authForm [name=pass]', 'river candle orbit velvet');
     await E.click('#authBtn');
     await until(async () => (await E.textContent('#accountBody')).includes('dan_members'), 'signed in', 60000);
     // on the same page, without a new one: the account's language goes to the relay as the member's

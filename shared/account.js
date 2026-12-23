@@ -6,9 +6,10 @@
 //   content = your key encrypted with the wrapping key, on your relays.
 //
 // Only someone who knows username AND password can compute the lookup key, so
-// nobody can find, spam or overwrite your account event. Login is one request
-// for one event. Names need not be unique: a different password is a
-// different lookup key. Because your key authors the event, your key can also
+// nobody can overwrite your account event. (It can be found, by your npub, and
+// anyone may put events of their own at its address: a signpost signed by the
+// lookup key says which one is yours, buildSignpost.) Names need not be
+// unique: a different password is a different lookup key. Because your key authors the event, your key can also
 // retire it: a password change publishes the entry for the new password and
 // an empty one at the old address (newest wins), with a deletion for good
 // measure, so the old password stops opening the account on every relay that
@@ -31,11 +32,13 @@
 
 import { generateSecretKey, getPublicKey, nip19, nip49, scryptAsync, sha256, hexToBytes, bytesToHex } from './nostr.mjs';
 import { KINDS, dTag, makeAddressable, now, open, seal, sign, stamp, deriveKey, isHex64 } from './events.js';
+import { FULL, readBack } from './paging.js';
 import { minePow } from './pow.js';
 import { store, timeout, fail } from './util.js';
 
 export const ID_KEY = 'wjs.identity';
 const LEGACY_D = 'account'; // the first form's d tag: authored by the lookup key
+const DECOY_PAGES = 20; // of 500 entries at an account's address, that a sign-in reads back on a relay to find the one that opens
 const SCRYPT = { N: 2 ** 16, r: 8, p: 1, dkLen: 64 }; // ~1 s on a phone, 64 MB
 const te = new TextEncoder();
 
@@ -246,11 +249,41 @@ export async function buildLegacyAccountEvent({ name, lookupSk, wrapKey }, skHex
 /** 1: the first form (d = 'account', the lookup key as author); 2: today's (d = the lookup pubkey, the user's key as author). */
 export const accountVersion = (event) => (dTag(event) === LEGACY_D ? 1 : 2);
 
-/** Where an account for this lookup key may live: today's address, and the first form's. */
+/** Where an account for this lookup key may live: today's address, and what the lookup key itself has written (the first form, the signpost). */
 export const accountFilters = (lookupPk) => [
   { kinds: [KINDS.ACCOUNT], '#d': [lookupPk] },
-  { kinds: [KINDS.ACCOUNT], authors: [lookupPk], '#d': [LEGACY_D] },
+  { kinds: [KINDS.ACCOUNT], authors: [lookupPk] },
 ];
+
+const SIGNPOST_D = 'who';
+
+/**
+ * Whose the entry at a lookup key's address is, said by the lookup key, which only the password gives (0.38.3). The
+ * address is a public tag that anyone may write under: thousands of entries by keys made for it pushed the real one out
+ * of what relays hand over, and the right password looked wrong. With this the entry is asked for by its author.
+ */
+export async function buildSignpost({ lookupSk, wrapKey }, pk) {
+  return makeAddressable(KINDS.ACCOUNT, SIGNPOST_D, await seal(wrapKey, { v: 2, pk }), lookupSk, [['v', '2']]);
+}
+
+/** Put it up beside an account's entry. The entry is what counts: a relay that does not take this one is no failure. */
+export async function putSignpost({ sync }, lookup, skHex) {
+  try {
+    await sync.publish(await buildSignpost(lookup, getPublicKey(hexToBytes(skHex))));
+  } catch {
+    /* the next sign-in tries again */
+  }
+}
+
+/** The account a signpost names, or null when it is none of ours. */
+async function readSignpost(events, { lookupPk, wrapKey }) {
+  for (const ev of events) {
+    if (ev.pubkey !== lookupPk || dTag(ev) !== SIGNPOST_D || !ev.content) continue;
+    const data = await open(wrapKey, ev.content, { max: 4096 }).catch(() => null);
+    if (isHex64(data?.pk)) return data.pk;
+  }
+  return null;
+}
 
 /**
  * @returns {Promise<{sk: string, alias: string, version: 1|2, root: string|null}|null>} null when the event is not
@@ -274,7 +307,9 @@ export async function openAccountEvent(event, wrapKey) {
  * The account a lookup key opens, from the relays: the newest entry that opens, in either form. Anyone can put an
  * entry at this address under a key of their own, newer and quicker than the real one: the lookup stops early only
  * on an entry that opens (with the key it holds as its author), never on one that merely has content. Until 0.34.3
- * such a decoy made the right password look wrong.
+ * such a decoy made the right password look wrong. Where there are more of them than a relay hands over at once, the
+ * signpost says whose entry is ours, and for an account that has none yet the relays are read further back (0.38.3).
+ * `signpost`: there is one.
  */
 async function findAccount(pool, lookup, { ms = 8000 } = {}) {
   const opened = new Map(); // event id -> what it opens to (a promise), each tried once
@@ -286,12 +321,36 @@ async function findAccount(pool, lookup, { ms = 8000 } = {}) {
     for (const e of found) if (e.content && (await tryOpen(e))) return true;
     return false;
   };
+  const newest = async (events) => {
+    for (const ev of [...events].sort((a, b) => b.created_at - a.created_at)) {
+      const data = await tryOpen(ev);
+      if (data) return { ...data, pk: getPublicKey(hexToBytes(data.sk)), event: ev, signpost: Boolean(await readSignpost(events, lookup)) };
+    }
+    return null;
+  };
   const events = await pool.fetch(accountFilters(lookup.lookupPk), { ms, until: opens });
-  for (const ev of events.sort((a, b) => b.created_at - a.created_at)) {
-    const data = await tryOpen(ev);
-    if (data) return { ...data, pk: getPublicKey(hexToBytes(data.sk)), event: ev };
+  const found = await newest(events);
+  if (found) return found;
+  const pk = await readSignpost(events, lookup);
+  if (pk) {
+    const named = await newest(await pool.fetch([{ kinds: [KINDS.ACCOUNT], authors: [pk], '#d': [lookup.lookupPk] }], { ms, until: opens }));
+    if (named) return { ...named, signpost: true };
   }
-  return null;
+  if (events.length < FULL || !pool.fetchFrom) return null;
+  let deep = null;
+  await Promise.all(
+    (pool.openUrls?.() || pool.urls || []).map((url) =>
+      readBack(pool, url, { kinds: [KINDS.ACCOUNT], '#d': [lookup.lookupPk] }, {
+        pages: DECOY_PAGES,
+        ms,
+        stopped: () => Boolean(deep),
+        onpage: async (list) => {
+          deep ||= await newest(list);
+        },
+      }).catch(() => {}),
+    ),
+  );
+  return deep;
 }
 
 /**
@@ -357,6 +416,7 @@ export async function changePassword({ pool, sync }, { skHex, username, newPassw
     const reason = String(err?.message || err);
     throw fail('account.error.rejected', `No relay accepted the account (${reason}).`, { reason });
   }
+  await putSignpost({ sync }, next, skHex);
   if (old) await retireAccount(sync, { lookupPk: old.lookupPk, skHex, lookupSk: oldLookupSk });
   return { event, lookupPk: next.lookupPk, alias: next.name };
 }
@@ -392,6 +452,7 @@ export async function createAccount({ pool, sync }, username, password, skHex, o
     const reason = String(err?.message || err);
     throw fail('account.error.rejected', `No relay accepted the account (${reason}).`, { reason });
   }
+  await putSignpost({ sync }, lookup, skHex);
   return { event, alias: lookup.name, lookupPk: lookup.lookupPk };
 }
 
@@ -409,8 +470,9 @@ export async function secureAccount({ pool, sync }, { username, password, skHex,
   const lookup = await deriveLookup(username, password, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
   if (!pool.online) throw fail('account.error.offline', 'No relay connected — are you online?');
   onProgress('account.progress.ask');
-  const found = await timeout(findAccount(pool, lookup), 12_000, 'No relay answered.');
+  const found = await timeout(findAccount(pool, lookup), 40_000, 'No relay answered.');
   if (!found || found.sk !== skHex) throw fail('account.error.wrongPassword', 'That is not this account’s password.');
+  if (!found.signpost) await putSignpost({ sync }, lookup, skHex);
   if (found.root) return { root: found.root, lookupPk: lookup.lookupPk, written: false };
   if (!isHex64(root) && known) {
     throw fail(
@@ -435,7 +497,7 @@ export async function secureAccount({ pool, sync }, { username, password, skHex,
  * @param {string} username
  * @param {string} password
  * @param {(msg: string, params?: Record<string, unknown>) => void} [onProgress]
- * @returns {Promise<{sk: string, pk: string, alias: string, event: object, version: 1|2, root: string|null, lookup: { lookupPk: string, lookupSk: string, name: string, wrapKey: Uint8Array }}>}
+ * @returns {Promise<{sk: string, pk: string, alias: string, event: object, version: 1|2, root: string|null, signpost: boolean, lookup: { lookupPk: string, lookupSk: string, name: string, wrapKey: Uint8Array }}>}
  *   version 1 is the first form: the caller upgrades it (upgradeAccount) while it still holds the lookup key;
  *   root: the account's second secret, null when its entry has none yet (the caller adds one, see secureAccount)
  */
@@ -444,9 +506,9 @@ export async function login(pool, username, password, onProgress = () => {}) {
   const lookup = await deriveLookup(username, password, (p) => onProgress('account.progress.derivePct', { p: Math.floor(p * 100) }));
   if (!pool.online) throw fail('account.error.offline', 'No relay connected — are you online?');
   onProgress('account.progress.ask');
-  const found = await timeout(findAccount(pool, lookup), 12_000, 'No relay answered.');
+  const found = await timeout(findAccount(pool, lookup), 40_000, 'No relay answered.');
   if (!found) throw fail('account.error.wrongLogin', 'Wrong username or password — or none of your relays knows this account.');
-  return { sk: found.sk, pk: found.pk, alias: found.alias || lookup.name, event: found.event, version: found.version, root: found.root, lookup };
+  return { sk: found.sk, pk: found.pk, alias: found.alias || lookup.name, event: found.event, version: found.version, root: found.root, signpost: found.signpost, lookup };
 }
 
 // ---- keys in other forms ----

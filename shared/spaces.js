@@ -129,6 +129,9 @@ export function spaceReadKey(space) {
  */
 export const isModerator = (space, pk) => Boolean(space && pk && ((space.owned && space.owner === pk) || (space.moderators || []).includes(pk)));
 
+/** Everyone who moderates a space, for a question to a relay. */
+export const moderatorsOf = (space) => [...(space.owned ? [space.owner] : []), ...(space.moderators || [])];
+
 /**
  * The definition event of a space, from what the hub knows of it: the NIP-72 tags other clients read
  * (name, description, relay, p … moderator) and ours (adult, lang, region, rules).

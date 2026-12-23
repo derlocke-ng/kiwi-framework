@@ -15,12 +15,18 @@
 // qualify is not shown to buyers, their moderators see it marked. On a hub
 // that says who counts (shared/standing.js, 0.38) that holds for the seller
 // and for each like: a few new keys no longer make their owner a seller.
-import { KINDS, OPEN_SMALL, open } from './events.js';
+import { KINDS, now, OPEN_SMALL, open } from './events.js';
+import { FULL, readAll, readBack } from './paging.js';
 import { keyTag } from './sealed.js';
-import { isModerator, spaceReadKey } from './spaces.js';
+import { isModerator, moderatorsOf, spaceReadKey } from './spaces.js';
+import { isPost } from './standing.js';
 
 export const SELLER_NAMESPACE = 'wjs/seller';
 const RECHECK = 60_000; // a seller's posts and likes are looked at again after a minute
+const AT_ONCE = 4; // sellers looked at at the same time
+const CHUNK = 100; // posts whose likes are asked for at once
+const LIKE_PAGES = 10; // of 500, that are read of them
+const AHEAD = 1200; // s: a decision dated further ahead than that is none
 
 /** The tags of a moderator's decision on a seller (NIP-32). */
 export const sellerTags = (pk, decision) => [
@@ -62,6 +68,8 @@ export class Sellers {
     this.decisions = new Map();
     this.counts = new Map(); // seller pk -> { posts: number, at: ms } posts that count, when it was looked at
     this.checking = new Map(); // seller pk -> promise
+    this.running = 0;
+    this.queue = []; // sellers waiting for their turn
     this.listeners = new Set();
     this.subs = [];
     this.version = 0;
@@ -77,17 +85,49 @@ export class Sellers {
     this.offStanding = this.standing?.onChange(() => {
       for (const c of this.counts.values()) c.at = 0; // whose likes count may be another answer now
       this.changed();
+      this.follow().catch(() => {}); // an owned space's newest definition may name others
     });
     if (!this.rule || !this.space) return this;
-    const filter = { kinds: [KINDS.LABEL], '#a': [this.space.address] };
     this.offStore = this.market.db.subscribe((ev) => this.receive(ev));
-    for (const ev of await this.market.db.query([filter])) this.receive(ev, false);
-    this.subs.push(this.market.pool.subscribe([filter], { onevent: (ev) => this.market.db.put(ev) }));
+    await this.follow();
     this.changed();
     return this;
   }
 
+  /**
+   * What the space's moderators said about sellers, and nobody else: asked for together with everyone's labels, five
+   * hundred of them by throwaway keys hid every approval (until 0.38.3).
+   */
+  async follow() {
+    if (!this.rule || !this.space || this.stopped) return;
+    const authors = [...new Set(moderatorsOf(this.space))].sort();
+    if (authors.join() === this.moderators) return;
+    this.moderators = authors.join();
+    for (const s of this.subs) s.close();
+    this.subs = [];
+    if (!authors.length) return;
+    const { db, pool } = this.market;
+    const filter = { kinds: [KINDS.LABEL], authors, '#a': [this.space.address], '#L': [SELLER_NAMESPACE] };
+    for (const ev of await db.query([filter])) this.receive(ev, false);
+    if (this.stopped || authors.join() !== this.moderators) return;
+    const older = (url) =>
+      url && pool.fetchFrom
+        ? readBack(pool, url, filter, { stopped: () => Boolean(this.stopped), onpage: (list) => Promise.all(list.map((ev) => Promise.resolve(db.put(ev)).catch(() => {}))) })
+        : null;
+    let got = 0;
+    this.subs.push(
+      pool.subscribe([filter], {
+        onevent: (ev) => {
+          got++;
+          db.put(ev);
+        },
+        oneose: (url) => void (got >= FULL && older(url)?.catch(() => {})),
+      }),
+    );
+  }
+
   stop() {
+    this.stopped = true;
     this.offStore?.();
     this.offStanding?.();
     for (const s of this.subs) s.close();
@@ -96,7 +136,7 @@ export class Sellers {
   }
 
   receive(ev, notify = true) {
-    if (ev.kind !== KINDS.LABEL) return;
+    if (ev.kind !== KINDS.LABEL || ev.created_at > now() + AHEAD) return;
     if (!ev.tags.some((t) => t[0] === 'a' && t[1] === this.space.address)) return;
     const decision = ev.tags.find((t) => t[0] === 'l' && t[2] === SELLER_NAMESPACE)?.[1];
     const pk = ev.tags.find((t) => t[0] === 'p')?.[1];
@@ -125,13 +165,13 @@ export class Sellers {
   }
 
   /**
-   * When the newest decision on someone seen here was dated (by anyone): a moderator's next one is dated after it, so
+   * When the newest decision of a moderator on someone was dated: the next one is dated after it, so
    * a revoke and an approval within one second do not tie (0.35 keeps decisions per author, and the seller's page read
    * the old single entry's `at`, which was then undefined: the market suite lost the approval one run in two).
    */
   lastAt(pk) {
     let at = 0;
-    for (const d of (this.decisions.get(pk) || new Map()).values()) at = Math.max(at, d.at);
+    for (const [author, d] of this.decisions.get(pk) || []) if (isModerator(this.space, author)) at = Math.max(at, d.at);
     return at;
   }
 
@@ -170,11 +210,16 @@ export class Sellers {
     return { ok: count.posts >= need && (!standing || standing.counts), approved: false, revoked, posts: count.posts, need, likes, ...more };
   }
 
+  /** Is it being looked at whether they may sell? */
+  looking(pk) {
+    return !this.counts.has(pk) && this.checking.has(pk);
+  }
+
   /** Look at someone's posts in the feed space and the likes on them. */
   check(pk) {
     if (!this.feed || !this.rule?.feed || !this.rule.posts) return Promise.resolve(0);
     if (this.checking.has(pk)) return this.checking.get(pk);
-    const p = this.count(pk)
+    const p = this.turn(() => this.count(pk))
       .then((posts) => {
         this.counts.set(pk, { posts, at: Date.now() });
         this.changed();
@@ -184,6 +229,19 @@ export class Sellers {
       .finally(() => this.checking.delete(pk));
     this.checking.set(pk, p);
     return p;
+  }
+
+  /** A few at a time: a page of listings by as many sellers asks about them all at once. */
+  async turn(fn) {
+    if (this.running >= AT_ONCE) await new Promise((resolve) => this.queue.push(resolve));
+    else this.running++;
+    try {
+      return await fn();
+    } finally {
+      const next = this.queue.shift();
+      if (next) next();
+      else this.running--;
+    }
   }
 
   async count(pk) {
@@ -203,14 +261,23 @@ export class Sellers {
     for (const [d, ev] of newest) {
       try {
         const value = await open(k, ev.content, { max: OPEN_SMALL });
-        if (value && !value.del) addresses.push(`${KINDS.FEED_ENTRY}:${pk}:${d}`);
+        if (isPost(value)) addresses.push(`${KINDS.FEED_ENTRY}:${pk}:${d}`);
       } catch {
         /* not sealed to the space after all */
       }
     }
-    if (!addresses.length) return 0;
+    // the likes, for some of the posts at a time, until enough of them count
+    let posts = 0;
+    for (let i = 0; i < addresses.length && posts < this.rule.posts; i += CHUNK) posts += await this.liked(pk, addresses.slice(i, i + CHUNK));
+    return posts;
+  }
+
+  /** How many of these posts have as many likes as the rule asks for. */
+  async liked(pk, addresses) {
+    const feed = this.rule.feed;
     const reactions = { kinds: [KINDS.REACTION], '#a': addresses };
-    const likes = [...(await this.feed.db.query([reactions])), ...(await this.feed.pool.fetch([reactions]).catch(() => []))];
+    const { events } = await readAll(this.feed.pool, reactions, { pages: LIKE_PAGES, stopped: () => Boolean(this.stopped) });
+    const likes = [...(await this.feed.db.query([reactions])), ...events];
     // the newest reaction of each person on each post
     const last = new Map();
     for (const ev of likes) {
@@ -223,8 +290,10 @@ export class Sellers {
     }
     const liked = [...last].filter(([, ev]) => ev.content === '+');
     // (the seller's own standing too: until 0.38.1 it was looked up a moment later, and somebody who may sell was shown
-    // as somebody who may not until then)
-    await this.standing?.settle([pk, ...liked.map(([, ev]) => ev.pubkey)]);
+    // as somebody who may not until then). Of the others only those who are old enough: a post can have a thousand likes
+    // by keys made for it
+    const likers = [...new Set(liked.map(([, ev]) => ev.pubkey))];
+    await this.standing?.settle([pk, ...likers.filter((x) => !this.standing.oldEnough || this.standing.oldEnough(x))]);
     const per = new Map();
     for (const [key, ev] of liked) if (!this.standing || this.standing.counts(ev.pubkey, feed)) per.set(key.split('|')[0], (per.get(key.split('|')[0]) || 0) + 1);
     return addresses.filter((a) => (per.get(a) || 0) >= this.rule.likes).length;

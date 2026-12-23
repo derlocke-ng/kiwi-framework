@@ -24,8 +24,9 @@
 // It is the hub's view: relays keep what they are given, and another hub on
 // the same space has its own moderators.
 import { isHex64, KINDS, now, OPEN_SMALL, open, sign } from './events.js';
+import { readBack } from './paging.js';
 import { keyTag } from './sealed.js';
-import { isModerator, spaceReadKey } from './spaces.js';
+import { isModerator, moderatorsOf, spaceReadKey } from './spaces.js';
 import { store } from './util.js';
 
 export const STANDING_NAMESPACE = 'wjs/standing';
@@ -35,14 +36,12 @@ const DAY = 86_400;
 const BATCH = 100; // people in one `seen` label
 const LOOK_EVERY = 3600; // seconds between two looks of a moderator's device at who posts
 const LOOK_BACK = 3600; // seconds a look overlaps the one before
-const PAGE = 400; // entries asked for at once in a look
-const PAGES = 5;
+const PAGES = 20; // of 500 entries, that a look reads at most, a relay
 const POSTS_AGAIN = 600_000; // ms after which someone's posts are counted again, when there were too few
 const AUTHORS = 10; // people asked about in one go
 const AHEAD = 600; // seconds a label may be dated after this device's clock
 const MANY = 50; // labels of one kind from which on a relay may be holding older ones back
-const OLDER_PAGE = 500; // labels asked for at once then
-const OLDER_PAGES = 50;
+const OLDER_PAGES = 50; // of 500, that are read then
 
 /**
  * The hub's rule, cleaned: null when there is none (then everyone counts).
@@ -63,7 +62,15 @@ const labelTags = (namespace, value) => [
 ];
 /** What moderators said, a filter each: a relay answers each with so many events at most. */
 const labelsBy = (authors) => [BAN_NAMESPACE, STANDING_NAMESPACE].map((ns) => ({ kinds: [KINDS.LABEL], authors, '#L': [ns] }));
-const moderatorsOf = (space) => [...(space.owned ? [space.owner] : []), ...(space.moderators || [])];
+
+/** Does an opened entry of a feed say anything: not deleted, some text or a photo? An empty one is no post (0.38.3). */
+export const isPost = (v) =>
+  Boolean(
+    v &&
+      typeof v === 'object' &&
+      !v.del &&
+      (String(v.text || '').trim() || (Array.isArray(v.media) && v.media.some((m) => m && typeof m.url === 'string' && isHex64(String(m.sha256))))),
+  );
 
 export class Standing {
   /**
@@ -183,20 +190,14 @@ export class Standing {
       const last = Number(await db.getMeta?.(key)) || 0;
       const started = now();
       if (started - last < DAY) continue;
-      const had = new Set();
-      let until = 0;
-      for (let i = 0; i < OLDER_PAGES && !this.stopped; i++) {
-        const got = await pool.fetchFrom(url, [{ ...filter, limit: OLDER_PAGE, ...(until ? { until } : {}) }]);
-        const more = got.filter((ev) => !had.has(ev.id));
-        for (const ev of more) {
-          had.add(ev.id);
-          await Promise.resolve(db.put(ev, network)).catch(() => {});
-        }
-        if (!more.length) break;
-        until = Math.min(...more.map((ev) => ev.created_at));
-        if (until < last) break;
-      }
-      if (had.size && !this.stopped) await db.setMeta?.(key, started);
+      // (rejects when the relay stops answering on the way: nothing is written down then, and the next page asks again)
+      await readBack(pool, url, filter, {
+        pages: OLDER_PAGES,
+        back: last ? last - DAY : 0,
+        stopped: () => Boolean(this.stopped),
+        onpage: (events) => Promise.all(events.map((ev) => Promise.resolve(db.put(ev, network)).catch(() => {}))),
+      });
+      if (!this.stopped) await db.setMeta?.(key, started);
     }
   }
 
@@ -347,9 +348,11 @@ export class Standing {
     const ask = [...new Set(pks)].filter((pk) => !this.known(pk));
     const waiting = ask.map((pk) => this.asking.get(pk)).filter(Boolean);
     const fresh = ask.filter((pk) => !this.asking.has(pk));
+    let before = Promise.resolve(); // one question after the other, however many people there are to ask about
     for (let i = 0; i < fresh.length; i += AUTHORS) {
       const some = fresh.slice(i, i + AUTHORS);
-      const p = this.countPosts(some).finally(() => some.map((pk) => this.asking.delete(pk)));
+      const p = before.then(() => (this.stopped ? undefined : this.countPosts(some))).finally(() => some.map((pk) => this.asking.delete(pk)));
+      before = p.catch(() => {});
       for (const pk of some) this.asking.set(pk, p);
       waiting.push(p);
     }
@@ -374,7 +377,7 @@ export class Standing {
     for (const ev of newest.values()) {
       if (count.get(ev.pubkey) >= need) continue;
       const value = await open(k, ev.content, { max: OPEN_SMALL }).catch(() => null);
-      if (value && !value.del) count.set(ev.pubkey, count.get(ev.pubkey) + 1);
+      if (isPost(value)) count.set(ev.pubkey, count.get(ev.pubkey) + 1);
     }
     let news = false;
     for (const [pk, n] of count) {
@@ -394,32 +397,53 @@ export class Standing {
     this.looking.unref?.();
   }
 
-  /** Who has posted in the rule's space and has not been seen by a moderator: said, once. Resolves with how many were new. */
+  /**
+   * Who has posted in the rule's space and has not been seen by a moderator: said, once. Resolves with how many were
+   * new. Each relay is read back to where the last look ended; where there was more than a look reads, the next one goes
+   * on from there (until 0.38.3 it did not: whoever posted while someone flooded the space was never seen). A post
+   * counts when it can be read: an account that posts rubbish nobody sees does not grow old by it.
+   */
   async look() {
     const me = this.identity();
     const space = this.live(this.rule.space);
     const network = this.rule.space.network || 'hub';
     const key = `wjs.standing.${me.pk.slice(0, 16)}`;
-    const last = Number(store.get(key, 0)) || 0;
-    if (now() - last < this.every) return 0;
+    const kept = store.get(key, null);
+    const state = kept && typeof kept === 'object' ? kept : { at: 0, relays: {} }; // (a number until 0.38.3)
+    if (now() - (Number(state.at) || 0) < this.every) return 0;
     const started = now();
+    const { k, kid } = spaceReadKey(space);
     const fresh = new Set();
-    let until = 0;
-    for (let i = 0; i < PAGES && !this.stopped; i++) {
-      const filter = { kinds: [KINDS.FEED_ENTRY], '#a': [space.address], limit: PAGE, ...(last ? { since: last - LOOK_BACK } : {}), ...(until ? { until } : {}) };
-      const got = await this.net.pool.fetch([filter], { network });
-      for (const ev of got) if (!this.since(ev.pubkey) && !isModerator(space, ev.pubkey)) fresh.add(ev.pubkey);
-      const oldest = Math.min(...got.map((ev) => ev.created_at));
-      if (got.length < PAGE || (until && oldest >= until)) break;
-      until = oldest;
-    }
-    if (this.stopped) return 0;
+    const onpage = async (events) => {
+      for (const ev of events) {
+        if (fresh.has(ev.pubkey) || this.since(ev.pubkey) || isModerator(space, ev.pubkey) || keyTag(ev) !== kid) continue;
+        if (isPost(await open(k, ev.content, { max: OPEN_SMALL }).catch(() => null))) fresh.add(ev.pubkey);
+      }
+    };
+    const pool = this.net.pool.scope ? this.net.pool.scope(network) : this.net.pool;
+    const filter = { kinds: [KINDS.FEED_ENTRY], '#a': [space.address] };
+    const options = { pages: PAGES, onpage, stopped: () => Boolean(this.stopped) };
+    const relays = {};
+    await Promise.all(
+      (pool.openUrls?.() || pool.urls || []).map(async (url) => {
+        const was = state.relays?.[url] || { last: 0, rest: 0, back: 0 }; // rest: where a look before this one was cut off, to go on back to `back`
+        const back = was.last ? was.last - LOOK_BACK : 0;
+        try {
+          const left = await readBack(pool, url, filter, { ...options, back });
+          if (left) relays[url] = { last: started, rest: left, back: was.rest ? was.back : back };
+          else relays[url] = { last: started, back: was.back, rest: was.rest ? await readBack(pool, url, filter, { ...options, until: was.rest, back: was.back }) : 0 };
+        } catch {
+          relays[url] = was; // it did not answer: the next look reads the same
+        }
+      }),
+    );
+    if (this.stopped || !Object.keys(relays).length || Object.values(relays).every((x) => x.last !== started)) return 0; // nobody answered
     const people = [...fresh];
     for (let i = 0; i < people.length; i += BATCH) {
       const tags = [...labelTags(STANDING_NAMESPACE, 'seen'), ['a', space.address], ...people.slice(i, i + BATCH).map((pk) => ['p', pk])];
       await this.net.sync.publish(sign({ kind: KINDS.LABEL, created_at: now(), tags, content: '' }, me.sk), { network });
     }
-    store.set(key, started);
+    store.set(key, { at: started, relays: { ...state.relays, ...relays } });
     return people.length;
   }
 }

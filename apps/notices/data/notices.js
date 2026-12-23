@@ -10,8 +10,9 @@
 // shows the notes that name none.
 
 import { KINDS, now, sign, stamp, addressOf } from '../../../shared/events.js';
+import { FULL, readBack } from '../../../shared/paging.js';
 import { minePow, hasPow } from '../../../shared/pow.js';
-import { isModerator, spaceOf, spaceTag } from '../../../shared/spaces.js';
+import { isModerator, moderatorsOf, spaceOf, spaceTag } from '../../../shared/spaces.js';
 import { randomId, readJson, safeDecode, store } from '../../../shared/util.js';
 import { t } from '../../../shared/i18n.js';
 
@@ -22,6 +23,7 @@ export const powPost = () => Number(store.get('devboard.pow')) || 16;
 const powVote = () => Math.min(8, powPost());
 const COLLAPSE_SCORE = -5;
 const COLLAPSE_REPORTS = 3;
+const OLDER_PAGES = 10; // of 500 events of a kind, that are read back where there are many
 const VOTE_WINDOW = 30_000;
 const VOTE_MAX = 10;
 export const NAMESPACE = 'devboard';
@@ -100,15 +102,50 @@ export class Notices {
   async start() {
     const since = now() - LIMITS.maxDays * 86_400;
     const posts = this.space ? { kinds: [KINDS.DEVBOARD_POST], '#a': [this.space.address], since } : { kinds: [KINDS.DEVBOARD_POST], since };
-    const filters = [posts, { kinds: [KINDS.REACTION, KINDS.REPORT], '#k': [String(KINDS.DEVBOARD_POST)], since }];
+    // each by itself, and further back where there is much: a relay hands over its newest few hundred events of each, and
+    // five hundred by anyone, without any work, hid every note, or every report (until 0.38.3)
+    const k = { '#k': [String(KINDS.DEVBOARD_POST)], since };
+    const moderators = this.space ? moderatorsOf(this.space) : [];
+    const filters = [
+      posts,
+      ...(moderators.length ? [{ kinds: [KINDS.REPORT], authors: moderators, ...k }] : []),
+      { kinds: [KINDS.REPORT], ...k },
+      { kinds: [KINDS.REACTION], ...k },
+    ];
     this.offStore = this.net.db.subscribe((ev) => this.receive(ev)); // listen first, then read: nothing lands unseen in between
     for (const ev of await this.net.db.query(filters)) this.receive(ev);
-    this.sub = this.net.pool.subscribe(filters, { onevent: (ev) => this.net.db.put(ev) });
+    const { pool, db } = this.net;
+    const sent = new Map(filters.map((f) => [f, 0]));
+    const keep = (ev) => (this.worth(ev) ? Promise.resolve(db.put(ev)).catch(() => {}) : null);
+    const older = new Set(); // relays being read back
+    this.sub = pool.subscribe(filters, {
+      onevent: (ev) => {
+        for (const f of filters) if (f.kinds.includes(ev.kind) && (!f.authors || f.authors.includes(ev.pubkey))) sent.set(f, sent.get(f) + 1);
+        keep(ev);
+      },
+      oneose: (url) => {
+        if (!url || !pool.fetchFrom || older.has(url)) return;
+        older.add(url);
+        for (const f of filters)
+          if (sent.get(f) >= FULL)
+            readBack(pool, url, f, { pages: OLDER_PAGES, back: since, stopped: () => Boolean(this.stopped), onpage: (list) => Promise.all(list.map(keep)) }).catch(() => older.delete(url));
+      },
+    });
     this.net.sync.watch([this.identity.pk]);
     return this;
   }
 
+  /** Is an event anything this board would show or count: one without the work asked for is not kept either. */
+  worth(ev) {
+    try {
+      return ev.kind === KINDS.DEVBOARD_POST ? Boolean(parsePost(ev)) : hasPow(ev, powVote());
+    } catch {
+      return false;
+    }
+  }
+
   stop() {
+    this.stopped = true;
     this.offStore?.();
     this.sub?.close();
     clearTimeout(this.timer);
@@ -158,8 +195,8 @@ export class Notices {
       if (!this.votes.has(a)) this.votes.set(a, new Map());
       const cur = this.votes.get(a).get(ev.pubkey);
       if (cur && cur.at >= ev.created_at) return;
-      if (v) this.votes.get(a).set(ev.pubkey, { v, at: ev.created_at });
-      else this.votes.get(a).delete(ev.pubkey); // a reaction with no content takes the vote back
+      // a reaction with no content takes the vote back, and stays with its date: a vote from before may be read after it
+      this.votes.get(a).set(ev.pubkey, { v, at: ev.created_at });
       this.changed();
     } else if (ev.kind === KINDS.REPORT) {
       const a = ev.tags.find((x) => x[0] === 'a')?.[1];
@@ -224,9 +261,10 @@ export class Notices {
       const rank = byKey.get(p.pubkey).indexOf(p);
       const s = this.score(p.address, isBlocked);
       const r = this.reportCount(p.address, isBlocked, counts);
-      const folds = s <= COLLAPSE_SCORE && this.score(p.address, (pk) => isBlocked(pk) || (pk !== this.identity.pk && !counts(pk))) <= COLLAPSE_SCORE;
+      const weight = this.score(p.address, (pk) => isBlocked(pk) || (pk !== this.identity.pk && !counts(pk))); // the votes that count: they fold, and they order
+      const folds = s <= COLLAPSE_SCORE && weight <= COLLAPSE_SCORE;
       const collapsed = rank >= LIMITS.perKey ? 'cap' : r >= COLLAPSE_REPORTS ? 'reports' : folds ? 'score' : null;
-      return { ...p, score: s, reports: r, reported: this.reportedBy(p.address, isBlocked), collapsed: p.pubkey === this.identity.pk ? null : collapsed };
+      return { ...p, score: s, weight, reports: r, reported: this.reportedBy(p.address, isBlocked), collapsed: p.pubkey === this.identity.pk ? null : collapsed };
     });
   }
 

@@ -40,12 +40,12 @@ function Grid({ filters, query, empty }: { filters: Record<string, unknown>[]; q
             </li>
           ))}
         </ul>
-      ) : list.loading || list.opening ? (
+      ) : list.loading ? (
         <p className="empty">{t('common.loading')}</p>
       ) : (
         <p className="empty">{query ? t('mk.noMatch') : empty}</p>
       )}
-      {list.hasMore && shown.length ? (
+      {list.hasMore ? (
         <div className="feed-more">
           <button type="button" className="btn btn-sm" data-act="more" disabled={list.loading} onClick={list.loadMore}>
             {list.loading ? t('common.loading') : t('feed.loadMore')}
