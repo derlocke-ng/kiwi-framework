@@ -29,6 +29,13 @@ function latest(a, b) {
   return out;
 }
 
+/** Who has gone from the group, and when (`went`): those of earlier moves with these, each by the newest date, the last fifty. */
+export function withWent(before, gone) {
+  const all = { ...(before || {}) };
+  for (const [pk, when] of gone) all[idOf(pk)] = Math.max(num(all[idOf(pk)]), when);
+  return Object.fromEntries(Object.entries(newest(all)).slice(0, MAX_LET));
+}
+
 /** The entry's part that says who is put out, with one person more; `now_`: seconds. */
 export const withBarred = (g, pk, now_) => ({ barred: newest({ ...(g.barred || {}), [idOf(pk)]: Math.max(now_, num(g.back?.[idOf(pk)]) + 1) }) });
 /** And with one person let in again: said with its own date, else a copy that does not know of it would put them out anew. */
@@ -93,18 +100,19 @@ export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   // and those who had come already, at the address the group has just left: let in by the host, and not on the word of
   // the device that moved it
   const come = front.who?.at === addrOf(front) && behind.who?.at === (front.past || [])[0] ? ownIn(behind).filter((pk) => !(front.who.in || []).includes(pk)) : [];
-  // (gone by the time the group moved, and not let in again since)
-  const hasGone = (pk) => (front.went || []).includes(idOf(pk)) && !(num(behind.letAt?.[idOf(pk)]) > num(front.movedAt));
+  // (gone by the time the group moved, and not let in again after that)
+  const hasGone = (pk) => num(front.went?.[idOf(pk)]) > 0 && !(num(behind.letAt?.[idOf(pk)]) > num(front.went[idOf(pk)]));
   const more = [...new Set([...(behind.let || []).filter(missed), ...come])].filter((pk) => !(front.let || []).includes(pk) && !(front.who?.at === addrOf(front) && (front.who.in || []).includes(pk)) && pk !== front.host && !out.barred?.[idOf(pk)] && !hasGone(pk) && !isIn(pk, addrOf(front)));
   if (more.length) {
     const all = [...(front.let || []), ...more].slice(0, MAX_LET);
     const theirs_ = (a, b) => Object.fromEntries(Object.entries({ ...(b || {}), ...(a || {}) }).filter(([id]) => all.some((pk) => idOf(pk) === id)));
     Object.assign(out, { let: all, letAs: theirs_(front.letAs, behind.letAs), letAt: theirs_(front.letAt, { ...Object.fromEntries(come.map((pk) => [idOf(pk), num(front.movedAt)])), ...(behind.letAt || {}) }) });
-    // the keys they were given open an address the group has left: the present ones are still to be handed to them
-    if (front.k !== behind.k) {
-      const owed = all.filter((pk) => more.includes(pk) && !(front.due || []).some((x) => idOf(x) === idOf(pk)));
-      if (owed.length) Object.assign(out, { due: [...(front.due || []), ...owed], owe: { ...Object.fromEntries(owed.map((pk) => [idOf(pk), 1])), ...(front.owe || {}) } });
-    }
+    // the keys they were given open an address the group has left: the present ones are still to be handed to them. At
+    // one key they are when the device that let them in had not come to it yet
+    const isDue = (g, pk) => (g.due || []).some((x) => idOf(x) === idOf(pk));
+    const owed = all.filter((pk) => more.includes(pk) && !isDue(front, pk) && (front.k !== behind.k || isDue(behind, pk)));
+    if (owed.length) out.due = [...(front.due || []), ...owed];
+    if (owed.length && front.k !== behind.k) out.owe = { ...Object.fromEntries(owed.map((pk) => [idOf(pk), 1])), ...(front.owe || {}) };
   }
   // nobody is waited for whose removal stands (it was asked for on the other device, before or after)
   if ((out.let || []).some((pk) => out.barred?.[idOf(pk)])) out.let = out.let.filter((pk) => !out.barred[idOf(pk)]);

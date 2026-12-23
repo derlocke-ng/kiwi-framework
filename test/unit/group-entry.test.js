@@ -2,7 +2,7 @@
 // out comes back, nobody let in again is put out anew, and every device ends with the same entry.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ahead, idOf, MAX_BARRED, putTogether, withBack, withBarred } from '../../shared/groupentry.js';
+import { ahead, idOf, MAX_BARRED, putTogether, withBack, withBarred, withWent } from '../../shared/groupentry.js';
 
 const pk = (c) => c.repeat(64);
 const X = pk('a');
@@ -68,7 +68,7 @@ test('somebody let in on one device just before another moved the group is waite
     assert.deepEqual(out.due, [Y], 'and handed the keys of where the group is now');
     assert.equal(putTogether(out, b), out, 'once');
   }
-  assert.deepEqual(putTogether({ ...front, went: [idOf(Y)] }, b).let || [], [], 'the group moved because they had left');
+  assert.deepEqual(putTogether({ ...front, went: { [idOf(Y)]: 9_995 } }, b).let || [], [], 'the group moved because they had left');
   const come = { ...front, who: { at: front.at, in: [front.host, Y], h: 2, n: 2 } };
   assert.equal(putTogether(come, b), come, 'they have come since');
   assert.deepEqual(putTogether({ ...front, movedAt: 20_000 }, b).let || [], [], 'long before');
@@ -97,14 +97,36 @@ test('both devices moved the group at once, one of them without knowing of a rem
 });
 
 test('somebody who had left when the group moved, and was let in again since on the other device, is waited for', () => {
-  const front = { ...moved(base), movedAt: 1_000, went: [idOf(Y)], let: [] };
+  const front = { ...moved(base), movedAt: 1_000, went: { [idOf(Y)]: 998 }, let: [] };
   const invited = { ...base, let: [Y], letAt: { [idOf(Y)]: 1_005 } };
   for (const out of [putTogether(front, invited), putTogether(invited, front)]) {
     assert.deepEqual(out.let, [Y]);
     assert.deepEqual(out.due, [Y]);
   }
+  const during = { ...invited, letAt: { [idOf(Y)]: 999 } };
+  for (const out of [putTogether(front, during), putTogether(during, front)]) assert.deepEqual(out.let, [Y], 'after they left, before the other device had moved the group');
   const before = { ...invited, letAt: { [idOf(Y)]: 995 } };
   assert.deepEqual(putTogether(front, before).let || [], [], 'let in before they left');
+});
+
+test('somebody let in who has not been handed the keys yet is owed them in either copy, and nobody else is', () => {
+  const phone = { ...base, let: [Y], letAt: { [idOf(Y)]: 150 }, due: [Y] };
+  const laptop = { ...base, let: [], name: 'pinned meanwhile' };
+  for (const out of [putTogether(laptop, phone), putTogether(phone, laptop)]) {
+    assert.deepEqual([out.let, out.due, out.owe], [[Y], [Y], undefined]);
+    assert.equal(putTogether(out, phone), out);
+  }
+  assert.deepEqual(putTogether(laptop, { ...phone, due: [] }).due || [], [], 'sent already');
+  const sent = { ...phone, due: [] };
+  assert.equal(putTogether(sent, phone), sent, 'nor once more by a copy from before');
+});
+
+test('who has gone is kept by the newest date, fifty of them, for an entry of any age', () => {
+  assert.deepEqual(withWent(undefined, [[Y, 100]]), { [idOf(Y)]: 100 });
+  assert.deepEqual(withWent({ [idOf(Y)]: 100 }, [[Y, 200]]), { [idOf(Y)]: 200 }, 'gone twice');
+  assert.deepEqual(withWent({ [idOf(Y)]: 200 }, [[Y, 100]]), { [idOf(Y)]: 200 });
+  const many = withWent({}, Array.from({ length: 70 }, (_, i) => [String(i).padStart(16, '0'), i + 1]));
+  assert.ok(Object.keys(many).length === 50 && Math.min(...Object.values(many)) === 21, 'the last fifty');
 });
 
 test('of two keys made at once every device takes the same one; the list of people put out stays bounded', () => {

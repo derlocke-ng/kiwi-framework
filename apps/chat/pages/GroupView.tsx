@@ -149,7 +149,8 @@ export function GroupView({
       const not = pks.filter((pk) => !sent.includes(pk));
       if (sent.length) toast(t('chat.group.invited', { n: sent.length }), 'success');
       if (not.length) toast(t('chat.group.notInvited', { names: not.map((pk) => people?.nameOf?.(pk) || fingerprint(pk)).join(', ') }), 'info');
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.sent?.length) toast(t('chat.group.invited', { n: err.sent.length }), 'success');
       toastError(err);
     }
   };
