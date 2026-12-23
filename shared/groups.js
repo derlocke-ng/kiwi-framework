@@ -867,7 +867,7 @@ export class Groups {
       roster: new Set(), // ids of the host's words here that say who is in
       barred: new Map(), // <16 hex of a person> -> when: put out by the host's word at this address
       lifted: new Map(), // and let in again by it
-      leaked: false, // (the host's side) a word of mine at this address lists somebody I have put out
+      leaked: new Set(), // (the host's side) people I have put out whom a word of mine at this address lists: they hold its keys
       names: new Map(had?.names || []), // pk -> the name they went by, also of those who have gone
       words: new Set(), // ids of the host's words on a move, in `good` too
       held: [], // messages here from someone not seen to be in (their joining may be on its way)
@@ -1199,7 +1199,7 @@ export class Groups {
         if (!isHex64(pk) || (!st.joins.has(pk) && st.joins.size >= MAX_PEOPLE && pk !== this.pk)) continue;
         if (g.host === this.pk && this.barredIn(g, st, pk)) {
           // another device of mine moved the group in the moment I put this person out: they are on its list, and have its keys
-          st.leaked = true;
+          st.leaked.add(pk);
           this.tendSoon(g.pub);
           continue;
         }
@@ -1966,7 +1966,10 @@ export class Groups {
       // gone before 0.38, when the group stayed where it was: they still hold the secret of its address, so it moves once
       const stayed = !g.at && (Object.keys(g.out || {}).length > 0 || Number(g.outAt) > 0);
       const left = this.uncovered(pub);
-      if (g.putOut?.length || st.leaked || stayed) await this.move(pub);
+      // told once more, with the key made after this one: the first removal named the key they were then handed
+      const leaked = [...st.leaked].filter((pk) => !(g.putOut || []).includes(pk));
+      if (leaked.length) await this.update(pub, { putOut: [...(g.putOut || []), ...leaked] });
+      if (g.putOut?.length || leaked.length || stayed) await this.move(pub);
       else if (left.length && st.read && this.mayMove(g)) await this.move(pub, { left: true });
       else if (g.due?.length || g.was) this.handOut(pub); // a page that went away in the middle of it
       await this.keepWho(pub);
