@@ -20,7 +20,7 @@
 // was made a minute ago. The moderators see everyone's (`pending`).
 //
 // A relay hands over its newest few hundred events for a question. So what
-// decides is asked for by itself (0.38.3): what the moderators said apart from
+// decides is asked for by itself (0.38.2): what the moderators said apart from
 // everyone's reports, those apart from likes and comments, and further back
 // where there is much. Until then five hundred events by throwaway keys hid a
 // moderator's mark or report from everyone who opened the page.
@@ -164,7 +164,7 @@ export class Social {
     // read once every relay has answered (and what they sent is stored, so received): a mark made while this device was
     // away is known before the entry shows. A slower one is not waited for longer than READ_WAIT once another has
     // answered; where none has, only a page that is offline goes on: a question that a relay refused, or has not come
-    // to, is no answer, and an entry marked 18+ was shown to everyone then (until 0.38.3)
+    // to, is no answer, and an entry marked 18+ was shown to everyone then (until 0.38.2)
     const { pool, db } = this.net;
     const sub = { list, done: false, close: () => {} };
     this.subs.push(sub);

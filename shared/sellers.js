@@ -96,7 +96,7 @@ export class Sellers {
 
   /**
    * What the space's moderators said about sellers, and nobody else: asked for together with everyone's labels, five
-   * hundred of them by throwaway keys hid every approval (until 0.38.3).
+   * hundred of them by throwaway keys hid every approval (until 0.38.2).
    */
   async follow() {
     if (!this.rule || !this.space || this.stopped) return;

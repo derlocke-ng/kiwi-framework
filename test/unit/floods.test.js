@@ -1,5 +1,5 @@
 // What one new key can hide by writing five hundred events of a kind, on relays that answer with the newest five
-// hundred: nothing that decides (moderators' marks, reports and approvals, bans, the likes of a seller). Until 0.38.3
+// hundred: nothing that decides (moderators' marks, reports and approvals, bans, the likes of a seller). Until 0.38.2
 // each of these went by the first answer. After the review's scripts.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';

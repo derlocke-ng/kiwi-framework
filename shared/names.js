@@ -3,7 +3,7 @@
 // friend's name, mine, a name with another alphabet's letters in it that looks
 // like one of those, or signs that turn the text around. So what a stranger
 // wrote is cleaned, and where it reads like the name of someone I know, the
-// start of their key stands beside it (0.38.3): two people with one name are
+// start of their key stands beside it (0.38.2): two people with one name are
 // told apart, and nobody passes for a friend by typing their name.
 import { fingerprint } from './events.js';
 

@@ -258,7 +258,7 @@ export const accountFilters = (lookupPk) => [
 const SIGNPOST_D = 'who';
 
 /**
- * Whose the entry at a lookup key's address is, said by the lookup key, which only the password gives (0.38.3). The
+ * Whose the entry at a lookup key's address is, said by the lookup key, which only the password gives (0.38.2). The
  * address is a public tag that anyone may write under: thousands of entries by keys made for it pushed the real one out
  * of what relays hand over, and the right password looked wrong. With this the entry is asked for by its author.
  */
@@ -308,7 +308,7 @@ export async function openAccountEvent(event, wrapKey) {
  * entry at this address under a key of their own, newer and quicker than the real one: the lookup stops early only
  * on an entry that opens (with the key it holds as its author), never on one that merely has content. Until 0.34.3
  * such a decoy made the right password look wrong. Where there are more of them than a relay hands over at once, the
- * signpost says whose entry is ours, and for an account that has none yet the relays are read further back (0.38.3).
+ * signpost says whose entry is ours, and for an account that has none yet the relays are read further back (0.38.2).
  * `signpost`: there is one.
  */
 async function findAccount(pool, lookup, { ms = 8000 } = {}) {

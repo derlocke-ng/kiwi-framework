@@ -619,8 +619,8 @@ export async function chatSuite(env, { app, settings, boards }) {
   A2.on('dialog', (d) => d.accept());
   await Promise.all([A2.waitForEvent('framenavigated'), A2.click('#thisDevice [data-act=wipe]')]);
   await A2.waitForLoadState('load');
-  const left = await A2.evaluate((pk) => Object.entries(localStorage).filter(([k, v]) => `${k} ${v}`.includes(pk.slice(0, 16))).map(([k]) => k), pkA);
-  assert.deepEqual(left, [], 'nothing kept that names A');
+  const remains = await A2.evaluate((pk) => Object.entries(localStorage).filter(([k, v]) => `${k} ${v}`.includes(pk.slice(0, 16))).map(([k]) => k), pkA);
+  assert.deepEqual(remains, [], 'nothing kept that names A');
   assert.equal(await A2.evaluate(() => localStorage.getItem('wjs.relays') !== null), true, 'the relays are the device’s');
   await A2.goto(SETTINGS);
   await A2.waitForSelector('#authForm');

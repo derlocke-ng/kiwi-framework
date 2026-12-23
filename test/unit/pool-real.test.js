@@ -1,5 +1,5 @@
 // The real pool on real sockets, against the test relay: what a stand-in for a relay cannot show. nostr-tools calls a
-// question's `onclose` when we close it ourselves, right after the answer, and 0.38.3's first form of fetchFrom took
+// question's `onclose` when we close it ourselves, right after the answer, and 0.38.2's first form of fetchFrom took
 // that for a relay that had broken off: every complete answer was "no answer", and an idle feed asked on and on.
 import assert from 'node:assert/strict';
 import test from 'node:test';

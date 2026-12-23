@@ -103,7 +103,7 @@ export class Notices {
     const since = now() - LIMITS.maxDays * 86_400;
     const posts = this.space ? { kinds: [KINDS.DEVBOARD_POST], '#a': [this.space.address], since } : { kinds: [KINDS.DEVBOARD_POST], since };
     // each by itself, and further back where there is much: a relay hands over its newest few hundred events of each, and
-    // five hundred by anyone, without any work, hid every note, or every report (until 0.38.3)
+    // five hundred by anyone, without any work, hid every note, or every report (until 0.38.2)
     const k = { '#k': [String(KINDS.DEVBOARD_POST)], since };
     const moderators = this.space ? moderatorsOf(this.space) : [];
     const filters = [

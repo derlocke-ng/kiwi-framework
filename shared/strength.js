@@ -7,7 +7,7 @@
 //
 // Letters that read like a word are guessed as one, whatever the language: a
 // city, a club, a name, with a year and an exclamation mark behind it, is what
-// people choose and what is tried first. Until 0.38.3 only the 2048 words of
+// people choose and what is tried first. Until 0.38.2 only the 2048 words of
 // the list counted as words, and "Liverpool2026!" passed for fourteen random
 // characters. No dictionary is needed to tell: LETTERS says how likely a letter
 // follows another in the eight languages the hub speaks.

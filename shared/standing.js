@@ -63,7 +63,7 @@ const labelTags = (namespace, value) => [
 /** What moderators said, a filter each: a relay answers each with so many events at most. */
 const labelsBy = (authors) => [BAN_NAMESPACE, STANDING_NAMESPACE].map((ns) => ({ kinds: [KINDS.LABEL], authors, '#L': [ns] }));
 
-/** Does an opened entry of a feed say anything: not deleted, some text or a photo? An empty one is no post (0.38.3). */
+/** Does an opened entry of a feed say anything: not deleted, some text or a photo? An empty one is no post (0.38.2). */
 export const isPost = (v) =>
   Boolean(
     v &&
@@ -400,7 +400,7 @@ export class Standing {
   /**
    * Who has posted in the rule's space and has not been seen by a moderator: said, once. Resolves with how many were
    * new. Each relay is read back to where the last look ended; where there was more than a look reads, the next one goes
-   * on from there (until 0.38.3 it did not: whoever posted while someone flooded the space was never seen). A post
+   * on from there (until 0.38.2 it did not: whoever posted while someone flooded the space was never seen). A post
    * counts when it can be read: an account that posts rubbish nobody sees does not grow old by it.
    */
   async look() {
@@ -409,7 +409,7 @@ export class Standing {
     const network = this.rule.space.network || 'hub';
     const key = `wjs.standing.${me.pk.slice(0, 16)}`;
     const kept = store.get(key, null);
-    const state = kept && typeof kept === 'object' ? kept : { at: 0, relays: {} }; // (a number until 0.38.3)
+    const state = kept && typeof kept === 'object' ? kept : { at: 0, relays: {} }; // (a number until 0.38.2)
     if (now() - (Number(state.at) || 0) < this.every) return 0;
     const started = now();
     const { k, kid } = spaceReadKey(space);
