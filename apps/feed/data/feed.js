@@ -24,7 +24,7 @@ import { addressOf, isHex64, KINDS, makeAddressable, now, OPEN_SMALL, open, seal
 import { postMsg } from '../../../shared/pq.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { MARKS, markTags } from '../../../shared/social.js';
-import { fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
+import { encodePart, fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -117,10 +117,10 @@ export function cleanDiary(v) {
 }
 
 /** An entry's route: `#/e/<author>/<d>`, with the space and hints in the query (ui/spaces.ts). */
-export const entryHash = (entry, query = '') => `#/e/${entry.pubkey}/${encodeURIComponent(entry.d)}${query ? `?${query}` : ''}`;
+export const entryHash = (entry, query = '') => `#/e/${entry.pubkey}/${encodePart(entry.d)}${query ? `?${query}` : ''}`;
 
 /** A diary's route: `#/d/<author>/<d>`. */
-export const diaryHash = (diary, query = '') => `#/d/${diary.pubkey}/${encodeURIComponent(diary.d)}${query ? `?${query}` : ''}`;
+export const diaryHash = (diary, query = '') => `#/d/${diary.pubkey}/${encodePart(diary.d)}${query ? `?${query}` : ''}`;
 
 /** The entries of a diary in the order it was written: oldest first. */
 export const diaryEntries = (diary, entries) =>

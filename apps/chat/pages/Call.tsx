@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RING_FOR } from '../../../shared/calls.js';
 import { fingerprint, now } from '../../../shared/events.js';
+import { encodePart } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, useKiwi, usePeople, useT } from '../../../ui/hooks';
 import { toastError } from '../../../ui/toast';
@@ -19,7 +20,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 export function threadHash(groups: any, line: { conv: string; group?: boolean }): string {
   if (!line.group) return `#/dm/${line.conv}`;
   const g = groups?.entry(line.conv);
-  return g ? `#/group/${line.conv}/${g.host}/${g.invite || '-'}/${encodeURIComponent(groups.info(line.conv)?.name || g.name || '')}` : '#/groups';
+  return g ? `#/group/${line.conv}/${g.host}/${g.invite || '-'}/${encodePart(groups.info(line.conv)?.name || g.name || '')}` : '#/groups';
 }
 
 /** A conversation's or a group's name, for a call's title. */

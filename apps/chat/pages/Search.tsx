@@ -4,6 +4,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { fingerprint } from '../../../shared/events.js';
 import { relTime } from '../../../shared/i18n.js';
+import { encodePart } from '../../../shared/util.js';
 import { BackLink } from '../../../ui/BackLink';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, usePeople, useT } from '../../../ui/hooks';
@@ -45,7 +46,7 @@ export function Search({ q }: { q: string }) {
   useEffect(() => {
     let live = true;
     // the address keeps the words, so "back" from a result comes back to them
-    history.replaceState(null, '', `#/search${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`);
+    history.replaceState(null, '', `#/search${query.trim() ? `?q=${encodePart(query.trim())}` : ''}`);
     if (!query.trim()) {
       setFound(null);
       return;
@@ -67,7 +68,7 @@ export function Search({ q }: { q: string }) {
       const g = groups?.entry(m.conv);
       if (!g) return null;
       const name = groups.info(m.conv)?.name || g.name || t('chat.group.title');
-      return { name, href: `#/group/${m.conv}/${g.host}/${g.invite || '-'}/${encodeURIComponent(name)}?m=${m.id}`, icon: 'users' };
+      return { name, href: `#/group/${m.conv}/${g.host}/${g.invite || '-'}/${encodePart(name)}?m=${m.id}`, icon: 'users' };
     }
     return { name: nameOf(m.conv), href: `#/dm/${m.conv}?m=${m.id}`, icon: 'message-circle' };
   };

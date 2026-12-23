@@ -11,7 +11,7 @@ import { appById, mountsOf } from '../shared/apps.js';
 import { fingerprint } from '../shared/events.js';
 import { t } from '../shared/i18n.js';
 import { shownName } from '../shared/names.js';
-import { store } from '../shared/util.js';
+import { encodePart, store } from '../shared/util.js';
 import { useGroups, useKiwi, useMessages, usePeople } from './hooks';
 import { chatMount, notifyBrowser } from './notify';
 import { dismiss, toast } from './toast';
@@ -34,7 +34,7 @@ export function usePeopleNotices(): void {
       const g = groups.entry(m.conv);
       // the group's own link (a member's: no token), at the message
       const href = g
-        ? `${base}${chat.id}/#/group/${m.conv}/${g.host}/${g.invite || '-'}/${encodeURIComponent(m.groupName || g.name || '')}?m=${m.id}`
+        ? `${base}${chat.id}/#/group/${m.conv}/${g.host}/${g.invite || '-'}/${encodePart(m.groupName || g.name || '')}?m=${m.id}`
         : `${base}${chat.id}/#/groups`;
       const title = t('notify.groupMessage', { name: shownName(m.from, m.name, people, kiwi.identity().alias), group: m.groupName || g?.name || '' });
       toast(title, 'info', 8000, { label: t('people.open'), href });
@@ -42,7 +42,7 @@ export function usePeopleNotices(): void {
     });
     // the host let me in: the group is in my list now, wherever I am
     const offJoined = groups.onJoined((g: any) => {
-      const href = `${base}${chat.id}/#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(g.name || '')}`;
+      const href = `${base}${chat.id}/#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodePart(g.name || '')}`;
       const title = t('notify.groupJoined', { group: g.name || t('notify.aGroup') });
       toast(title, 'success', 10000, { label: t('people.open'), href });
       notifyBrowser({ title, url: href, tag: `joined-${g.pub}`, icon });
@@ -156,7 +156,7 @@ export function usePeopleNotices(): void {
       if (current === chat.id && messages?.active === r.pub) continue;
       fresh.push(key);
       const g = groups.entry(r.pub);
-      const href = `${base}${chat.id}/#/group/${r.pub}/${g?.host || ''}/${g?.invite || '-'}/${encodeURIComponent(r.group || '')}`;
+      const href = `${base}${chat.id}/#/group/${r.pub}/${g?.host || ''}/${g?.invite || '-'}/${encodePart(r.group || '')}`;
       const title = t('notify.groupKnock', { name: shownName(r.pk, r.name, people, kiwi.identity().alias), group: r.group || t('notify.aGroup') });
       toast(title, 'info', 15000, { label: t('people.open'), href });
       notifyBrowser({ title, url: href, tag: `knock-${r.pub}-${r.pk}`, icon });

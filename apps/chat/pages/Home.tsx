@@ -9,6 +9,7 @@ import { fingerprint } from '../../../shared/events.js';
 import { relTime } from '../../../shared/i18n.js';
 import { shownName } from '../../../shared/names.js';
 import { hintQuery } from '../../../shared/relaylists.js';
+import { encodePart } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, useKiwi, usePeople, useT } from '../../../ui/hooks';
 import { toast, toastError } from '../../../ui/toast';
@@ -71,7 +72,7 @@ function NewGroup({ onClose }: { onClose: () => void }) {
       const pub = await groups.create(name, { myName, open: f.get('open') === 'on' });
       const g = groups.entry(pub);
       onClose();
-      go(`#/group/${pub}/${g.host}/${g.invite}/${encodeURIComponent(name)}`);
+      go(`#/group/${pub}/${g.host}/${g.invite}/${encodePart(name)}`);
     } catch (err) {
       setBusy(false);
       toastError(err);
@@ -183,7 +184,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
       const r = await groups.acceptInvite(id);
       if (r?.type === 'group') {
         const g = groups.entry(r.pub);
-        go(`#/group/${r.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(g.name || '')}`);
+        go(`#/group/${r.pub}/${g.host}/${g.invite || '-'}/${encodePart(g.name || '')}`);
       } else if (r?.type === 'room') go(`#/room/${encodeURIComponent(r.secret)}${r.relays?.length ? `?${hintQuery(r.relays)}` : ''}`);
     } catch (err) {
       toastError(err);
@@ -256,7 +257,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
         <ul className="convs" id="groupList">
           {knocks.map((k) => (
             <li key={`knock-${k.pub}`} className="knocking">
-              <a href={`#/group/${k.pub}/${k.host}/${k.invite}/${encodeURIComponent(k.name)}`} className="conv">
+              <a href={`#/group/${k.pub}/${k.host}/${k.invite}/${encodePart(k.name)}`} className="conv">
                 <span className="avatar" aria-hidden="true">
                   <Icon name="users" />
                 </span>
@@ -272,7 +273,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
             const asking = g.host === identity.pk ? groups.requests(g.pub) : [];
             return (
               <li key={g.pub} className={`${unread(g.pub) ? 'unread' : ''}${pinned.includes(g.pub) ? ' pinned' : ''}`} data-group={g.pub.slice(0, 12)}>
-                <a href={`#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(groups.info(g.pub)?.name || g.name)}`} className="conv">
+                <a href={`#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodePart(groups.info(g.pub)?.name || g.name)}`} className="conv">
                   <span className="avatar" aria-hidden="true">
                     <Icon name="users" />
                   </span>

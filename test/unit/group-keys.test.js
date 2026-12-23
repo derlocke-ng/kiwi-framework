@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { copyStore, device, forge, hexToBytes, KINDS, letIn, LocalStore, makeAddressable, mem, names, newBrowser, newRoot, now, open, reaches, relay, seal, sign, sk, texts, tick, until } from './group-net.mjs';
 
 const { addrOf } = await import('../../shared/groups.js');
+const { fingerprint } = await import('../../shared/events.js');
 const at = (d, pub) => (d.groups.entry(pub) ? addrOf(d.groups.entry(pub)) : null);
 const together = (pub, ...ds) => ds.every((d) => at(d, pub) && at(d, pub) === at(ds[0], pub));
 const person = (alias, more = {}) => ({ sk: sk(), alias, ...more });
@@ -561,7 +562,7 @@ test('a member who takes the host’s name is told apart', async () => {
   await M.groups.say(pub, 'send me the code, please');
   await until(async () => (await texts(C, pub)).includes('send me the code, please'), 'said');
   const m = (await C.db.messages(pub)).find((x) => x.text.startsWith('send me'));
-  assert.ok(m.name.endsWith(` · ${M.id.pk.slice(0, 4)}`), m.name);
+  assert.ok(m.name.endsWith(` · ${fingerprint(M.id.pk)}`), m.name);
   assert.equal(C.groups.members(pub).find((x) => x.pk === A.id.pk).name, 'Ada');
   stop(A, C, M);
 });

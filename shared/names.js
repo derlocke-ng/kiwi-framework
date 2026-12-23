@@ -40,7 +40,7 @@ const LOOKS = Object.fromEntries(
 
 /** A name as it is shown: one line, without signs that hide or turn text, 60 characters at most. */
 export const cleanName = (name) =>
-  [...(typeof name === 'string' ? name : '').slice(0, 500).replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u115f\u1160\u3164\uffa0]/gu, ' ').replace(/\p{M}{3,}/gu, '').replace(/\s+/g, ' ').trim()]
+  [...(typeof name === 'string' ? name : '').slice(0, 500).replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u115f\u1160\u2800\u3164\uffa0]/gu, ' ').replace(/\p{M}{3,}/gu, '').replace(/\s+/g, ' ').trim()]
     .slice(0, MAX)
     .join('');
 
@@ -54,7 +54,7 @@ export const looksOf = (name) =>
     .replace(/[^\p{L}\p{N}]/gu, '');
 
 /** Does what they wrote read like this name (or begin with it: "Ann (you)", "Ann Smith" for Ann)? */
-const readsLike = (written, name) => {
+export const readsLike = (written, name) => {
   const known = looksOf(name);
   const theirs = looksOf(written);
   return Boolean(known) && (theirs === known || (known.length >= 3 && theirs.startsWith(known)));
