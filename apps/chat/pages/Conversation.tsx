@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { npub } from '../../../shared/account.js';
 import { fingerprint } from '../../../shared/events.js';
 import { uploadFile } from '../../../shared/files.js';
+import { shownName } from '../../../shared/names.js';
 import { BackLink } from '../../../ui/BackLink';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
@@ -44,7 +45,7 @@ export function Conversation({ pk, draft = '', focus = '' }: { pk: string; draft
   }, [dm, pk, version]);
 
   // the friend's name, else the signed one, else the key's fingerprint
-  const name = people?.friends?.().find((f: any) => f.pk === pk)?.name || signed || fingerprint(pk);
+  const name = shownName(pk, signed, people, identity.alias);
   const friend = Boolean(people?.isFriend(pk));
   const asked = Boolean(people?.outgoing().some((r: any) => r.pk === pk));
   const blocked = Boolean(blocks?.isBlocked(pk));

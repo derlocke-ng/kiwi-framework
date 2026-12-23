@@ -467,25 +467,47 @@ export class RelayPool {
     return [...events.values()];
   }
 
-  /** What one relay holds for these filters (until its EOSE or `ms`). Rejects when the relay is not connected. */
-  fetchFrom(url, filters, { ms = 8000 } = {}) {
+  /** The relays (of one network, or all) that are connected now. */
+  openUrls(network = null) {
+    return this.urlsOf(network).filter((url) => this.relays.get(url)?.relay.connected);
+  }
+
+  /**
+   * What one relay holds for these filters. Rejects when the relay is not connected. `strict`: only the relay's own
+   * "that is all" counts, and what came until `ms` or until it closed the question is no answer (rejected): for whoever
+   * takes an event that is missing for one that is not there. Else what came by then.
+   * @param {string} url
+   * @param {any[]} filters
+   * @param {{ ms?: number, strict?: boolean }} [options]
+   * @returns {Promise<any[]>}
+   */
+  fetchFrom(url, filters, { ms = 8000, strict = false } = {}) {
     const entry = this.relays.get(url);
     if (!entry?.relay.connected) return Promise.reject(new Error('offline'));
     return new Promise((resolve, reject) => {
       const events = [];
       let sub;
-      const t = setTimeout(() => finish(), ms);
-      const finish = () => {
+      let over = false;
+      const finish = (said) => {
+        if (over) return; // close() below calls onclose at once: what the relay has said is not taken back by that
+        over = true;
         clearTimeout(t);
         try {
           sub?.close();
         } catch {
           /* closed already */
         }
-        resolve(events);
+        if (said || !strict) resolve(events);
+        else reject(new Error('no answer'));
       };
+      const t = setTimeout(() => finish(false), ms);
       try {
-        sub = entry.relay.subscribe(filters, { onevent: (e) => events.push(e), oneose: finish, onclose: finish });
+        sub = entry.relay.subscribe(filters, {
+          eoseTimeout: ms + 1000, // nostr-tools says "that is all" by itself after a while: not before this has ended
+          onevent: (e) => events.push(e),
+          oneose: () => finish(true),
+          onclose: () => finish(false),
+        });
       } catch (err) {
         clearTimeout(t);
         reject(err);
@@ -762,6 +784,9 @@ export class ScopedPool {
   }
   get online() {
     return this.all.onlineOf(this.network);
+  }
+  openUrls(network = this.network) {
+    return this.all.openUrls(network);
   }
   urlsOf(network = this.network) {
     return this.all.urlsOf(network);

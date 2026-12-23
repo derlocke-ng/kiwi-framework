@@ -101,20 +101,25 @@ export class EventStore {
     }
   }
 
-  /** Matching events, newest first, honouring the largest limit among the filters. */
-  query(filters) {
-    const out = [];
+  /** Matching events, newest first; each filter's own limit, and at most `cap` of each (as strfry's maxFilterLimit). */
+  query(filters, cap = Number.POSITIVE_INFINITY) {
+    const all = [];
     for (const event of [...this.events.values()]) {
-      if (expired(event)) {
-        this.events.delete(event.id);
-        continue;
-      }
-      if (matchFilters(filters, event)) out.push(event);
+      if (expired(event)) this.events.delete(event.id);
+      else if (matchFilters(filters, event)) all.push(event);
     }
-    out.sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
-    const limits = filters.map((f) => f.limit).filter((l) => Number.isInteger(l) && l >= 0);
-    const limit = limits.length === filters.length ? Math.max(...limits) : Infinity;
-    return out.slice(0, limit);
+    all.sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+    const out = new Set();
+    for (const f of filters) {
+      let left = Math.min(cap, Number.isInteger(f.limit) && f.limit >= 0 ? f.limit : Number.POSITIVE_INFINITY);
+      for (const event of all) {
+        if (left <= 0) break;
+        if (!matchFilters([f], event)) continue;
+        out.add(event);
+        left--;
+      }
+    }
+    return all.filter((event) => out.has(event));
   }
 
   get size() {
@@ -125,9 +130,10 @@ export class EventStore {
 /**
  * The relay for development and tests. It answers this machine alone unless told otherwise (`host`, HOST=0.0.0.0): it
  * keeps everything it is given and answers every question in full, as the suites need, so it is no relay for anyone
- * else (0.34.3: until then it listened on every interface).
+ * else (0.34.3: until then it listened on every interface). `cap`: the most events it hands over for one filter, as
+ * public relays have it.
  */
-export function startRelay({ port = 0, host = '127.0.0.1', dir = null, name = 'dev relay', country = 'DE', auth = null } = {}) {
+export function startRelay({ port = 0, host = '127.0.0.1', dir = null, name = 'dev relay', country = 'DE', auth = null, cap = Number.POSITIVE_INFINITY } = {}) {
   if (dir) fs.mkdirSync(dir, { recursive: true });
   const store = new EventStore(dir ? path.join(dir, 'events.jsonl') : null);
   const info = {
@@ -205,7 +211,7 @@ export function startRelay({ port = 0, host = '127.0.0.1', dir = null, name = 'd
         if (typeof id !== 'string' || !filters.length) return send(ws, ['NOTICE', 'invalid: REQ needs an id and filters']);
         if (client.subs.size >= info.limitation.max_subscriptions && !client.subs.has(id)) return send(ws, ['CLOSED', id, 'error: too many subscriptions']);
         client.subs.set(id, filters);
-        for (const event of store.query(filters).reverse()) send(ws, ['EVENT', id, event]);
+        for (const event of store.query(filters, cap).reverse()) send(ws, ['EVENT', id, event]);
         send(ws, ['EOSE', id]);
       } else if (type === 'AUTH' && auth) {
         // NIP-42: a kind 22242 event naming this connection's challenge, fresh, properly signed

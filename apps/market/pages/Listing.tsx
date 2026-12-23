@@ -8,6 +8,7 @@ import { npub } from '../../../shared/account.js';
 import { relTime, tErr } from '../../../shared/i18n.js';
 import { REPORT_TYPES } from '../../../shared/moderation.js';
 import { isModerator } from '../../../shared/spaces.js';
+import { encodePart } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { confirmDialog, openMenu } from '../../../ui/dialogs';
 import { useBlocks, useHidden, useIdentity, useKiwi, usePeople, useSpace, useT, useTrusts } from '../../../ui/hooks';
@@ -151,9 +152,7 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
   const isSaved = saved.includes(listing.address);
   const link = () => `${location.href.split('#')[0]}${listingHash(listing, spaceLinkQuery(kiwi))}`;
   const chat = chatMount();
-  const message = chat
-    ? `${kiwi.base}${chat.id}/#/dm/${listing.pubkey}?text=${encodeURIComponent(t('mk.draft', { title: listing.title, link: link() }))}`
-    : null;
+  const message = chat ? `${kiwi.base}${chat.id}/#/dm/${listing.pubkey}?text=${encodePart(t('mk.draft', { title: listing.title, link: link() }))}` : null;
   const toggleSave = () =>
     prefs
       .set({ saved: isSaved ? saved.filter((a) => a !== listing.address) : [...saved, listing.address].slice(-200) })

@@ -7,7 +7,9 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { DirectMessages } from '../../../shared/chat.js';
 import { fingerprint } from '../../../shared/events.js';
 import { relTime } from '../../../shared/i18n.js';
+import { shownName } from '../../../shared/names.js';
 import { hintQuery } from '../../../shared/relaylists.js';
+import { encodePart } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, useKiwi, usePeople, useT } from '../../../ui/hooks';
 import { toast, toastError } from '../../../ui/toast';
@@ -70,7 +72,7 @@ function NewGroup({ onClose }: { onClose: () => void }) {
       const pub = await groups.create(name, { myName, open: f.get('open') === 'on' });
       const g = groups.entry(pub);
       onClose();
-      go(`#/group/${pub}/${g.host}/${g.invite}/${encodeURIComponent(name)}`);
+      go(`#/group/${pub}/${g.host}/${g.invite}/${encodePart(name)}`);
     } catch (err) {
       setBusy(false);
       toastError(err);
@@ -121,7 +123,7 @@ function Messages({ convs }: { convs: any[] }) {
   const identity = useIdentity();
   const [picking, setPicking] = useState(false);
   // the friend's name, else the name the other side signs their messages with, else the key's fingerprint
-  const name = (c: any) => people?.friends?.().find((f: any) => f.pk === c.conv)?.name || (c.from !== identity.pk && c.name) || fingerprint(c.conv);
+  const name = (c: any) => shownName(c.conv, c.from !== identity.pk ? c.name : '', people, identity.alias);
   const unread = (c: any) => c.from !== identity.pk && DirectMessages.timeOf(c) > dm.lastRead(c.conv);
   const pinned: string[] = groups?.pinned() || [];
   const sorted = pinnedFirst(convs, (c) => c.conv, pinned);
@@ -182,7 +184,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
       const r = await groups.acceptInvite(id);
       if (r?.type === 'group') {
         const g = groups.entry(r.pub);
-        go(`#/group/${r.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(g.name || '')}`);
+        go(`#/group/${r.pub}/${g.host}/${g.invite || '-'}/${encodePart(g.name || '')}`);
       } else if (r?.type === 'room') go(`#/room/${encodeURIComponent(r.secret)}${r.relays?.length ? `?${hintQuery(r.relays)}` : ''}`);
     } catch (err) {
       toastError(err);
@@ -255,7 +257,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
         <ul className="convs" id="groupList">
           {knocks.map((k) => (
             <li key={`knock-${k.pub}`} className="knocking">
-              <a href={`#/group/${k.pub}/${k.host}/${k.invite}/${encodeURIComponent(k.name)}`} className="conv">
+              <a href={`#/group/${k.pub}/${k.host}/${k.invite}/${encodePart(k.name)}`} className="conv">
                 <span className="avatar" aria-hidden="true">
                   <Icon name="users" />
                 </span>
@@ -271,7 +273,7 @@ function GroupsTab({ convs }: { convs: any[] }) {
             const asking = g.host === identity.pk ? groups.requests(g.pub) : [];
             return (
               <li key={g.pub} className={`${unread(g.pub) ? 'unread' : ''}${pinned.includes(g.pub) ? ' pinned' : ''}`} data-group={g.pub.slice(0, 12)}>
-                <a href={`#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(groups.info(g.pub)?.name || g.name)}`} className="conv">
+                <a href={`#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodePart(groups.info(g.pub)?.name || g.name)}`} className="conv">
                   <span className="avatar" aria-hidden="true">
                     <Icon name="users" />
                   </span>
@@ -280,12 +282,12 @@ function GroupsTab({ convs }: { convs: any[] }) {
                     <span className="conv-preview">
                       {asking.length
                         ? asking.length === 1
-                          ? t('chat.group.asking', { name: asking[0].name || fingerprint(asking[0].pk) })
+                          ? t('chat.group.asking', { name: shownName(asking[0].pk, asking[0].name, people, identity.alias) })
                           : t('chat.group.askingMany', { n: asking.length })
                         : c
                           ? c.system
-                            ? preview(t, c, identity.pk, (pk) => c.name || fingerprint(pk))
-                            : `${c.from === identity.pk ? t('chat.you') : c.name || fingerprint(c.from)}: ${preview(t, c)}`
+                            ? preview(t, c, identity.pk, (pk) => shownName(pk, c.name, people, identity.alias))
+                            : `${c.from === identity.pk ? t('chat.you') : shownName(c.from, c.name, people, identity.alias)}: ${preview(t, c)}`
                           : t('chat.group.members', { n: groups.members(g.pub).length })}
                     </span>
                   </span>

@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { openFile } from '../../../shared/files.js';
 import { relTime, tErr } from '../../../shared/i18n.js';
+import { encodePart } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useGroups, useIdentity, useKiwi, useMessages, usePeople, useT } from '../../../ui/hooks';
 import { chatMount } from '../../../ui/notify';
@@ -41,7 +42,7 @@ export function Received() {
     if (!chat) return null;
     if (!m.group) return `${kiwi.base}${chat.id}/#/dm/${m.conv}`;
     const g = groups?.entry(m.conv);
-    return g ? `${kiwi.base}${chat.id}/#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodeURIComponent(g.name || '')}` : null;
+    return g ? `${kiwi.base}${chat.id}/#/group/${g.pub}/${g.host}/${g.invite || '-'}/${encodePart(g.name || '')}` : null;
   };
   const who = (m: any) => (people?.isFriend(m.from) ? people.nameOf(m.from) : m.name || t('pl.someone'));
   const download = async (m: any) => {

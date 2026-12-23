@@ -18,7 +18,7 @@ import { addressOf, isHex64, KINDS, makeAddressable, now, seal, sign } from '../
 import { destinationsFor, isCountry, isDestination } from '../../../shared/countries.js';
 import { keyTag, SpaceSeal } from '../../../shared/sealed.js';
 import { sellerTags } from '../../../shared/sellers.js';
-import { fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
+import { encodePart, fail, randomId, safeDecode, writtenAt } from '../../../shared/util.js';
 
 export { keyTag };
 
@@ -104,7 +104,7 @@ export function searchWords({ category = null, country = null, pickup = false })
 }
 
 /** A listing's route: `#/l/<seller>/<d>`, with the space and hints in the query (ui/spaces.ts). */
-export const listingHash = (listing, query = '') => `#/l/${listing.pubkey}/${encodeURIComponent(listing.d)}${query ? `?${query}` : ''}`;
+export const listingHash = (listing, query = '') => `#/l/${listing.pubkey}/${encodePart(listing.d)}${query ? `?${query}` : ''}`;
 
 /** The expiration a listing carries (NIP-40), in seconds, or 0. */
 export const expiresAt = (ev) => Number(ev?.tags?.find((t) => t[0] === 'expiration')?.[1]) || 0;

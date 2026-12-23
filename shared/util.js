@@ -134,3 +134,11 @@ export function watchStorage(fn, { onHide, onReturn } = {}) {
     removeEventListener('pageshow', show);
   };
 }
+
+/** Half of a character that takes two places (an emoji cut in the middle, or sent that way): encodeURIComponent throws on it. */
+const HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+export const wellFormed = (text) => String(text ?? '').replace(HALF, '\ufffd');
+/** The first `n` places of a text, never half a character at the end. */
+export const clip = (text, n) => wellFormed(String(text ?? '').slice(0, n));
+/** encodeURIComponent for text other people wrote: a link is never what a page goes down over. */
+export const encodePart = (text) => encodeURIComponent(wellFormed(text));

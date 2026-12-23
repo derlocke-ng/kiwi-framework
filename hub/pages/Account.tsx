@@ -18,6 +18,7 @@ import {
   nsec,
   passwordIssue,
   pubkeyOf,
+  putSignpost,
   upgradeAccount,
 } from '../../shared/account.js';
 import { MOUNTS } from '../../shared/apps.js';
@@ -332,6 +333,7 @@ export function Account({ full = false }: { full?: boolean }) {
             /* the relays did not take it: the account page offers it again */
           }
         }
+        if (!found.signpost) await putSignpost(kiwi.net, lookup, sk); // an account from before 0.38.2
         next = { sk, pk, alias, accountPk: lookup.lookupPk, accountVersion, created: Date.now(), since, ...(root ? { root } : {}) };
       } else {
         // a key, and after it its second secret when it comes from another device of this hub

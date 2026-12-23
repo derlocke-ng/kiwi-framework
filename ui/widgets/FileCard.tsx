@@ -57,7 +57,8 @@ export function FileCard({
     setBusy(true);
     try {
       const bytes = await openFile(file, { servers: kiwi.mediaServers() });
-      const url = URL.createObjectURL(new Blob([bytes], { type: file.type }));
+      // saved, never opened here: its type is the sender's word (MediaImage.tsx)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       const a = document.createElement('a');
       a.href = url;
       a.download = file.name;

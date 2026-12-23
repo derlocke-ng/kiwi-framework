@@ -97,6 +97,8 @@ export class People {
   }
 
   stop() {
+    this.stopped = true;
+    if (this.skipping) clearTimeout(this.skipping);
     this.sub?.close();
     this.offStore?.();
     this.offJudge?.();
@@ -291,6 +293,7 @@ export class People {
   }
 
   async handle(ev, network = null) {
+    if (this.stopped) return;
     const seen = this.settings.get('seen', []);
     if (seen.includes(ev.id) || this.skip.has(ev.id.slice(0, 16))) return;
     let rumor;
@@ -381,7 +384,7 @@ export class People {
   skipNext(id) {
     this.skip.add(id.slice(0, 16));
     if (this.skip.size > MAX_SKIP) this.skip = new Set([...this.skip].slice(-MAX_SKIP / 2));
-    if (this.skipping) return;
+    if (this.skipping || this.stopped) return;
     this.skipping = setTimeout(() => {
       this.skipping = null;
       store.set(this.skipKey, [...this.skip]);

@@ -10,7 +10,7 @@ import { isModerator } from '../../../shared/spaces.js';
 import { store } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useIdentity, useKiwi, usePeople, useSpace, useT } from '../../../ui/hooks';
-import { useEvents } from '../../../ui/useEvents';
+import { useEvents, useFilled } from '../../../ui/useEvents';
 import { Feed } from '../../../ui/widgets/Feed';
 import { useFeed, useOpened, useSocial } from '../state';
 import { Compose } from './Compose';
@@ -27,10 +27,14 @@ export const matches = (entry: any, q: string) => {
   return entry.text.toLowerCase().includes(s) || entry.tags.includes(tag) || entry.name.toLowerCase().includes(s);
 };
 
-/** A list of entries from `filters`: opened, the unreadable and deleted left out, their likes, comments and reports followed. */
-export function useEntries(filters: Record<string, unknown>[], only: (entry: any) => boolean = () => true) {
+/**
+ * A list of entries from `filters`: opened, the unreadable and deleted left out, their likes, comments and reports
+ * followed. `only`: which of them show; `pageSize`: how many make a page, however many had to be read for it (`any`:
+ * those that do not show make it too).
+ */
+export function useEntries(filters: Record<string, unknown>[], only: (entry: any) => boolean = () => true, { pageSize = 20, any = false } = {}) {
   const { data, social } = useFeed();
-  const feed = useEvents({ filters, pageSize: 20, accept: (ev) => data.inSpace(ev) });
+  const feed = useEvents({ filters, pageSize, accept: (ev) => data.inSpace(ev) });
   const opened = useOpened(feed.events, (ev) => data.openEntry(ev));
   const all: any[] = useMemo(
     () =>
@@ -45,7 +49,9 @@ export function useEntries(filters: Record<string, unknown>[], only: (entry: any
     social.watch(all.map((e: any) => e.address));
   }, [all, social]);
   const entries = useMemo(() => all.filter(only), [all, only]);
-  return { ...feed, entries, opening: feed.events.some((ev) => !opened.has(ev.id)) };
+  const opening = feed.events.some((ev) => !opened.has(ev.id));
+  const filled = useFilled(feed, any ? all.length : entries.length, opening, pageSize);
+  return { ...feed, ...filled, entries, opening };
 }
 
 const isSpace = (e: any) => e.audience === 'space';
@@ -87,7 +93,7 @@ export function FeedView() {
   const reportedDiaries =
     tab === 'review' && version >= 0 ? allDiaries.filter((x: any) => x.audience === 'space' && x.pubkey !== id.pk && social.pending(x.address) > 0) : [];
   const waiting = useCallback((e: any) => version >= 0 && isSpace(e) && e.pubkey !== id.pk && social.pending(e.address) > 0, [social, version, id.pk]);
-  const list = useEntries(filters, tab === 'space' ? isSpace : tab === 'review' ? waiting : anyEntry);
+  const list = useEntries(filters, tab === 'space' ? isSpace : tab === 'review' ? waiting : anyEntry, { any: tab === 'review' });
   const shown = list.entries.filter((e: any) => matches(e, query));
   const empty = query
     ? t('fd.noMatch')
@@ -149,8 +155,9 @@ export function FeedView() {
           keyOf={(e: any) => e.address}
           renderItem={(e: any) => <EntryCard entry={e} onEdit={(entry) => setCompose({ existing: entry })} onTag={(tag) => setQuery(`#${tag}`)} />}
           hasMore={list.hasMore}
-          loading={list.loading || list.opening}
+          loading={list.loading}
           onLoadMore={list.loadMore}
+          autoLoad={!list.stalled}
           empty={tab === 'review' && reportedDiaries.length ? null : <p className="empty">{empty}</p>}
         />
       )}

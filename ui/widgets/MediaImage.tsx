@@ -28,6 +28,9 @@ export interface Media extends MediaFile {
   thumb?: MediaFile;
 }
 
+// What a photo's address may say it is. The sender names the type, and the address belongs to this site: opened in a
+// tab of its own, an SVG or a page would run its script here with everything the person has.
+const PHOTO = /^image\/(jpe?g|png|gif|webp|avif|bmp)$/i;
 const KEEP = 60;
 const KEEP_BYTES = 64 * 1024 * 1024;
 const cache = new Map<string, Promise<Blob>>();
@@ -51,7 +54,9 @@ export function loadMedia(media: Media, servers: string[], small = false, foreig
     cache.set(id, known);
     return known;
   }
-  const loading = openMedia(media, { servers, small, foreign }).then((bytes: Uint8Array) => new Blob([bytes as BlobPart], { type: media.mime }));
+  const loading = openMedia(media, { servers, small, foreign }).then(
+    (bytes: Uint8Array) => new Blob([bytes as BlobPart], { type: PHOTO.test(media.mime) ? media.mime : 'application/octet-stream' }),
+  );
   loading.then(
     (blob) => {
       sizes.set(id, blob.size);

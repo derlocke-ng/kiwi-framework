@@ -92,7 +92,7 @@ export class Audiences {
     this.queue = Promise.resolve();
     this.timer = null;
     // keys come as rumors through the inbox; it replays what the device holds when it starts, which may be before we do
-    this.offRumor = inbox?.onRumor(KINDS.AUDIENCE_KEY, (rumor) => (this.ready ? this.receive(rumor) : this.pending.push(rumor)));
+    this.offRumor = inbox?.onRumor(KINDS.AUDIENCE_KEY, (rumor) => (this.ready ? this.receive(rumor) : new Promise((done) => this.pending.push([rumor, done]))));
   }
 
   async start() {
@@ -112,7 +112,7 @@ export class Audiences {
       this.emit();
       this.soon();
     });
-    for (const r of this.pending.splice(0)) this.receive(r);
+    for (const [r, done] of this.pending.splice(0)) done(this.receive(r));
     // friends and circles change on any page: the audiences follow (after the people settings have synced)
     this.offPeople = this.people?.onChange(() => this.soon());
     this.soon(4000);

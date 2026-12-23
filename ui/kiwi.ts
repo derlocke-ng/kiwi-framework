@@ -41,6 +41,7 @@ import { Sync } from '../shared/sync.js';
 import { applyTheme, setAccent, setTheme, watchDeviceSettings } from '../shared/theme.js';
 import { store, watchStorage } from '../shared/util.js';
 import { guardVault } from '../shared/vaultkeys.js';
+import { clearKept } from '../shared/wipe.js';
 import { toast } from './toast';
 
 export interface Identity {
@@ -194,6 +195,24 @@ export class Kiwi {
     this.standing?.again();
     this.touchDevice();
     this.lookAfterRoot();
+  }
+
+  /**
+   * Everything of the person on this device goes: the key, what is stored, what the pages remember. The modules and
+   * the relays are stopped first, so nothing that is still arriving is written behind it. The page is to be left then.
+   */
+  async wipe(): Promise<void> {
+    forgetIdentity(); // first: whatever fails below, the key is gone
+    for (const m of [this.suite, this.people, this.messages, this.groups, this.audiences, this.blocks, this.pq, this.pins, this.standing, this.spaces])
+      m?.stop?.();
+    this.whole.sync.close();
+    this.whole.pool.close();
+    try {
+      await this.whole.db.clear();
+    } finally {
+      clearKept();
+      addEventListener('pagehide', () => clearKept(), { once: true }); // and what a screen still open wrote in between
+    }
   }
 
   // ---- the second secret (shared/account.js) ----

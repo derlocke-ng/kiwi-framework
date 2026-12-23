@@ -95,7 +95,7 @@ function Comments({ entry }: { entry: any }) {
 export function EntryPage({ pk, d, foreign }: { pk: string; d: string; foreign?: { address: string; from: string | null } | null }) {
   const t = useT();
   const [editing, setEditing] = useState<any>(null);
-  const list = useEntries([{ kinds: [KINDS.FEED_ENTRY], authors: [pk], '#d': [d] }]);
+  const list = useEntries([{ kinds: [KINDS.FEED_ENTRY], authors: [pk], '#d': [d] }], undefined, { pageSize: 1 });
   const entry = list.entries[0];
   return (
     <div className="entry-page">
@@ -120,7 +120,7 @@ export function EntryPage({ pk, d, foreign }: { pk: string; d: string; foreign?:
           <EntryCard entry={entry} full onEdit={setEditing} />
           <Comments entry={entry} />
         </>
-      ) : list.loading || list.opening ? (
+      ) : list.loading ? (
         <p className="empty">{t('common.loading')}</p>
       ) : (
         <p className="empty" id="notForYou">

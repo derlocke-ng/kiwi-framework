@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext } from 'react';
 import { parseGroupLink } from '../../shared/groups.js';
 import { hintQuery, readHints } from '../../shared/relaylists.js';
-import { safeDecode, store } from '../../shared/util.js';
+import { encodePart, safeDecode, store } from '../../shared/util.js';
 import { useTick } from '../../ui/hooks';
 
 export const DmContext = createContext<any>(null);
@@ -65,7 +65,7 @@ export function parseRoute(hash: string): Route {
 export function parseJoinInput(text: string): string | null {
   const s = String(text || '').trim();
   const g = parseGroupLink(s);
-  if (g) return `#/group/${g.pub}/${g.host}/${g.invite}/${encodeURIComponent(g.name)}${g.relays.length ? `?${hintQuery(g.relays)}` : ''}`;
+  if (g) return `#/group/${g.pub}/${g.host}/${g.invite}/${encodePart(g.name)}${g.relays.length ? `?${hintQuery(g.relays)}` : ''}`;
   const m = s.match(/#\/room\/([^/?\s]+)/);
   const secret = m ? (safeDecode(m[1]) ?? '') : s;
   const relays = m ? readHints(new URLSearchParams(s.split('?')[1] || '')) : [];

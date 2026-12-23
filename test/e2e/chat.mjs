@@ -5,8 +5,9 @@
 // reaction, an edit, a pin and a deletion seen on the other side, the
 // search, a pinned conversation, disappearing messages; calls (a video
 // call answered, one declined, one missed); a room invitation;
-// groups (with a reaction, a reply and a timer); blocking; live rooms
-// between strangers, with nothing kept on the relay; German.
+// groups (with a reaction, a reply and a timer); blocking; a device wiped
+// and signed in again; live rooms between strangers, with nothing kept on
+// the relay; German.
 //
 // A distribution runs it against its own site:
 //   import { chatSuite } from 'kiwi-framework/test/e2e/chat.mjs';
@@ -291,7 +292,7 @@ export async function chatSuite(env, { app, settings, boards }) {
   await B.waitForSelector('#friendList [data-message]');
   assert.ok((await B.getAttribute('#friendList [data-message]', 'href')).includes(`#/dm/${pkA}`), 'the friends list messages a friend in the chat');
 
-  step('a group: A makes it and invites B directly; B is in without knocking, both talk under their names; A2 has it too');
+  step('a group: A makes it and invites B directly; B is in without knocking, both talk, a friend under the name one knows; A2 has it too');
   const groupMessages = (page) => texts(page, '#groupMessages .msg p');
   await open(A, '#/groups');
   await A.click('#newGroup');
@@ -306,6 +307,7 @@ export async function chatSuite(env, { app, settings, boards }) {
   await A.check('#pickPeople input[name=pk]', { force: true });
   await A.click('#pickPeople .btn-primary');
   await A.waitForSelector('.toast-success');
+  await A.waitForSelector(`#groupAwaited [data-remove="${pkB}"]`); // who holds the keys and has not come is shown to the host
   await open(B, '#/groups');
   await until(async () => (await B.$$('#invites [data-accept]')).length === 1, 'B is asked: an invitation, not a group that simply appears', 40000);
   assert.match(await B.textContent('#invites'), /Crew/);
@@ -316,9 +318,12 @@ export async function chatSuite(env, { app, settings, boards }) {
   await say(B, 'hello crew', '#groupComposer');
   await until(async () => (await groupMessages(A)).includes('hello crew'), 'B’s message on A', 30000);
   await until(async () => (await A.textContent('#groupMembers')).split(':')[0].trim().startsWith('2'), 'two in, on A', 20000);
+  assert.ok(await absent(A, '#groupAwaited'), 'and nobody is waited for');
   await say(A, 'welcome', '#groupComposer');
   await until(async () => (await groupMessages(B)).join('|') === 'hello crew|welcome', 'A’s answer on B', 30000);
-  assert.ok((await texts(B, '#groupMessages .nick')).includes('Ada'), 'under A’s name');
+  const known = await B.evaluate((pk) => window.kiwi.people.friends().find((f) => f.pk === pk)?.name, pkA);
+  assert.ok(known, 'B knows A by a name');
+  assert.ok((await texts(B, '#groupMessages .nick')).includes(known), 'and A stands under it in the group too, whatever name they give there');
   await act(B, 'welcome', 'reply', '#groupMessages');
   await say(B, 'thanks', '#groupComposer');
   await until(async () => (await A.textContent(`${bubble('thanks', '#groupMessages')} .quote`).catch(() => '')).includes('welcome'), 'a reply in the group', 30000);
@@ -598,6 +603,41 @@ export async function chatSuite(env, { app, settings, boards }) {
   await open(B);
   await B.waitForSelector(`#convs li[data-conv="${pkS.slice(0, 12)}"]`); // the list is drawn
   assert.equal((await B.$$(rowOfA)).length, 0, 'nothing from a blocked person');
+
+  step('A wipes the other device: nothing of A is left on it, and signing in again brings the conversations and the groups back');
+  await open(A, '#/groups');
+  await A.click('#newGroup');
+  await A.fill('#groupForm [name=name]', 'After the wipe');
+  await A.fill('#groupForm [name=myName]', 'Ada');
+  await A.click('#groupForm [type=submit]');
+  await A.waitForSelector('#groupComposer textarea', { timeout: 15000 });
+  await say(A, 'still here', '#groupComposer');
+  await open(A2, '#/groups');
+  await until(async () => (await texts(A2, '#groupList .conv-name')).includes('After the wipe'), 'the group is on A2', 30000);
+  await open(A2);
+  await A2.waitForSelector(`#convs li[data-conv="${pkB.slice(0, 12)}"]`);
+  await A2.goto(`${SETTINGS}#thisDevice`);
+  A2.removeAllListeners('dialog');
+  A2.on('dialog', (d) => d.accept());
+  await Promise.all([A2.waitForEvent('framenavigated'), A2.click('#thisDevice [data-act=wipe]')]);
+  await A2.waitForLoadState('load');
+  const remains = await A2.evaluate((pk) => Object.entries(localStorage).filter(([k, v]) => `${k} ${v}`.includes(pk.slice(0, 16))).map(([k]) => k), pkA);
+  assert.deepEqual(remains, [], 'nothing kept that names A');
+  assert.equal(await A2.evaluate(() => localStorage.getItem('wjs.relays') !== null), true, 'the relays are the device’s');
+  await A2.goto(SETTINGS);
+  await A2.waitForSelector('#authForm');
+  await A2.fill('#authForm [name=alias]', alias);
+  await A2.fill('#authForm [name=pass]', pass);
+  await A2.click('#authBtn');
+  await until(async () => (await A2.textContent('#accountBody')).includes(alias), 'A2 signed in again', 60000);
+  await open(A2);
+  await A2.waitForSelector(`#convs li[data-conv="${pkB.slice(0, 12)}"]`, { timeout: 40000 });
+  await talk(A2, pkB);
+  await until(async () => (await messages(A2)).includes('while you were away'), 'the messages are back', 30000);
+  await open(A2, '#/groups');
+  await until(async () => (await texts(A2, '#groupList .conv-name')).includes('After the wipe'), 'the group is back', 30000);
+  await A2.click('#groupList .conv');
+  await until(async () => (await groupMessages(A2)).includes('still here'), 'with what was said in it', 30000);
 
   step('a live room: two strangers talk, a latecomer sees nothing from before, the relay keeps nothing');
   const secret = `room${Date.now().toString(36)}abcdef`;

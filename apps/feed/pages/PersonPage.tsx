@@ -15,7 +15,7 @@ import { Feed } from '../../../ui/widgets/Feed';
 import { Guard } from '../../../ui/widgets/Guard';
 import { useNameOf } from '../state';
 import { Compose } from './Compose';
-import { DiaryCard, useDiaries } from './Diaries';
+import { DiaryCard, useDiariesOf } from './Diaries';
 import { EntryCard } from './EntryCard';
 import { useEntries } from './FeedView';
 
@@ -30,7 +30,7 @@ export function PersonPage({ pk }: { pk: string }) {
   const [editing, setEditing] = useState<any>(null);
   const list = useEntries([{ kinds: [KINDS.FEED_ENTRY], authors: [pk], ...(space ? { '#a': [space.address] } : {}) }]);
   const written = list.entries.find((e: any) => e.name)?.name || '';
-  const diaries = useDiaries().list.filter((x: any) => x.pubkey === pk);
+  const diaries = useDiariesOf(pk).list;
   const pinnedDiaries = diaries.filter((x: any) => x.pinned);
   const pinnedEntries = list.entries.filter((e: any) => e.pinned);
   const me = pk === id.pk;
@@ -117,8 +117,9 @@ export function PersonPage({ pk }: { pk: string }) {
         keyOf={(e: any) => e.address}
         renderItem={(e: any) => <EntryCard entry={e} onEdit={setEditing} />}
         hasMore={list.hasMore}
-        loading={list.loading || list.opening}
+        loading={list.loading}
         onLoadMore={list.loadMore}
+        autoLoad={!list.stalled}
         empty={<p className="empty">{t(me ? 'fd.emptyMine' : 'fd.emptyPerson')}</p>}
       />
       {editing ? <Compose existing={editing} onClose={() => setEditing(null)} /> : null}

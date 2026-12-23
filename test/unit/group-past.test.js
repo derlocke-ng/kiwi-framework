@@ -98,6 +98,7 @@ async function look(d, pub) {
   for (const k of [...mem.keys()]) if (k.startsWith('groups.mend.') || k.startsWith('wjs.groups.mend.')) mem.delete(k);
   assert.equal([...mem.keys()].some((k) => k.includes('groups.mend')), false);
   await d.groups.tend(pub);
+  await d.groups.minding; // in a line of its own, so no removal waits for it
 }
 /** The same person on a device that has nothing yet; the page of theirs open so far goes first (here they share a localStorage). */
 async function anew(r, who, open) {

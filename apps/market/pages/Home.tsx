@@ -11,7 +11,7 @@ import { store } from '../../../shared/util.js';
 import { Icon } from '../../../ui/components';
 import { useIdentity, useKiwi, useSpace, useT } from '../../../ui/hooks';
 import { Guard } from '../../../ui/widgets/Guard';
-import { CATEGORIES } from '../data/market.js';
+import { CATEGORIES, searchWords, wordsOf } from '../data/market.js';
 import { useListings, useMarket, usePrefs, useSellers } from '../state';
 import { Compose } from './Compose';
 import { ListingCard } from './Listing';
@@ -24,10 +24,13 @@ const matches = (l: any, q: string) => {
   return !s || `${l.title} ${l.text} ${l.price}`.toLowerCase().includes(s);
 };
 
-function Grid({ filters, query, empty }: { filters: Record<string, unknown>[]; query: string; empty: string }) {
+function Grid({ filters, words, query, empty }: { filters: Record<string, unknown>[]; words: string[] | null; query: string; empty: string }) {
   const t = useT();
   const list = useListings(filters);
-  const shown = list.listings.filter((l: any) => matches(l, query));
+  // The labels a relay searches by are the seller's word, and outside the seal: a listing is found under what it says
+  // it is, not under every category and country there is. One sealed to friends carries no labels, nor needs them.
+  const asked = (l: any) => !words || wordsOf(l).some((w) => words.includes(w));
+  const shown = list.listings.filter((l: any) => asked(l) && matches(l, query));
   return (
     <>
       {shown.length ? (
@@ -40,12 +43,12 @@ function Grid({ filters, query, empty }: { filters: Record<string, unknown>[]; q
             </li>
           ))}
         </ul>
-      ) : list.loading || list.opening ? (
+      ) : list.loading ? (
         <p className="empty">{t('common.loading')}</p>
       ) : (
         <p className="empty">{query ? t('mk.noMatch') : empty}</p>
       )}
-      {list.hasMore && shown.length ? (
+      {list.hasMore ? (
         <div className="feed-more">
           <button type="button" className="btn btn-sm" data-act="more" disabled={list.loading} onClick={list.loadMore}>
             {list.loading ? t('common.loading') : t('feed.loadMore')}
@@ -80,7 +83,8 @@ export function Home() {
   const canSell = !sellers.ruled || isModerator(space, id.pk) || sellers.status(id.pk).ok === true;
   const where = country ?? String(prefs.get('country') || '');
   const inSpace = space ? { '#a': [space.address] } : {};
-  const labels = data.labelsFor({ category: category || null, country: where || null, pickup });
+  const search = { category: category || null, country: where || null, pickup };
+  const labels = data.labelsFor(search);
   const saved: string[] = prefs.get('saved', []) || [];
   const filters =
     view === 'mine'
@@ -146,7 +150,12 @@ export function Home() {
       {view === 'saved' && !saved.length ? (
         <p className="empty">{t('mk.emptySaved')}</p>
       ) : (
-        <Grid filters={filters} query={query} empty={t(view === 'mine' ? 'mk.emptyMine' : where ? 'mk.emptyHere' : 'mk.empty')} />
+        <Grid
+          filters={filters}
+          words={view === 'all' ? searchWords(search) : null}
+          query={query}
+          empty={t(view === 'mine' ? 'mk.emptyMine' : where ? 'mk.emptyHere' : 'mk.empty')}
+        />
       )}
       {compose ? (
         canSell ? (

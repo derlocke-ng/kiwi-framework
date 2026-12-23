@@ -18,12 +18,25 @@
 // Whose reports mark and fold is the hub's to say (shared/standing.js, 0.38):
 // accounts a moderator has long seen and that have posted, not whatever key
 // was made a minute ago. The moderators see everyone's (`pending`).
+//
+// A relay hands over its newest few hundred events for a question. So what
+// decides is asked for by itself (0.38.2): what the moderators said apart from
+// everyone's reports, those apart from likes and comments, and further back
+// where there is much. Until then five hundred events by throwaway keys hid a
+// moderator's mark or report from everyone who opened the page.
 import { addressOf, KINDS, now, sign, supersedes } from './events.js';
-import { isModerator, spaceTag } from './spaces.js';
+import { FULL, readBack } from './paging.js';
+import { isModerator, moderatorsOf, spaceTag } from './spaces.js';
 
 const KINDS_SOCIAL = [KINDS.REACTION, KINDS.REPORT, KINDS.FEED_COMMENT, KINDS.LABEL];
 const CHUNK = 100;
-const READ_WAIT = 3000; // ms an entry waits for the relays' answer about its marks, at most
+const GATHER = 20; // ms: a page's cards ask one by one, in one go; they are asked about together
+const READ_WAIT = 3000; // ms an entry waits for the slower relays' answers about its marks once one has answered (or none is there)
+const LIVE = 4; // questions kept open, each for the posts of a page; more become one that hears only what is new
+const BACK_PAGES = 6; // of 500, how far back reports, likes and comments are read where there are many
+const MODERATOR_PAGES = 20;
+const AHEAD = 600; // s: a date further ahead than clocks differ is no date (it would outlast every review)
+const REVIEW_AHEAD = 1200; // for a moderator's word, which is dated after what it answers
 const COLLAPSE_REPORTS = 3;
 const MARK_REPORTS = 2;
 
@@ -69,7 +82,9 @@ export class Social {
     this.marks = new Map(); // entry address -> Map(pk -> { mark, at, id }): kind 1985 marks, the newest per person (only moderators' count)
     this.comments = new Map(); // entry address -> Map(comment address -> event)
     this.read = new Set(); // entry addresses whose likes, reports and marks this device holds have been read
-    this.subs = [];
+    this.subs = []; // { close, list, done }: an open question about the posts in `list`
+    this.waiting = new Set(); // entry addresses to ask about in a moment
+    this.moderators = ''; // whose word was asked for
     this.listeners = new Set();
     this.timer = null;
     this.version = 0;
@@ -82,11 +97,16 @@ export class Social {
 
   start() {
     this.offStore = this.net.db.subscribe((ev) => this.receive(ev)); // anything stored from now on: the relays' and this device's own
-    this.offStanding = this.standing?.onChange(() => this.changed());
+    this.offStanding = this.standing?.onChange(() => {
+      this.moderatorsChanged();
+      this.changed();
+    });
     return this;
   }
 
   stop() {
+    this.stopped = true;
+    clearTimeout(this.gathering);
     this.offStore?.();
     this.offStanding?.();
     for (const s of this.subs) s.close();
@@ -97,34 +117,121 @@ export class Social {
 
   /** Follow these entries' likes, comments and reports (those not followed yet). */
   watch(addresses) {
-    const fresh = [...new Set(addresses)].filter((a) => a && !this.addresses.has(a));
-    if (!fresh.length) return;
-    for (const a of fresh) this.addresses.add(a);
-    for (let i = 0; i < fresh.length; i += CHUNK) this.load(fresh.slice(i, i + CHUNK)).catch(() => {});
+    for (const a of addresses) {
+      if (!a || this.addresses.has(a)) continue;
+      this.addresses.add(a);
+      this.waiting.add(a);
+    }
+    if (!this.waiting.size || this.gathering) return;
+    this.gathering = setTimeout(() => {
+      this.gathering = null;
+      const fresh = [...this.waiting];
+      this.waiting.clear();
+      for (let i = 0; i < fresh.length; i += CHUNK) this.load(fresh.slice(i, i + CHUNK)).catch(() => {});
+    }, GATHER);
+  }
+
+  /** Who moderates the space now, as a question names them. */
+  authority() {
+    return this.space ? [...new Set(moderatorsOf(this.space))].sort() : [];
+  }
+
+  /** What is asked about posts: each by itself, so that much of one hides nothing of another. */
+  questions(list, moderators = this.authority()) {
+    return [
+      ...(moderators.length ? [{ kinds: [KINDS.LABEL, KINDS.REPORT], authors: moderators, '#a': list }] : []),
+      { kinds: [KINDS.REPORT], '#a': list },
+      { kinds: [KINDS.REACTION], '#a': list },
+      { kinds: [KINDS.FEED_COMMENT], '#a': list },
+    ];
+  }
+
+  /** An owned space's newest definition may name others: what they said about the posts here was not asked for. */
+  moderatorsChanged() {
+    const next = this.authority();
+    if (next.join() === this.moderators || !this.moderators) return;
+    this.moderators = next.join();
+    const list = [...this.addresses].filter((a) => !this.waiting.has(a));
+    for (let i = 0; i < list.length; i += CHUNK) this.load(list.slice(i, i + CHUNK)).catch(() => {});
   }
 
   async load(list) {
-    const filters = [{ kinds: KINDS_SOCIAL, '#a': list }];
+    const moderators = this.authority();
+    this.moderators ||= moderators.join();
+    const filters = this.questions(list, moderators);
     for (const ev of await this.net.db.query(filters)) this.receive(ev);
-    // read once the relays have answered too (and what they sent is stored, so received), or after a few seconds
-    // without an answer: a mark made while this device was away is known before the entry shows
+    if (this.stopped) return;
+    // read once every relay has answered (and what they sent is stored, so received): a mark made while this device was
+    // away is known before the entry shows. A slower one is not waited for longer than READ_WAIT once another has
+    // answered; where none has, only a page that is offline goes on: a question that a relay refused, or has not come
+    // to, is no answer, and an entry marked 18+ was shown to everyone then (until 0.38.2)
+    const { pool, db } = this.net;
+    const sub = { list, done: false, close: () => {} };
+    this.subs.push(sub);
     await new Promise((resolve) => {
-      const t = setTimeout(resolve, READ_WAIT);
+      const answered = new Set();
       const arriving = [];
-      this.subs.push(
-        this.net.pool.subscribe(filters, {
-          onevent: (ev) => {
-            arriving.push(Promise.resolve(this.net.db.put(ev)).catch(() => {}));
-          },
-          oneose: () => {
-            clearTimeout(t);
-            Promise.all(arriving).then(() => resolve());
-          },
-        }),
-      );
+      const sent = new Map(filters.map((f) => [f, 0]));
+      let waited = false;
+      const settle = () => Promise.all(arriving).then(() => resolve());
+      const t = setTimeout(() => {
+        waited = true;
+        if (answered.size || !pool.online) settle();
+      }, READ_WAIT);
+      const said = (url) => {
+        if (sub.done) return; // (a relay that was away and is asked again)
+        answered.add(url);
+        // more than a relay hands over at once, perhaps: the older ones are asked for, and what can mark or fold a post
+        // before it counts as read
+        for (const f of filters) {
+          if (!url || !pool.fetchFrom || sent.get(f) < FULL) continue;
+          const older = readBack(pool, url, f, {
+            pages: f.authors ? MODERATOR_PAGES : BACK_PAGES,
+            stopped: () => Boolean(this.stopped),
+            onpage: (events) => Promise.all(events.map((ev) => Promise.resolve(db.put(ev)).catch(() => {}))),
+          }).catch(() => {}); // it went away: what it sent so far is here
+          if (f.kinds.includes(KINDS.REPORT)) arriving.push(older);
+        }
+        const open = pool.openUrls?.() || [url];
+        if (!waited && !open.every((u) => answered.has(u))) return;
+        clearTimeout(t);
+        settle();
+      };
+      const live = pool.subscribe(filters, {
+        onevent: (ev) => {
+          for (const f of filters) if (f.kinds.includes(ev.kind) && (!f.authors || f.authors.includes(ev.pubkey))) sent.set(f, sent.get(f) + 1);
+          arriving.push(Promise.resolve(db.put(ev)).catch(() => {}));
+        },
+        ...(pool.answers ? { onanswer: said } : { oneose: said }),
+      });
+      sub.close = () => {
+        live.close();
+        clearTimeout(t);
+        resolve();
+      };
+      if (this.stopped) sub.close();
     });
+    sub.done = true;
+    if (this.stopped) return;
     for (const a of list) this.read.add(a);
+    this.gather();
     this.changed();
+  }
+
+  /**
+   * A relay takes so many open questions from one page (some twenty) and refuses the rest. So the ones that have been
+   * answered become one that hears what is new about all their posts.
+   */
+  gather() {
+    const done = this.subs.filter((s) => s.done);
+    if (done.length <= LIVE) return;
+    const list = [...new Set(done.flatMap((s) => s.list))];
+    const since = now() - 2 * AHEAD; // (what arrived while one closed and the other opened)
+    const filters = [];
+    for (let i = 0; i < list.length; i += CHUNK) filters.push({ kinds: KINDS_SOCIAL, '#a': list.slice(i, i + CHUNK), since });
+    const live = this.net.pool.subscribe(filters, { onevent: (ev) => void Promise.resolve(this.net.db.put(ev)).catch(() => {}) });
+    for (const s of done) s.close();
+    this.subs = [...this.subs.filter((s) => !s.done), { list, done: true, close: () => live.close() }];
   }
 
   /**
@@ -142,6 +249,7 @@ export class Social {
 
   receive(ev) {
     if (!KINDS_SOCIAL.includes(ev.kind)) return;
+    if (ev.created_at > now() + AHEAD && (ev.created_at > now() + REVIEW_AHEAD || !isModerator(this.space, ev.pubkey))) return;
     const a = this.target(ev);
     if (!a) return;
     if (ev.kind === KINDS.REACTION) {
@@ -297,7 +405,7 @@ export class Social {
     await this.net.sync.publish(sign({ kind: KINDS.LABEL, created_at: at, tags, content: '' }, this.identity.sk), { wait: 'one' });
   }
 
-  /** The newest report or mark on an entry: a moderator's mark is stamped after it, so it reviews everything seen. */
+  /** The newest report or mark on an entry: a moderator's mark is stamped after it, so it reviews everything seen (nothing is kept that is dated far ahead). */
   lastAt(address) {
     let at = 0;
     for (const t of this.reports.get(address)?.values() || []) at = Math.max(at, t);
