@@ -487,7 +487,10 @@ export class RelayPool {
     return new Promise((resolve, reject) => {
       const events = [];
       let sub;
+      let over = false;
       const finish = (said) => {
+        if (over) return; // close() below calls onclose at once: what the relay has said is not taken back by that
+        over = true;
         clearTimeout(t);
         try {
           sub?.close();
@@ -500,7 +503,7 @@ export class RelayPool {
       const t = setTimeout(() => finish(false), ms);
       try {
         sub = entry.relay.subscribe(filters, {
-          eoseTimeout: NO_EOSE_TIMEOUT, // nostr-tools says "that is all" by itself after a while
+          eoseTimeout: ms + 1000, // nostr-tools says "that is all" by itself after a while: not before this has ended
           onevent: (e) => events.push(e),
           oneose: () => finish(true),
           onclose: () => finish(false),
