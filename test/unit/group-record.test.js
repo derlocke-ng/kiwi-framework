@@ -4,7 +4,7 @@
 // Then the people on their way in: invited, let in again, or saying yes long after, while the group moves.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { device, forge, hexToBytes, KINDS, letIn, names, newBrowser, newRoot, now, open, reaches, relay, seal, sign, sk, texts, tick, until } from './group-net.mjs';
+import { device, forge, hexToBytes, KINDS, letIn, mem, names, newBrowser, newRoot, now, open, reaches, relay, seal, sign, sk, texts, tick, until } from './group-net.mjs';
 
 const { addrOf } = await import('../../shared/groups.js');
 const { getPublicKey, nip59 } = await import('../../shared/nostr.mjs');
@@ -25,6 +25,39 @@ const real = (d, pub) =>
 const wipe = (r, address, kinds) => {
   for (let i = r.events.length - 1; i >= 0; i--) if (r.events[i].pubkey === address && kinds.includes(r.events[i].kind)) r.events.splice(i, 1);
 };
+/** What the host's words at an address say, and who said what there: for whoever holds the read key. */
+const inside = (ev, k) => open(hexToBytes(k), ev.content).catch(() => null);
+const words = async (r, address, k) => {
+  const out = [];
+  for (const ev of r.events.filter((e) => e.pubkey === address && e.kind === KINDS.GROUP_MOVE)) {
+    const inner = await inside(ev, k);
+    if (inner) out.push({ id: ev.id, body: JSON.parse(inner.content) });
+  }
+  return out;
+};
+const drop = (r, ids) => {
+  for (let i = r.events.length - 1; i >= 0; i--) if (ids.includes(r.events[i].id)) r.events.splice(i, 1);
+};
+/** A device of the host's looks after its word at once, and again as often as asked. */
+const watchful = { beforeStart: (d) => (d.groups.wordAfter = 0) };
+const lookAgain = async (d, pub, times = 3) => {
+  for (let i = 0; i < times; i++) {
+    Object.assign(d.groups.info(pub), { wordAt: 0, findAt: 0 });
+    d.groups.tendSoon(pub);
+    await tick(1200);
+  }
+};
+/** Ada's group with some people in it, after Xan was put out: it has moved once, and the host's word says who is in. */
+async function movedOnce(r, A, people) {
+  const X = await device(r, person('Xan'));
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [...people, X]) await letIn(A, d, pub);
+  await tick(1200);
+  await A.groups.kick(pub, X.id.pk);
+  await until(() => at(A, pub) !== pub && together(pub, A, ...people), 'the group moves', 20000);
+  await until(() => !A.groups.entry(pub).was && A.groups.entry(pub).who?.in.length === people.length + 1 && !X.groups.entry(pub), 'all of it said', 20000);
+  return { pub, X, here: at(A, pub), g: people[0].groups.entry(pub) };
+}
 const madeUp = async (r, g, pub, n) => {
   for (let i = 0; i < n; i++) await forge(r, { w: g.w, k: g.k, sk: sk(), kind: KINDS.GROUP_JOIN, content: JSON.stringify({ name: `p${i}` }), tags: [['h', pub], ['at', addrOf(g)]] });
 };
@@ -219,6 +252,25 @@ test('invited again after leaving once: a move in between takes the invitation b
   stop(A, C, X, V);
 });
 
+test('somebody whose clock is ahead leaves and is invited again at once: the invitation is there', async () => {
+  const r = relay();
+  const A = await device(r, host('Ada'));
+  const [C, V] = [await device(r, person('Cy')), await device(r, person('Vi'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, V]) await letIn(A, d, pub);
+  await tick(1100);
+  const { w, k } = V.groups.entry(pub);
+  const when = now() + 60;
+  await forge(r, { w, k, sk: V.id.sk, kind: KINDS.GROUP_LEAVE, content: '{}', created_at: when, tags: [['h', pub], ['at', pub]] });
+  await V.groups.gone(pub, 'left', when);
+  await until(() => at(A, pub) !== pub && together(pub, A, C), 'moved on without Vi', 9000);
+  await A.groups.invite(pub, [V.id.pk]);
+  await until(() => V.groups.invites().length === 1, 'invited again');
+  await V.groups.acceptInvite(V.groups.invites()[0].id);
+  await until(() => together(pub, A, C, V) && names(A, pub) === 'Ada, Cy, Vi', 'and in', 9000);
+  stop(A, C, V);
+});
+
 test('a yes to a member’s invitation after the group has moved twice: they come in for everybody', async () => {
   const r = relay();
   const A = await device(r, host('Ada'));
@@ -357,4 +409,330 @@ test('one device lets somebody in while another moves the group: they are handed
   await until(() => !L.groups.allRequests().length && !P.groups.allRequests().length, 'and at nobody’s door');
   await until(() => !X.groups.entry(pub), 'Xan is told');
   stop(L, P, C, X, Y);
+});
+
+test('the part of the host’s word that names who is out is deleted: they do not come in by the other part', async () => {
+  const r = relay();
+  const cy = person('Cy');
+  const A = await device(r, host('Ada'));
+  let C = await device(r, cy);
+  const M = await device(r, person('Mal'));
+  const X = await device(r, person('Xan'));
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, M, X]) await letIn(A, d, pub);
+  for (let i = 0; i < 420; i++) await A.groups.say(pub, `m${i}`); // more than fits one part
+  await tick(1200);
+  await A.groups.kick(pub, X.id.pk);
+  await until(() => at(A, pub) !== pub && together(pub, A, C, M) && !A.groups.entry(pub).was, 'moved', 20000);
+  const here = at(A, pub);
+  const g = M.groups.entry(pub);
+  const parts = await words(r, here, g.k);
+  assert.ok(parts.length > 1 && parts.find((p) => p.body.i === 0).body.barred.length === 1, 'it takes more than one, and the first says who is out');
+  C.stop();
+  newBrowser(C.id.pk);
+  drop(r, [parts.find((p) => p.body.i === 0).id]);
+  await forge(r, { w: g.w, k: g.k, sk: X.id.sk, kind: KINDS.GROUP_JOIN, content: JSON.stringify({ name: 'Xan' }), tags: [['h', pub], ['at', here]] });
+  await forge(r, { w: g.w, k: g.k, sk: X.id.sk, content: 'Xan again', tags: [['h', pub]] });
+  C = await device(r, cy);
+  await C.groups.idle();
+  await tick(1500);
+  assert.ok(!C.groups.members(pub).some((m) => m.pk === X.id.pk), 'Xan is not in');
+  assert.ok(!(await texts(C, pub)).includes('Xan again'));
+  await lookAgain(Object.assign(A, { groups: Object.assign(A.groups, { wordAfter: 0 }) }), pub);
+  await until(() => names(C, pub) === 'Ada, Cy, Mal', 'the host says it again, and the new device knows who is in', 9000);
+  stop(A, C, M, X);
+});
+
+test('something else in the place of the host’s word: the host says it again', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  const cy = person('Cy');
+  let A = await device(r, ada);
+  let C = await device(r, cy);
+  const D = await device(r, person('Di'));
+  const { pub, X, here, g } = await movedOnce(r, A, [C, D]);
+  await D.groups.say(pub, 'from Di');
+  stop(A, C);
+  newBrowser(A.id.pk);
+  newBrowser(C.id.pk);
+  drop(r, (await words(r, here, g.k)).filter((w) => w.body.members).map((w) => w.id));
+  r.publish(sign({ kind: KINDS.GROUP_MOVE, content: 'x', tags: [] }, g.w));
+  A = await device(r, ada, watchful);
+  await A.groups.idle();
+  await lookAgain(A, pub);
+  assert.ok((await words(r, here, g.k)).some((w) => w.body.members), 'said again');
+  C = await device(r, cy);
+  await C.groups.idle();
+  await until(async () => (await texts(C, pub)).includes('from Di'), 'and a member’s new device reads the others');
+  stop(A, C, D, X);
+});
+
+test('let in again, and the word that says so is deleted: a member’s new device reads them all the same', async () => {
+  const r = relay();
+  const cy = person('Cy');
+  const A = await device(r, host('Ada'), watchful);
+  let C = await device(r, cy);
+  const { pub, X, here, g } = await movedOnce(r, A, [C]);
+  await tick(1100);
+  await A.groups.invite(pub, [X.id.pk]);
+  await until(() => X.groups.invites().length, 'invited again');
+  await X.groups.acceptInvite(X.groups.invites()[0].id);
+  await until(() => names(A, pub) === 'Ada, Cy, Xan' && names(C, pub) === 'Ada, Cy, Xan', 'in again');
+  await X.groups.say(pub, 'good to be back');
+  C.stop();
+  newBrowser(C.id.pk);
+  const back = (await words(r, here, g.k)).filter((w) => w.body.back).map((w) => w.id);
+  assert.ok(back.length);
+  drop(r, back);
+  await lookAgain(A, pub);
+  C = await device(r, cy);
+  await C.groups.idle();
+  await until(async () => names(C, pub) === 'Ada, Cy, Xan' && (await texts(C, pub)).includes('good to be back'), 'Xan is in for the new device');
+  stop(A, C, X);
+});
+
+test('the word with the list of what counts is deleted, and another device says it without: the one that has the list says it too, and old messages go along', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  const cy = person('Cy');
+  let L = await device(r, ada);
+  let C = await device(r, cy);
+  const pub = await L.groups.create('Crew', { myName: 'Ada' });
+  const X = await device(r, person('Xan'));
+  for (const d of [C, X]) await letIn(L, d, pub);
+  await C.groups.say(pub, 'an old message');
+  await tick(1200);
+  await L.groups.kick(pub, X.id.pk);
+  await until(() => at(L, pub) !== pub && together(pub, L, C) && !L.groups.entry(pub).was && L.groups.entry(pub).who?.in.length === 2, 'moved', 20000);
+  const here = at(L, pub);
+  const g = C.groups.entry(pub);
+  stop(C, L);
+  const mine = [...mem.entries()].filter(([k]) => k.includes(L.id.pk.slice(0, 16)));
+  newBrowser(C.id.pk);
+  newBrowser(L.id.pk);
+  drop(r, (await words(r, here, g.k)).map((w) => w.id));
+  const P = await device(r, ada, watchful); // the phone, new
+  await P.groups.idle();
+  await lookAgain(P, pub);
+  assert.deepEqual((await words(r, here, g.k)).filter((w) => w.body.members).map((w) => Boolean(w.body.from)), [false], 'said without the list');
+  P.stop();
+  newBrowser(L.id.pk);
+  for (const [k, v] of mine) if (!k.includes('mend')) mem.set(k, v); // (when it last looked for old messages: long ago)
+  await tick(1100);
+  wipe(r, pub, [KINDS.GROUP_MESSAGE]); // the messages of the old address deleted too
+  L = await device(r, { ...ada, db: L.dbName }, watchful);
+  await L.groups.idle();
+  await lookAgain(L, pub);
+  assert.ok((await words(r, here, g.k)).some((w) => w.body.members && w.body.from), 'and with it');
+  await until(() => r.events.some((e) => e.kind === KINDS.GROUP_PAST), 'said again', 15000);
+  C = await device(r, cy);
+  await C.groups.idle();
+  await until(async () => (await texts(C, pub)).includes('an old message'), 'a member’s new device has it');
+  stop(L, C, X);
+});
+
+test('somebody’s joining is deleted, and the host signs in on a new device: their word says that they are in', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  const cy = person('Cy');
+  let A = await device(r, ada);
+  let C = await device(r, cy);
+  const { pub, X, here, g } = await movedOnce(r, A, [C]);
+  const D = await device(r, person('Di'));
+  await letIn(A, D, pub);
+  await until(() => A.groups.entry(pub).who?.in.includes(D.id.pk) && names(C, pub) === 'Ada, Cy, Di', 'Di is in, for everybody');
+  await D.groups.say(pub, 'from Di');
+  await tick(1200);
+  stop(A, C);
+  newBrowser(A.id.pk);
+  newBrowser(C.id.pk);
+  const theirs = [];
+  for (const ev of r.events.filter((e) => e.pubkey === here && e.kind === KINDS.GROUP_JOIN)) if ((await inside(ev, g.k))?.pubkey === D.id.pk) theirs.push(ev.id);
+  assert.ok(theirs.length);
+  drop(r, theirs);
+  A = await device(r, ada, watchful);
+  await A.groups.idle();
+  await lookAgain(A, pub);
+  C = await device(r, cy);
+  await C.groups.idle();
+  await until(async () => C.groups.members(pub).some((m) => m.pk === D.id.pk) && (await texts(C, pub)).includes('from Di'), 'Di is in for a member’s new device');
+  stop(A, C, D, X);
+});
+
+test('the host’s word is gone and the entry has not room for everybody: the host sees who is in, and the group moves when somebody leaves', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  const cy = person('Cy');
+  let A = await device(r, ada);
+  const C = await device(r, cy);
+  const D = await device(r, person('Di'));
+  const { pub, X, here, g } = await movedOnce(r, A, [C, D]);
+  await madeUp(r, g, pub, 105);
+  await until(() => A.groups.entry(pub).who?.n === 108 && A.groups.entry(pub).who.in.length < 108, 'made-up people came in', 30000);
+  A.stop();
+  newBrowser(A.id.pk);
+  wipe(r, here, [KINDS.GROUP_JOIN, KINDS.GROUP_MOVE]);
+  await D.groups.say(pub, 'from Di');
+  // a relay that does not answer may still have the word: nothing is taken for known
+  let silent = true;
+  A = await device(r, ada, {
+    beforeStart: (d) => {
+      d.groups.wordAfter = 0;
+      const real = d.net.pool.fetchFrom;
+      d.net.pool.fetchFrom = async (...a) => {
+        if (silent) throw new Error('no answer');
+        return real(...a);
+      };
+    },
+  });
+  await A.groups.idle();
+  await lookAgain(A, pub, 2);
+  assert.ok(!A.groups.info(pub).rostered, 'the relay has not answered');
+  silent = false;
+  await lookAgain(A, pub, 4);
+  await until(async () => (await texts(A, pub)).includes('from Di'), 'the host reads Di');
+  await until(async () => (await words(r, here, g.k)).some((w) => w.body.members), 'who is in is said again');
+  await D.groups.leave(pub);
+  await until(() => at(A, pub) !== here && together(pub, A, C), 'the group moves without Di', 25000);
+  assert.notEqual(A.groups.entry(pub).k, g.k);
+  stop(A, C, D, X);
+});
+
+test('the page is left the moment the host says yes: the next page hands them the keys', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  let A = await device(r, ada);
+  const Y = await device(r, person('Yve'));
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  await tick(1200);
+  await Y.groups.knock({ pub, host: A.id.pk, invite: A.groups.entry(pub).invite, name: 'Crew', myName: 'Yve' });
+  await until(() => A.groups.allRequests().length === 1, 'at the door');
+  A.dm.sendRumor = () => new Promise(() => {}); // still looking for Yve’s key
+  A.groups.admit(pub, Y.id.pk).catch(() => {});
+  await tick(400);
+  A.stop();
+  A = await device(r, { ...ada, db: A.dbName });
+  await A.groups.idle();
+  await until(() => Y.groups.entry(pub) && !Y.groups.knocks().length, 'Yve is in', 9000);
+  await until(() => names(A, pub) === 'Ada, Yve' && !(A.groups.entry(pub).due || []).length, 'and the host knows');
+  stop(A, Y);
+});
+
+test('let in on the phone while the laptop is saying that the group moves: they get the keys of where it is now', async () => {
+  const r = relay();
+  const ada = host('Ada');
+  const [L, P] = [await device(r, ada), await device(r, ada)];
+  const [C, X, Y] = [await device(r, person('Cy')), await device(r, person('Xan')), await device(r, person('Yve'))];
+  const pub = await L.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, X]) await letIn(L, d, pub);
+  await until(() => P.groups.members(pub).length === 3 && !(P.groups.entry(pub).let || []).length, 'the phone knows them');
+  await tick(1200);
+  const sayWho = L.groups.sayWho.bind(L.groups);
+  let begun;
+  const middle = new Promise((res) => (begun = res));
+  L.groups.sayWho = async (...a) => {
+    begun();
+    await tick(1500);
+    return sayWho(...a);
+  };
+  P.groups.tend = async () => {};
+  const kicked = L.groups.kick(pub, X.id.pk);
+  await middle;
+  Y.groups.friendCheck = () => true;
+  await P.groups.invite(pub, [Y.id.pk]);
+  await until(() => (L.groups.entry(pub).let || []).includes(Y.id.pk), 'the laptop has heard of it');
+  P.stop();
+  await kicked;
+  await until(() => L.groups.awaited(pub).length === 1 && !(L.groups.entry(pub).due || []).length, 'waited for, and handed the keys');
+  await Y.groups.acceptInvite(Y.groups.invites()[0].id);
+  await until(() => together(pub, L, C, Y) && names(L, pub) === 'Ada, Cy, Yve', 'in, at the present address');
+  stop(L, C, X, Y);
+});
+
+test('with the door open a crowd of made-up people pushes nobody out whom a member brought in', async () => {
+  const r = relay();
+  const A = await device(r, host('Ada'));
+  const [C, Z] = [await device(r, person('Cy')), await device(r, person('Zoe'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  await letIn(A, C, pub);
+  await C.groups.invite(pub, [Z.id.pk]);
+  await until(() => Z.groups.invites().length === 1, 'invited');
+  await Z.groups.acceptInvite(Z.groups.invites()[0].id);
+  await until(() => A.groups.entry(pub).who?.in.includes(Z.id.pk), 'Zoe has a place in the entry');
+  await A.groups.setOpen(pub, true);
+  await until(() => A.groups.info(pub).open, 'open');
+  const g = C.groups.entry(pub);
+  const { invite } = A.groups.entry(pub);
+  for (let i = 0; i < 105; i++) {
+    const s = sk();
+    const knock = await A.groups.handleRumor({ kind: KINDS.GROUP_KNOCK, pubkey: getPublicKey(hexToBytes(s)), created_at: now(), tags: [], content: JSON.stringify({ pub, invite, name: `p${i}` }) }, 'hub');
+    await knock.later;
+    await forge(r, { w: g.w, k: g.k, sk: s, kind: KINDS.GROUP_JOIN, content: JSON.stringify({ name: `p${i}` }), tags: [['h', pub], ['at', pub]] });
+  }
+  await until(() => A.groups.entry(pub).who.n === 108, 'all of them in', 60000);
+  await tick(3000);
+  for (const d of [A, C, Z]) assert.ok(A.groups.entry(pub).who.in.includes(d.id.pk), `${d.id.alias} keeps their place`);
+  stop(A, C, Z);
+});
+
+test('a stranger’s invitation to a group that is not theirs gives way to the host’s', async () => {
+  const r = relay();
+  const [A, C, V] = [await device(r, host('Ada')), await device(r, person('Cy')), await device(r, person('Vi'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  await letIn(A, C, pub);
+  const s = sk();
+  const w = sk();
+  const send = async (from, body) => r.publish(await wrapRumor(nip59.createRumor({ kind: KINDS.GROUP_KEYS, tags: [['p', V.id.pk]], content: JSON.stringify(body) }, hexToBytes(from)), from, V.id.pk, null, {}));
+  const theirs = { pub, at: getPublicKey(hexToBytes(w)), w, k: sk(), host: getPublicKey(hexToBytes(s)), name: 'Crew', invite: 'x', n: 999998 };
+  await send(s, theirs);
+  await until(() => V.groups.invites().length === 1, 'the stranger’s');
+  await tick(1100);
+  await A.groups.invite(pub, [V.id.pk]);
+  await until(() => V.groups.invites()[0].host === A.id.pk && V.groups.invites()[0].r, 'the host’s, with the proof');
+  assert.equal(V.groups.invites().length, 1);
+  assert.equal(V.groups.invites()[0].from, A.id.pk, 'and it says who invites');
+  await tick(1100);
+  await send(s, { ...theirs, n: 999999 });
+  await tick(500);
+  assert.equal(V.groups.invites()[0].host, A.id.pk, 'not the other way round');
+  await V.groups.acceptInvite(V.groups.invites()[0].id);
+  await until(() => together(pub, A, C, V) && !A.groups.awaited(pub).length, 'with the others');
+  stop(A, C, V);
+});
+
+test('letters that take three bytes count as three: strangers never fill the settings, and a busy host is still knocked at', async () => {
+  const A = await device(relay(), host('Ada'));
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  const wide = (n) => '字'.repeat(n);
+  const bytes = () => new TextEncoder().encode(JSON.stringify([A.groups.invites(), A.groups.waiting(), A.groups.answered()])).length;
+  A.groups.friendCheck = () => false;
+  await A.groups.settings.set({ requests: Array.from({ length: 199 }, () => ({ pub: sk(), pk: sk(), name: wide(60), at: now() })) });
+  assert.equal(A.groups.room(44_000), null, 'nearly fifty thousand bytes, and half as many letters');
+  await A.groups.settings.set({ requests: [] });
+  // three hundred knocks answered long ago make room for one that is waiting
+  await A.groups.settings.set({ answered: Array.from({ length: 300 }, () => `${sk()}:${sk()}:${now()}`), left: Object.fromEntries(Array.from({ length: 550 }, () => [sk(), now()])) });
+  const before = bytes();
+  const knock = { kind: KINDS.GROUP_KNOCK, pubkey: getPublicKey(hexToBytes(sk())), created_at: now(), tags: [], content: JSON.stringify({ pub, invite: A.groups.entry(pub).invite, name: 'Bea' }) };
+  await A.groups.rumor(knock, 'hub');
+  await until(() => A.groups.allRequests().length === 1, 'Bea is at the door');
+  assert.ok(bytes() < before && A.groups.answered().length === 50, 'the oldest answers are forgotten');
+  A.stop();
+});
+
+test('a question asked before somebody was put out is no question to come back', async () => {
+  const r = relay();
+  const A = await device(r, host('Ada'));
+  const [C, X] = [await device(r, person('Cy')), await device(r, person('Xan'))];
+  const pub = await A.groups.create('Crew', { myName: 'Ada' });
+  for (const d of [C, X]) await letIn(A, d, pub);
+  await A.groups.settings.set({ requests: [{ pub, pk: X.id.pk, name: 'Xan', at: now(), old: 1 }] });
+  assert.equal(A.groups.allRequests().length, 0, 'a member');
+  await tick(1100);
+  await A.groups.kick(pub, X.id.pk);
+  await until(() => at(A, pub) !== pub && together(pub, A, C) && !X.groups.entry(pub), 'put out');
+  assert.equal(A.groups.allRequests().length, 0, 'nobody is at the door');
+  await tick(1100);
+  await A.groups.settings.set({ requests: [{ pub, pk: X.id.pk, name: 'Xan', at: now(), old: 1 }] });
+  assert.equal(A.groups.allRequests().length, 1, 'asked again since');
+  stop(A, C, X);
 });

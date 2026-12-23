@@ -68,15 +68,22 @@ export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   // a version before 0.38.2 lets somebody in again without saying when. A removal that is done came before the key both
   // copies have: whoever one of them waits for, and the other has put out, was let in after it
   const again = {};
+  const redo = [];
   if (front.k === behind.k)
     for (const [x, y] of [[front, behind], [behind, front]])
-      for (const pk of x.let || []) if (y.barred?.[idOf(pk)] && !x.barred?.[idOf(pk)] && !(y.putOut || []).includes(pk)) again[idOf(pk)] = num(y.barred[idOf(pk)]);
+      for (const pk of x.let || []) {
+        if (!y.barred?.[idOf(pk)] || x.barred?.[idOf(pk)] || (y.putOut || []).includes(pk)) continue;
+        if (!num(x.letAt?.[idOf(pk)])) again[idOf(pk)] = num(y.barred[idOf(pk)]);
+        // since 0.38.2 it says when, and lifts a removal it knows of itself (`back`). This one it did not know: both
+        // devices moved the group in the same moment, to the same keys, and it hands them to somebody put out: once more
+        else redo.push(pk);
+      }
   if (front.barred || behind.barred || front.back || behind.back || front.putOut || behind.putOut) {
     const back = newest(latest(latest(front.back, behind.back), again));
     const barred = newest(Object.fromEntries(Object.entries(latest(front.barred, behind.barred)).filter(([id, when]) => when > num(back[id]))));
     // a removal asked for on one device and not done yet. The copy further on may have done it: it knows of it then
     const open = (behind.putOut || []).filter((pk) => front.k === behind.k || num(front.barred?.[idOf(pk)]) < num(behind.barred?.[idOf(pk)]));
-    Object.assign(out, { back, barred, putOut: [...new Set([...(front.putOut || []), ...open])].filter((pk) => barred[idOf(pk)]) });
+    Object.assign(out, { back, barred, putOut: [...new Set([...(front.putOut || []), ...open, ...redo])].filter((pk) => barred[idOf(pk)]) });
   }
   // the link's token: the one made last (a removal and "reset the link" make a new one)
   if (num(behind.inviteAt) > num(front.inviteAt)) Object.assign(out, { invite: behind.invite, inviteAt: behind.inviteAt });
@@ -86,7 +93,9 @@ export function putTogether(theirs, mine, { isIn = () => false } = {}) {
   // and those who had come already, at the address the group has just left: let in by the host, and not on the word of
   // the device that moved it
   const come = front.who?.at === addrOf(front) && behind.who?.at === (front.past || [])[0] ? ownIn(behind).filter((pk) => !(front.who.in || []).includes(pk)) : [];
-  const more = [...new Set([...(behind.let || []).filter(missed), ...come])].filter((pk) => !(front.let || []).includes(pk) && !(front.who?.at === addrOf(front) && (front.who.in || []).includes(pk)) && pk !== front.host && !out.barred?.[idOf(pk)] && !(front.went || []).includes(idOf(pk)) && !isIn(pk, addrOf(front)));
+  // (gone by the time the group moved, and not let in again since)
+  const hasGone = (pk) => (front.went || []).includes(idOf(pk)) && !(num(behind.letAt?.[idOf(pk)]) > num(front.movedAt));
+  const more = [...new Set([...(behind.let || []).filter(missed), ...come])].filter((pk) => !(front.let || []).includes(pk) && !(front.who?.at === addrOf(front) && (front.who.in || []).includes(pk)) && pk !== front.host && !out.barred?.[idOf(pk)] && !hasGone(pk) && !isIn(pk, addrOf(front)));
   if (more.length) {
     const all = [...(front.let || []), ...more].slice(0, MAX_LET);
     const theirs_ = (a, b) => Object.fromEntries(Object.entries({ ...(b || {}), ...(a || {}) }).filter(([id]) => all.some((pk) => idOf(pk) === id)));

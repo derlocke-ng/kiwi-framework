@@ -86,6 +86,27 @@ test('somebody let in again by a version that does not say when is in; a removal
   for (const out of [putTogether(open, laptop), putTogether(laptop, open)]) assert.ok(out.barred[idOf(X)]);
 });
 
+test('both devices moved the group at once, one of them without knowing of a removal: it stands, and is done once more', () => {
+  const phone = { ...moved(base), ...withBarred(base, X, 100), putOut: [], movedAt: 200 };
+  const laptop = { ...moved(base), barred: {}, let: [X], letAt: { [idOf(X)]: 150 }, movedAt: 200 };
+  for (const out of [putTogether(phone, laptop), putTogether(laptop, phone)]) {
+    assert.ok(out.barred[idOf(X)], 'still out');
+    assert.deepEqual(out.putOut, [X], 'they were handed these keys: others are made');
+    assert.deepEqual(out.let || [], []);
+  }
+});
+
+test('somebody who had left when the group moved, and was let in again since on the other device, is waited for', () => {
+  const front = { ...moved(base), movedAt: 1_000, went: [idOf(Y)], let: [] };
+  const invited = { ...base, let: [Y], letAt: { [idOf(Y)]: 1_005 } };
+  for (const out of [putTogether(front, invited), putTogether(invited, front)]) {
+    assert.deepEqual(out.let, [Y]);
+    assert.deepEqual(out.due, [Y]);
+  }
+  const before = { ...invited, letAt: { [idOf(Y)]: 995 } };
+  assert.deepEqual(putTogether(front, before).let || [], [], 'let in before they left');
+});
+
 test('of two keys made at once every device takes the same one; the list of people put out stays bounded', () => {
   const a = { ...moved(base), at: pk('3'), k: 'ka' };
   const b = { ...moved(base), at: pk('4'), k: 'kb' };
