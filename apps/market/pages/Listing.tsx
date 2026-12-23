@@ -152,9 +152,7 @@ export function ListingView({ listing, onEdit }: { listing: any; onEdit: (listin
   const isSaved = saved.includes(listing.address);
   const link = () => `${location.href.split('#')[0]}${listingHash(listing, spaceLinkQuery(kiwi))}`;
   const chat = chatMount();
-  const message = chat
-    ? `${kiwi.base}${chat.id}/#/dm/${listing.pubkey}?text=${encodePart(t('mk.draft', { title: listing.title, link: link() }))}`
-    : null;
+  const message = chat ? `${kiwi.base}${chat.id}/#/dm/${listing.pubkey}?text=${encodePart(t('mk.draft', { title: listing.title, link: link() }))}` : null;
   const toggleSave = () =>
     prefs
       .set({ saved: isSaved ? saved.filter((a) => a !== listing.address) : [...saved, listing.address].slice(-200) })

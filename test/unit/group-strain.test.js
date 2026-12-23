@@ -294,16 +294,26 @@ test('a crowd at an open door holds up neither what is said nor a move; one memb
 
 test('keys with half a character in them are read once, and taken for what they are', async () => {
   const r = relay();
-  const V = await device(r, person('Vi'));
+  const vi = person('Vi');
+  let V = await device(r, vi);
   const s = sk();
   const w = sk();
   const { getPublicKey } = await import('../../shared/nostr.mjs');
   await note(r, V.id.pk, s, KINDS.GROUP_KEYS, { pub: getPublicKey(hexToBytes(w)), w, k: sk(), host: getPublicKey(hexToBytes(s)), name: 'x\ud800', relays: ['wss://\ud800', { toString: 1 }] });
-  await tick(400);
+  await tick(500);
+  const invite = V.groups.invites()[0];
+  if (invite) assert.equal(encodeURIComponent(invite.name), 'x%EF%BF%BD');
+  V.stop();
+  let again = 0;
+  V = await device(r, { ...vi, db: V.dbName }, {
+    beforeStart: (d) => {
+      const handle = d.groups.handleRumor.bind(d.groups);
+      d.groups.handleRumor = (...a) => (again++, handle(...a));
+    },
+  });
   await V.groups.idle();
-  assert.equal(V.dm.busy.size, 0, 'marked as read');
-  const link = V.groups.invites()[0];
-  if (link) assert.equal(encodeURIComponent(link.name), 'x%EF%BF%BD');
+  await tick(300);
+  assert.equal(again, 0, 'not handed over on every page there is');
   stop(V);
 });
 
